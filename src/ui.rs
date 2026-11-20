@@ -1,0 +1,717 @@
+use crate::{
+    platform::{self, wide, Candidate, Handle, Monitor, Thumbnail},
+    recovery::Session,
+};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    ptr::{null, null_mut},
+    time::Instant,
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::{LibraryLoader::GetModuleHandleW, Threading::*},
+    UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+};
+
+const ADD: usize = 101;
+const REFRESH: usize = 102;
+const APPLY: usize = 103;
+const RESTORE: usize = 104;
+const RESTORE_ALL: usize = 105;
+const MONITOR: usize = 106;
+const SOURCE: usize = 107;
+const MODE: usize = 108;
+const REMOVE: usize = 109;
+const HOTKEY: i32 = 41;
+struct Preview {
+    source: Candidate,
+    thumbnail: Thumbnail,
+    state: String,
+}
+
+struct App {
+    window: HWND,
+    controls: Vec<(usize, HWND)>,
+    font: HFONT,
+    candidates: Vec<Candidate>,
+    monitors: Vec<Monitor>,
+    previews: Vec<Preview>,
+    selected: usize,
+    session: Session,
+    guard_handle: Option<Handle>,
+    last_cpu: u64,
+    last_sample: Instant,
+    benchmark: Option<Instant>,
+    benchmark_seconds: u64,
+    benchmark_sample: Option<(Instant, u64)>,
+    peak_memory: usize,
+    metrics: String,
+    notice: String,
+    hotkey: bool,
+    scale: f64,
+}
+
+impl App {
+    fn control(&self, id: usize) -> HWND {
+        self.controls
+            .iter()
+            .find(|x| x.0 == id)
+            .map(|x| x.1)
+            .unwrap_or(null_mut())
+    }
+    fn px(&self, n: i32) -> i32 {
+        (n as f64 * self.scale).round() as i32
+    }
+    unsafe fn create_controls(&mut self) {
+        for (id, class, label, style) in [
+            (SOURCE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL),
+            (ADD, "BUTTON", "Add preview", BS_PUSHBUTTON as u32),
+            (REFRESH, "BUTTON", "Refresh windows", BS_PUSHBUTTON as u32),
+            (
+                MONITOR,
+                "COMBOBOX",
+                "",
+                CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
+            ),
+            (MODE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32),
+            (APPLY, "BUTTON", "Apply to selected", BS_PUSHBUTTON as u32),
+            (RESTORE, "BUTTON", "Restore selected", BS_PUSHBUTTON as u32),
+            (REMOVE, "BUTTON", "Remove selected", BS_PUSHBUTTON as u32),
+            (RESTORE_ALL, "BUTTON", "Restore all", BS_PUSHBUTTON as u32),
+        ] {
+            let h = CreateWindowExW(
+                0,
+                wide(class).as_ptr(),
+                wide(label).as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+                0,
+                0,
+                0,
+                0,
+                self.window,
+                id as HMENU,
+                GetModuleHandleW(null()),
+                null(),
+            );
+            self.controls.push((id, h));
+        }
+        for label in [
+            "Preview only / restore",
+            "Move off-screen (experimental)",
+            "Minimize (experimental)",
+            "Hide (experimental)",
+        ] {
+            SendMessageW(
+                self.control(MODE),
+                CB_ADDSTRING,
+                0,
+                wide(label).as_ptr() as isize,
+            );
+        }
+        SendMessageW(self.control(MODE), CB_SETCURSEL, 0, 0);
+        self.refresh_monitors();
+        self.refresh_windows();
+        self.update_font();
+        self.hotkey = RegisterHotKey(
+            self.window,
+            HOTKEY,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            VK_F12 as u32,
+        ) != 0;
+        if !self.hotkey {
+            self.notice = "Emergency hotkey is in use. Placement experiments disabled.".into();
+        }
+        SetTimer(self.window, 1, 1000, None);
+    }
+    unsafe fn update_font(&mut self) {
+        self.scale = GetDpiForWindow(self.window).max(96) as f64 / 96.;
+        let font = CreateFontW(
+            -self.px(14),
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            0,
+            0,
+            CLEARTYPE_QUALITY as u32,
+            0,
+            wide("Segoe UI").as_ptr(),
+        );
+        for (_, h) in &self.controls {
+            SendMessageW(*h, WM_SETFONT, font as usize, 1);
+        }
+        if !self.font.is_null() {
+            DeleteObject(self.font);
+        }
+        self.font = font;
+    }
+    unsafe fn refresh_windows(&mut self) {
+        self.candidates = platform::windows();
+        SendMessageW(self.control(SOURCE), CB_RESETCONTENT, 0, 0);
+        for c in &self.candidates {
+            SendMessageW(
+                self.control(SOURCE),
+                CB_ADDSTRING,
+                0,
+                wide(&c.title).as_ptr() as isize,
+            );
+        }
+        SendMessageW(self.control(SOURCE), CB_SETCURSEL, 0, 0);
+    }
+    unsafe fn refresh_monitors(&mut self) {
+        self.monitors = platform::monitors();
+        SendMessageW(self.control(MONITOR), CB_RESETCONTENT, 0, 0);
+        for m in &self.monitors {
+            SendMessageW(
+                self.control(MONITOR),
+                CB_ADDSTRING,
+                0,
+                wide(&format!("Place panel: {}", m.label)).as_ptr() as isize,
+            );
+        }
+        SendMessageW(self.control(MONITOR), CB_SETCURSEL, 0, 0);
+    }
+    unsafe fn move_to_monitor(&mut self) {
+        let i = SendMessageW(self.control(MONITOR), CB_GETCURSEL, 0, 0) as usize;
+        if let Some(m) = self.monitors.get(i) {
+            let r = m.area;
+            // First cross the monitor boundary, then read the target window DPI.
+            SetWindowPos(
+                self.window,
+                null_mut(),
+                r.left + 8,
+                r.top + 8,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            self.scale = GetDpiForWindow(self.window).max(96) as f64 / 96.;
+            let width = self.px(360).min(r.right - r.left - 16);
+            SetWindowPos(
+                self.window,
+                null_mut(),
+                r.left + 8,
+                r.top + 8,
+                width,
+                (r.bottom - r.top - 16).max(200),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+    fn card_area(&self, i: usize) -> [i32; 4] {
+        let mut r = RECT::default();
+        unsafe {
+            GetClientRect(self.window, &mut r);
+        }
+        let top = self.px(270);
+        let count = self.previews.len().max(1) as i32;
+        let height = ((r.bottom - top - self.px(8)) / count).max(1);
+        [
+            self.px(10),
+            top + i as i32 * height,
+            r.right - self.px(10),
+            top + (i as i32 + 1) * height - self.px(6),
+        ]
+    }
+    unsafe fn layout(&mut self) {
+        let mut r = RECT::default();
+        GetClientRect(self.window, &mut r);
+        let w = (r.right - self.px(20)).max(20);
+        for (id, x, y, width, height) in [
+            (SOURCE, 10, 10, w, 220),
+            (ADD, 10, 42, (w - self.px(6)) / 2, 28),
+            (REFRESH, 0, 42, (w - self.px(6)) / 2, 28),
+            (MONITOR, 10, 76, w, 180),
+            (MODE, 10, 108, w, 160),
+            (APPLY, 10, 140, (w - self.px(6)) / 2, 28),
+            (RESTORE, 0, 140, (w - self.px(6)) / 2, 28),
+            (RESTORE_ALL, 10, 174, (w - self.px(6)) / 2, 28),
+            (REMOVE, 0, 174, (w - self.px(6)) / 2, 28),
+        ] {
+            let x = if x == 0 {
+                self.px(16) + (w - self.px(6)) / 2
+            } else {
+                self.px(x)
+            };
+            MoveWindow(self.control(id), x, self.px(y), width, self.px(height), 1);
+        }
+        for (i, p) in self.previews.iter().enumerate() {
+            let mut area = self.card_area(i);
+            area[1] += self.px(24);
+            if area[3] > area[1] {
+                p.thumbnail.layout(area);
+            }
+        }
+        InvalidateRect(self.window, null(), 0);
+    }
+    unsafe fn command(&mut self, id: usize, notification: u32) {
+        let result = match id {
+            MONITOR if notification == CBN_SELCHANGE => {
+                self.move_to_monitor();
+                Ok(())
+            }
+            REFRESH => {
+                self.refresh_windows();
+                self.refresh_monitors();
+                Ok(())
+            }
+            ADD => {
+                let i = SendMessageW(self.control(SOURCE), CB_GETCURSEL, 0, 0) as usize;
+                if self.previews.len() >= 4 {
+                    Err("This lab supports four previews at once".into())
+                } else if let Some(c) = self.candidates.get(i).cloned() {
+                    if self.previews.iter().any(|p| p.source.handle == c.handle) {
+                        Err("That window is already in the panel".into())
+                    } else {
+                        match Thumbnail::register(self.window, platform::hwnd(c.handle)) {
+                            Ok(thumbnail) => {
+                                self.selected = self.previews.len();
+                                self.previews.push(Preview {
+                                    source: c,
+                                    thumbnail,
+                                    state: "Preview only".into(),
+                                });
+                                Ok(())
+                            }
+                            Err(e) => Err(e),
+                        }
+                    }
+                } else {
+                    Err("Select a source window first".into())
+                }
+            }
+            APPLY => {
+                let mode = SendMessageW(self.control(MODE), CB_GETCURSEL, 0, 0) as usize;
+                if let Some(p) = self.previews.get_mut(self.selected) {
+                    let result = if mode == 0 {
+                        self.session.restore(Some(p.source.handle))
+                    } else if !self.hotkey {
+                        Err("Emergency hotkey unavailable; placement disabled".into())
+                    } else {
+                        self.session.apply(platform::hwnd(p.source.handle), mode)
+                    };
+                    if result.is_ok() {
+                        p.state = ["Preview only", "Off-screen", "Minimized", "Hidden"]
+                            .get(mode)
+                            .unwrap_or(&"Unknown")
+                            .to_string();
+                    }
+                    result
+                } else {
+                    Err("Add a preview first".into())
+                }
+            }
+            REMOVE => {
+                let session = &self.session;
+                crate::model::remove_preview(&mut self.previews, &mut self.selected, |p| {
+                    session.restore(Some(p.source.handle))
+                })
+            }
+            RESTORE => self.restore_selected(false),
+            RESTORE_ALL => {
+                let r = self.session.restore(None);
+                if r.is_ok() {
+                    for p in &mut self.previews {
+                        p.state = "Preview only".into();
+                    }
+                }
+                r
+            }
+            _ => return,
+        };
+        self.update_font();
+        self.notice = match result {
+            Ok(()) => "Ready. Select a card; double-click to restore and switch.".into(),
+            Err(e) => e,
+        };
+        self.layout();
+    }
+    unsafe fn restore_selected(&mut self, focus: bool) -> Result<(), String> {
+        let p = self
+            .previews
+            .get_mut(self.selected)
+            .ok_or("Add a preview first")?;
+        self.session.restore(Some(p.source.handle))?;
+        p.state = "Preview only".into();
+        if focus {
+            SetForegroundWindow(platform::hwnd(p.source.handle));
+        }
+        Ok(())
+    }
+    unsafe fn tick(&mut self) {
+        let previous_count = self.previews.len();
+        self.session.pulse();
+        if !self.session.healthy() {
+            self.notice =
+                "Recovery guard stopped/intervened. Restart before more experiments.".into();
+        }
+        self.previews
+            .retain(|p| IsWindow(platform::hwnd(p.source.handle)) != 0);
+        self.selected = self.selected.min(self.previews.len().saturating_sub(1));
+        let own = GetCurrentProcess();
+        let mut cpu = platform::times(own).map(|t| t.1).unwrap_or(0);
+        let mut memory = platform::memory(own);
+        if let Some(h) = &self.guard_handle {
+            cpu += platform::times(h.0).map(|t| t.1).unwrap_or(0);
+            memory += platform::memory(h.0);
+        }
+        let elapsed = self.last_sample.elapsed().as_secs_f64();
+        let percent =
+            cpu.saturating_sub(self.last_cpu) as f64 / 10_000_000. / elapsed.max(0.001) * 100.;
+        self.peak_memory = self.peak_memory.max(memory);
+        if let Some(start) = self.benchmark {
+            if start.elapsed().as_secs() >= 5 && self.benchmark_sample.is_none() {
+                self.benchmark_sample = Some((Instant::now(), cpu));
+            }
+            if start.elapsed().as_secs() >= self.benchmark_seconds {
+                if let Some((sample, initial_cpu)) = self.benchmark_sample {
+                    let elapsed = sample.elapsed().as_secs_f64();
+                    println!("BENCHMARK({} previews): app + guard CPU {:.4}% of one core over {:.1}s; peak working set {:.2} MiB",self.previews.len(),cpu.saturating_sub(initial_cpu) as f64/10_000_000./elapsed*100.,elapsed,self.peak_memory as f64/1048576.);
+                }
+                PostMessageW(self.window, WM_CLOSE, 0, 0);
+            }
+        }
+        self.last_cpu = cpu;
+        self.last_sample = Instant::now();
+        self.metrics = format!(
+            "App + guard: {percent:.2}% CPU | {:.1} MiB\nDWM/source GPU use: see Task Manager.",
+            memory as f64 / 1048576.
+        );
+        if self.previews.len() != previous_count {
+            self.layout();
+        } else {
+            let strip = RECT {
+                left: 0,
+                top: self.px(209),
+                right: self.px(2000),
+                bottom: self.px(270),
+            };
+            InvalidateRect(self.window, &strip, 0);
+        }
+    }
+    unsafe fn paint(&self) {
+        let mut ps = std::mem::zeroed();
+        let dc = BeginPaint(self.window, &mut ps);
+        let mut r = RECT::default();
+        GetClientRect(self.window, &mut r);
+        FillRect(dc, &r, GetSysColorBrush(COLOR_WINDOW));
+        SelectObject(dc, self.font);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let draw = |text: &str, area: [i32; 4], flags: u32| {
+            let text = wide(text);
+            let mut r = RECT {
+                left: area[0],
+                top: area[1],
+                right: area[2],
+                bottom: area[3],
+            };
+            DrawTextW(
+                dc,
+                text.as_ptr(),
+                (text.len() - 1) as i32,
+                &mut r,
+                flags | DT_NOPREFIX,
+            );
+        };
+        draw(
+            &self.metrics,
+            [
+                self.px(10),
+                self.px(209),
+                r.right - self.px(10),
+                self.px(245),
+            ],
+            DT_WORDBREAK,
+        );
+        draw(
+            &self.notice,
+            [
+                self.px(10),
+                self.px(246),
+                r.right - self.px(10),
+                self.px(269),
+            ],
+            DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        if ps.rcPaint.bottom > self.px(270) && self.previews.is_empty() {
+            draw("Add up to four windows. Start with a timer, video, or download progress. Then compare each placement mode.\n\nLive updates depend on the source app. Protected, hidden, or minimized windows may freeze or be blank.",[self.px(15),self.px(285),r.right-self.px(15),r.bottom],DT_WORDBREAK);
+        }
+        for (i, p) in self.previews.iter().enumerate() {
+            let a = self.card_area(i);
+            if ps.rcPaint.bottom <= a[1] || ps.rcPaint.top >= a[3] {
+                continue;
+            }
+            let color = if i == self.selected {
+                COLOR_HIGHLIGHT
+            } else {
+                COLOR_WINDOWFRAME
+            };
+            let border = RECT {
+                left: a[0],
+                top: a[1],
+                right: a[2],
+                bottom: a[3],
+            };
+            FrameRect(dc, &border, GetSysColorBrush(color));
+            draw(
+                &format!(
+                    "{}: {} — {}",
+                    i + 1,
+                    p.state,
+                    platform::title(platform::hwnd(p.source.handle))
+                ),
+                [a[0] + 4, a[1] + 2, a[2] - 4, a[1] + self.px(24)],
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+        }
+        EndPaint(self.window, &ps);
+    }
+}
+
+unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_NCCREATE {
+        let create = &*(l as *const CREATESTRUCTW);
+        SetWindowLongPtrW(h, GWLP_USERDATA, create.lpCreateParams as isize);
+        (*(create.lpCreateParams as *const RefCell<App>))
+            .borrow_mut()
+            .window = h;
+    }
+    if msg == WM_GETMINMAXINFO {
+        let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
+            let limits = &mut *(l as *mut MINMAXINFO);
+            limits.ptMinTrackSize.x =
+                ((320. * dpi) as i32).min(info.rcWork.right - info.rcWork.left);
+            limits.ptMinTrackSize.y =
+                ((420. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
+        }
+        return 0;
+    }
+    // Destruction messages can arrive synchronously while another handler borrows App.
+    if msg == WM_DESTROY {
+        KillTimer(h, 1);
+        UnregisterHotKey(h, HOTKEY);
+        PostQuitMessage(0);
+        return 0;
+    }
+    if msg == WM_NCDESTROY {
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        return DefWindowProcW(h, msg, w, l);
+    }
+    // Do not hold an App borrow while DefWindowProc runs a modal move/resize loop.
+    if !matches!(
+        msg,
+        WM_CREATE
+            | WM_SIZE
+            | WM_DPICHANGED
+            | WM_DISPLAYCHANGE
+            | WM_COMMAND
+            | WM_TIMER
+            | WM_HOTKEY
+            | WM_LBUTTONDOWN
+            | WM_LBUTTONDBLCLK
+            | WM_PAINT
+            | WM_CLOSE
+    ) {
+        return DefWindowProcW(h, msg, w, l);
+    }
+    let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
+    if ptr.is_null() {
+        return DefWindowProcW(h, msg, w, l);
+    }
+    // Win32 may synchronously reenter this procedure during a native call.
+    let Ok(mut borrowed) = (*ptr).try_borrow_mut() else {
+        return DefWindowProcW(h, msg, w, l);
+    };
+    let app = &mut *borrowed;
+    match msg {
+        WM_CREATE => {
+            app.create_controls();
+            0
+        }
+        WM_SIZE => {
+            app.layout();
+            0
+        }
+        WM_DPICHANGED => {
+            let r = *(l as *const RECT);
+            app.update_font();
+            SetWindowPos(
+                h,
+                null_mut(),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            app.layout();
+            0
+        }
+        WM_DISPLAYCHANGE => {
+            app.command(RESTORE_ALL, 0);
+            app.refresh_monitors();
+            app.move_to_monitor();
+            0
+        }
+        WM_COMMAND => {
+            app.command(w & 0xffff, ((w >> 16) & 0xffff) as u32);
+            0
+        }
+        WM_TIMER => {
+            app.tick();
+            0
+        }
+        WM_HOTKEY => {
+            app.command(RESTORE_ALL, 0);
+            0
+        }
+        WM_LBUTTONDOWN => {
+            let y = ((l >> 16) as u16) as i16 as i32;
+            for i in 0..app.previews.len() {
+                let a = app.card_area(i);
+                if y >= a[1] && y < a[3] {
+                    app.selected = i;
+                    break;
+                }
+            }
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        WM_LBUTTONDBLCLK => {
+            if let Err(e) = app.restore_selected(true) {
+                app.notice = e;
+            }
+            app.layout();
+            0
+        }
+        WM_PAINT => {
+            app.paint();
+            0
+        }
+        WM_CLOSE => {
+            app.command(RESTORE_ALL, 0);
+            DestroyWindow(h);
+            0
+        }
+        _ => DefWindowProcW(h, msg, w, l),
+    }
+}
+
+pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), String> {
+    let session = Session::new(path)?;
+    let guard_handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
+            0,
+            session.guard.id(),
+        )
+    };
+    let app = Box::new(RefCell::new(App {
+        window: null_mut(),
+        controls: Vec::new(),
+        font: null_mut(),
+        candidates: Vec::new(),
+        monitors: Vec::new(),
+        previews: Vec::new(),
+        selected: 0,
+        session,
+        guard_handle: if guard_handle.is_null() {
+            None
+        } else {
+            Some(Handle(guard_handle))
+        },
+        last_cpu: 0,
+        last_sample: Instant::now(),
+        benchmark: benchmark.then(Instant::now),
+        benchmark_seconds: if demo_pid.is_some() { 20 } else { 65 },
+        benchmark_sample: None,
+        peak_memory: 0,
+        metrics: "Measuring app + guard...".into(),
+        notice: "Preview only until you explicitly apply a placement mode.".into(),
+        hotkey: false,
+        scale: 1.,
+    }));
+    unsafe {
+        let class = wide("StageManagerPrototype.Panel");
+        let instance = GetModuleHandleW(null());
+        let wc = WNDCLASSW {
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(procedure),
+            hInstance: instance,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            hbrBackground: GetSysColorBrush(COLOR_WINDOW),
+            lpszClassName: class.as_ptr(),
+            ..Default::default()
+        };
+        if RegisterClassW(&wc) == 0 {
+            return Err(platform::err("Register panel"));
+        }
+        let h = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            class.as_ptr(),
+            wide("Stage Manager — native preview lab").as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            380,
+            850,
+            null_mut(),
+            null_mut(),
+            instance,
+            &*app as *const RefCell<App> as _,
+        );
+        if h.is_null() {
+            return Err(platform::err("Create panel"));
+        }
+        app.borrow_mut().move_to_monitor();
+        app.borrow_mut().update_font();
+        if let Some(pid) = demo_pid {
+            let mut state = app.borrow_mut();
+            for c in platform::windows()
+                .into_iter()
+                .filter(|c| platform::pid(platform::hwnd(c.handle)) == pid)
+                .take(4)
+            {
+                let thumbnail = Thumbnail::register(h, platform::hwnd(c.handle))?;
+                state.previews.push(Preview {
+                    source: c,
+                    thumbnail,
+                    state: "Preview only".into(),
+                });
+            }
+            if state.previews.len() != 4 {
+                return Err("Live benchmark did not find all four demo sources".into());
+            }
+        }
+        app.borrow_mut().layout();
+        ShowWindow(h, SW_SHOW);
+        let mut msg = std::mem::zeroed();
+        loop {
+            let result = GetMessageW(&mut msg, null_mut(), 0, 0);
+            if result <= 0 {
+                break;
+            }
+            if IsDialogMessageW(h, &msg) == 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        app.borrow_mut().previews.clear();
+        if !app.borrow().font.is_null() {
+            DeleteObject(app.borrow().font);
+        }
+    }
+    Ok(())
+}

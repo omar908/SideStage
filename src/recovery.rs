@@ -1,0 +1,340 @@
+use crate::{
+    model::Journal,
+    platform::{self, wide, Handle},
+};
+use std::os::windows::io::AsRawHandle;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Write,
+    os::windows::{ffi::OsStrExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Child, Command},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::Threading::*};
+
+pub fn default_path() -> Result<PathBuf, String> {
+    let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA unavailable")?;
+    Ok(PathBuf::from(base)
+        .join("StageManagerPrototype")
+        .join("recovery.json"))
+}
+
+pub fn instance_lock() -> Result<Handle, String> {
+    let h = unsafe {
+        CreateMutexW(
+            std::ptr::null(),
+            0,
+            wide("Local\\StageManagerPrototype.Instance").as_ptr(),
+        )
+    };
+    if h.is_null() {
+        return Err(platform::err("Create single-instance mutex"));
+    }
+    let lock = Handle(h);
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        return Err(
+            "The prototype is already running. Use Restore all or Ctrl+Alt+F12 in that instance."
+                .into(),
+        );
+    }
+    Ok(lock)
+}
+
+pub fn load(path: &Path) -> Result<Journal, String> {
+    match fs::read(path) {
+        Ok(bytes) => Journal::decode(&bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Journal::fresh()),
+        Err(e) => Err(format!("Read recovery journal: {e}")),
+    }
+}
+
+pub fn save(path: &Path, journal: &Journal) -> Result<(), String> {
+    let parent = path.parent().ok_or("Recovery path has no parent")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec(journal).map_err(|e| e.to_string())?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&tmp)
+        .map_err(|e| e.to_string())?;
+    file.write_all(&bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|e| e.to_string())?;
+    drop(file);
+    let from: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    if unsafe {
+        MoveFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        return Err(platform::err("Commit recovery journal"));
+    }
+    Ok(())
+}
+
+pub fn recover_file(path: &Path) -> Result<(), String> {
+    let mut journal = load(path)?;
+    if journal.windows.is_empty() {
+        return Ok(());
+    }
+    let mut failures = Vec::new();
+    journal
+        .windows
+        .retain(|saved| match platform::restore(saved) {
+            Ok(()) => false,
+            Err(e) => {
+                failures.push(e);
+                true
+            }
+        });
+    save(path, &journal)?;
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
+}
+
+fn event(base: &str, suffix: &str, manual: bool) -> Result<Handle, String> {
+    let h = unsafe {
+        CreateEventW(
+            std::ptr::null(),
+            manual.into(),
+            0,
+            wide(&format!("Local\\{base}.{suffix}")).as_ptr(),
+        )
+    };
+    if h.is_null() {
+        Err(platform::err("Create recovery event"))
+    } else {
+        Ok(Handle(h))
+    }
+}
+fn open_event(base: &str, suffix: &str) -> Result<Handle, String> {
+    let h = unsafe {
+        OpenEventW(
+            SYNCHRONIZE | EVENT_MODIFY_STATE,
+            0,
+            wide(&format!("Local\\{base}.{suffix}")).as_ptr(),
+        )
+    };
+    if h.is_null() {
+        Err(platform::err("Open recovery event"))
+    } else {
+        Ok(Handle(h))
+    }
+}
+
+pub struct Session {
+    pub path: PathBuf,
+    property: String,
+    heartbeat: Handle,
+    recovered: Handle,
+    stop: Handle,
+    pub guard: Child,
+}
+
+impl Session {
+    pub fn new(path: PathBuf) -> Result<Self, String> {
+        let pid = unsafe { GetCurrentProcessId() };
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos();
+        let property = format!("StageManagerPrototype.{pid}.{stamp}");
+        let heartbeat = event(&property, "heartbeat", false)?;
+        let recovered = event(&property, "recovered", true)?;
+        let stop = event(&property, "stop", true)?;
+        let ready = event(&property, "ready", false)?;
+        let mut guard = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+            .arg("--guard")
+            .arg(pid.to_string())
+            .arg(&property)
+            .arg(&path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Start recovery guard: {e}"))?;
+        if unsafe { WaitForSingleObject(ready.0, 5000) } != WAIT_OBJECT_0 {
+            let _ = guard.kill();
+            let _ = guard.wait();
+            return Err("Recovery guard did not become ready; no windows were moved".into());
+        }
+        Ok(Self {
+            path,
+            property,
+            heartbeat,
+            recovered,
+            stop,
+            guard,
+        })
+    }
+    pub fn pulse(&self) {
+        unsafe {
+            SetEvent(self.heartbeat.0);
+        }
+    }
+    pub fn healthy(&mut self) -> bool {
+        (unsafe { WaitForSingleObject(self.recovered.0, 0) != WAIT_OBJECT_0 })
+            && matches!(self.guard.try_wait(), Ok(None))
+    }
+    pub fn apply(&mut self, h: HWND, mode: usize) -> Result<(), String> {
+        if !self.healthy() {
+            return Err("Recovery guard intervened or stopped. Restart the prototype before moving windows.".into());
+        }
+        self.pulse();
+        let mut journal = load(&self.path)?;
+        // Discard stale records before assigning this session marker to a recycled HWND.
+        journal
+            .windows
+            .retain(|w| w.hwnd != h as u64 || platform::same_window(w));
+        if !journal
+            .windows
+            .iter()
+            .any(|w| w.hwnd == h as u64 && platform::same_window(w))
+        {
+            if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(h) } == 0 {
+                return Err("Select a visible window first".into());
+            }
+            let saved = platform::snapshot(h, &self.property)?;
+            journal.windows.push(saved.clone());
+            if let Err(e) = save(&self.path, &journal) {
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::RemovePropW(
+                        h,
+                        wide(&saved.property).as_ptr(),
+                    );
+                }
+                return Err(format!("No window moved: {e}"));
+            }
+        }
+        if !self.healthy() {
+            return Err("Guard intervened during journal write; no placement applied".into());
+        }
+        self.pulse();
+        platform::change(h, mode)
+    }
+    pub fn restore(&self, target: Option<u64>) -> Result<(), String> {
+        if unsafe { WaitForSingleObject(self.recovered.0, 0) } == WAIT_OBJECT_0
+            && unsafe { WaitForSingleObject(self.guard.as_raw_handle() as HANDLE, 2000) }
+                != WAIT_OBJECT_0
+        {
+            return Err("Guard recovery is still in progress; retry shortly".into());
+        }
+        let mut journal = load(&self.path)?;
+        let mut errors = Vec::new();
+        journal.windows.retain(|w| {
+            if target.is_some_and(|h| h != w.hwnd) {
+                return true;
+            }
+            match platform::restore(w) {
+                Ok(()) => false,
+                Err(e) => {
+                    errors.push(e);
+                    true
+                }
+            }
+        });
+        save(&self.path, &journal)?;
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Err(e) = self.restore(None) {
+            eprintln!("Recovery remains pending: {e}");
+        }
+        unsafe {
+            SetEvent(self.stop.0);
+        }
+        // Let final recovery finish before releasing the primary instance lock.
+        unsafe {
+            WaitForSingleObject(self.guard.as_raw_handle() as HANDLE, 3000);
+        }
+    }
+}
+
+pub fn guard(args: &[String]) -> Result<(), String> {
+    if args.len() != 3 {
+        return Err("Invalid guard arguments".into());
+    }
+    platform::enable_dpi();
+    // Keep the instance object alive until recovery finishes, including after parent death.
+    let lock = unsafe {
+        CreateMutexW(
+            std::ptr::null(),
+            0,
+            wide("Local\\StageManagerPrototype.Instance").as_ptr(),
+        )
+    };
+    if lock.is_null() {
+        return Err(platform::err("Hold recovery instance lock"));
+    }
+    let _lock = Handle(lock);
+    let pid = args[0].parse::<u32>().map_err(|e| e.to_string())?;
+    let parent = platform::process(pid)?;
+    let beat = open_event(&args[1], "heartbeat")?;
+    let recovered = open_event(&args[1], "recovered")?;
+    let stop = open_event(&args[1], "stop")?;
+    let ready = open_event(&args[1], "ready")?;
+    let path = Path::new(&args[2]);
+    unsafe {
+        SetEvent(ready.0);
+    }
+    let handles = [parent.0, beat.0, stop.0];
+    let mut last = Instant::now();
+    loop {
+        let wait =
+            unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, 1000) };
+        if wait == WAIT_OBJECT_0 + 1 {
+            last = Instant::now();
+            continue;
+        }
+        if wait == WAIT_OBJECT_0
+            || wait == WAIT_OBJECT_0 + 2
+            || wait == WAIT_FAILED
+            || last.elapsed() >= Duration::from_secs(8)
+        {
+            unsafe {
+                SetEvent(recovered.0);
+            }
+            let result = recover_file(path);
+            // A marker without window names gives the smoke test an observable completion signal.
+            if let Some(dir) = path.parent() {
+                let _ = File::create(dir.join("guard-finished"));
+            }
+            return result;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn journal_atomic_replace_and_corruption_are_handled() {
+        let dir = std::env::temp_dir().join(format!("stage-journal-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("recovery.json");
+        assert!(load(&path).unwrap().windows.is_empty());
+        save(&path, &Journal::fresh()).unwrap();
+        save(&path, &Journal::fresh()).unwrap();
+        assert_eq!(load(&path).unwrap().version, 1);
+        fs::write(&path, b"not json").unwrap();
+        assert!(recover_file(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"not json");
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+}

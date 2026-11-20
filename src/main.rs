@@ -1,0 +1,59 @@
+#[cfg(windows)]
+mod demo;
+mod model;
+#[cfg(windows)]
+mod platform;
+#[cfg(windows)]
+mod recovery;
+#[cfg(windows)]
+mod smoke;
+#[cfg(windows)]
+mod ui;
+
+fn main() {
+    #[cfg(windows)]
+    if let Err(error) = run() {
+        eprintln!("Stage Manager prototype: {error}");
+        std::process::exit(1);
+    }
+    #[cfg(not(windows))]
+    eprintln!("This prototype requires Windows 10/11.");
+}
+
+#[cfg(windows)]
+fn run() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("--demo") => demo::run(),
+        Some("--guard") => recovery::guard(&args[2..]),
+        Some("--smoke-test") => {
+            let _lock = recovery::instance_lock()?;
+            smoke::run()
+        }
+        Some("--test-worker") => smoke::worker(&args[2..]),
+        Some("--help") => {
+            println!("stage-manager-prototype [--recover | --smoke-test | --idle-benchmark | --live-benchmark | --demo]\nRun without arguments for the preview lab. No startup registration or network access.");
+            Ok(())
+        }
+        None | Some("--recover") | Some("--idle-benchmark") | Some("--live-benchmark") => {
+            let _lock = recovery::instance_lock()?;
+            platform::enable_dpi();
+            let path = recovery::default_path()?;
+            recovery::recover_file(&path)?;
+            if args.get(1).is_some_and(|a| a == "--recover") {
+                return Ok(());
+            }
+            let demos = if args.get(1).is_some_and(|a| a == "--live-benchmark") {
+                Some(demo::Sources::start()?)
+            } else {
+                None
+            };
+            ui::run(
+                path,
+                args.get(1).is_some_and(|a| a.ends_with("benchmark")),
+                demos.as_ref().map(|d| d.0.id()),
+            )
+        }
+        _ => Err("Unknown argument; use --help".into()),
+    }
+}
