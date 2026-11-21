@@ -1,0 +1,17 @@
+source,mode,recorded_at_utc,preview_result,first_value,second_value,underlying_work,restore_result,notes
+"browser_transfer","visible","2026-11-21T02:39:55.731Z","changing","27.19 MiB","30.88 MiB","continued","passed","Explicitly raised source then panel; two screenshots with source unmodified"
+"browser_transfer","off_screen","2026-11-21T02:39:55.731Z","stale","37.13 MiB","37.13 MiB","continued","passed","Fixture telemetry later exceeded 43 MiB and reported hidden"
+"browser_transfer","minimized_by_prototype","2026-11-21T02:39:55.731Z","stale","46.94 MiB","46.94 MiB","continued","passed","Telemetry later exceeded 55 MiB; restored preview advanced to 57.00 MiB"
+"browser_transfer","minimized_manually","2026-11-21T02:39:55.731Z","stale","78.56 MiB","78.56 MiB","continued","passed via target activation","Used actual Windows system-menu Minimize; initial titlebar-button attempt did not minimize and was excluded"
+"browser_transfer","hidden","2026-11-21T02:39:55.731Z","stale","58.50 MiB","58.50 MiB","continued","passed","Restore selected succeeded before next trial"
+"browser_video","visible","2026-11-21T02:44:51.471Z","changing","FRAME 44 / 4.30s","FRAME 39 / 3.81s","looping video played","passed","Different colored decoded frames; time wraps because clip loops"
+"browser_video","off_screen","2026-11-21T02:44:51.471Z","stale","FRAME 50 / 4.87s","FRAME 50 / 4.87s","playback clock continued","passed","Telemetry reported hidden with videoTime 2.444s; restore showed FRAME 4"
+"browser_video","minimized_by_prototype","2026-11-21T02:44:51.471Z","stale","FRAME 19 / 1.88s","FRAME 19 / 1.88s","see telemetry log","passed","Restoration briefly gray then repainted FRAME 54"
+"browser_video","minimized_manually","2026-11-21T02:44:51.471Z","stale","FRAME 13 / 1.36s","FRAME 13 / 1.36s","see telemetry log","passed via target activation","Actual Windows system-menu Minimize; no prototype placement action"
+"browser_video","hidden","2026-11-21T02:44:51.471Z","stale","FRAME 44 / 4.29s","FRAME 44 / 4.29s","see telemetry log","passed","Restoration repainted FRAME 18"
+"explorer_copy","visible","2026-11-21T02:52:16.732Z","changing","22 percent","34 percent","continued","passed","Real Explorer copy dialog; 60000 generated files"
+"explorer_copy","off_screen","2026-11-21T02:58:31.097Z","partially_changing","40 percent","49 percent","continued","passed","Thumbnail title/chart advanced but a client summary field remained at 40 percent; panel caption also remained stale"
+"explorer_copy","minimized_by_prototype","2026-11-21T02:52:16.732Z","stale","60 percent","60 percent","continued","passed","Restoring later showed progress at 78 percent"
+"explorer_copy","minimized_manually","2026-11-21T03:00:33.457Z","stale","26 percent","26 percent","continued to 41 percent","visually reactivated","Repeated early; cleanup Escape canceled disposable second copy after observation; original copy completed 60000 files"
+"explorer_copy","hidden","2026-11-21T02:52:16.732Z","stale","78 percent","78 percent","continued","passed","Restoring later showed progress at 94 percent"
+terminal,all,,,,,,,manual_only_skill_restriction

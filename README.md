@@ -106,6 +106,13 @@ CPU/GPU/power readings before and after adding one and four changing sources.
 Also compare the demo sources running without the panel, to separate their cost.
 See [the experiment plan](docs/PROTOTYPE-PLAN.md) for the test matrix and decision.
 
+## Real-application liveness observations
+
+See [the liveness report](docs/LIVENESS-REPORT.md) and
+[reproducible fixture instructions](tests/liveness/README.md). Browser and Explorer
+comparisons showed app-dependent off-screen behavior and stale minimized/hidden
+previews. A capture-backend comparison is the next experiment.
+
 ## Validate
 
 ```powershell

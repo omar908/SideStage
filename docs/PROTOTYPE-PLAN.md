@@ -41,8 +41,8 @@ not solved by granting administrator privileges or weakening recovery.
 ## Results
 
 Automated recovery and local baseline results are recorded in
-`docs/LOCAL-RESULTS.md`. Manual source liveness and real mixed-monitor hardware
-testing are pending. CI does not claim to validate a live interactive desktop.
+`docs/LOCAL-RESULTS.md`. Browser/Explorer liveness findings are recorded in `LIVENESS-REPORT.md`;
+terminal coverage and real mixed-monitor hardware testing remain pending. CI does not claim to validate a live interactive desktop.
 
 ## References
 
@@ -75,3 +75,34 @@ preview guarantee for minimized apps is made.
 Remove selected is implemented now: restoration must succeed before releasing
 the thumbnail, freeing one of the four slots. A regression test checks failure
 retention, successful removal, selection clamping, and slot reuse.
+
+## Next decision gates (priority order)
+
+The current measurements justify continuing the native/DWM approach. They do not
+select a final UI toolkit or prove live previews across source-window states.
+Keep Live, Snapshots (interval/events), Frozen last frame, and Icons only as
+proposed policies; do not implement them as part of these validation gates.
+
+| Priority | Experiment | Evidence needed / decision informed |
+| --- | --- | --- |
+| 1 | Real source liveness: browser progress/video, terminal, Explorer copy; visible vs off-screen vs hidden vs minimized | Record changing/stale/blank and whether background work continues. Determines whether off-screen DWM can be the default live path and where fallback is required. |
+| 2 | Real-window recovery and interference: remove/re-add after four slots, Restore all, rescue shortcut, close, kill UI only; manual move/minimize; source closes | Verify original placement/state returns and other windows/focus/Alt+Tab/taskbar behavior remain usable. Determines whether the current placement strategy is acceptable. |
+| 3 | Multiple monitors: 225% and a different scale, negative origins, panel/source moves, disconnect/reconnect; sleep/resume | Verify usable panel sizing, thumbnail aspect, reachable restored windows, and safe handling of topology changes. Determines DPI/recovery requirements. |
+| 4 | Whole-system cost: same sources alone, then one/four previews; repeat longer samples | Record panel + guard, DWM and source CPU/GPU, private memory, and power/battery observations. The current short active sample excludes most rendering cost. |
+| 5 | Composition spike after gates 1–4: native thumbnail with overlaid label/close button, clipping, hover, resize and simple transition | Establish which effects DWM can compose acceptably and what renderer integration is required. Then compare candidate native UI toolkits against this concrete constraint. |
+
+Use disposable sources for termination tests and stop only the main prototype,
+leaving its guard alive. Avoid expanding this into a polished settings/theme UI
+or automatic staging before the evidence above is recorded.
+
+We can discuss broad architectural options now. A toolkit decision should wait
+for the liveness/placement results and composition spike. If reliable off-screen
+liveness fails for representative apps, explicitly evaluate a capture backend
+rather than assuming any toolkit or refresh timer will solve it.
+
+## Liveness gate outcome
+
+See [LIVENESS-REPORT.md](LIVENESS-REPORT.md): the browser sources froze fully
+off-screen, while Explorer only partially updated. Next compare capture backends
+for the same browser fixtures before committing to a universal live-preview path.
+Keep the toolkit decision open; no preview-policy implementation is added here.

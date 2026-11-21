@@ -659,7 +659,11 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
             return Err(platform::err("Register panel"));
         }
         let h = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
+            if cfg!(feature = "automation-window") {
+                WS_EX_APPWINDOW
+            } else {
+                WS_EX_TOOLWINDOW
+            },
             class.as_ptr(),
             wide("Stage Manager — native preview lab").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,

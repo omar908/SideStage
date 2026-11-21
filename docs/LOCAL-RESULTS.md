@@ -39,10 +39,26 @@ The refined empty-panel sample meets the proposed <0.1%-of-one-core CPU and
 <30-MiB working-set targets on this machine. A single passing sample does not
 establish behavior on other hardware or power configurations.
 
-## Pending manual evidence
+## User manual feedback
 
-- Confirm changing pixels in previews by looking at real application progress.
-- Compare rendering behavior in visible, off-screen, minimized, and hidden modes.
+- Basic preview/prototype behavior reported working well.
+- Manually minimizing a source through Windows stopped its preview updating.
+  Source application and full mode matrix have not yet been recorded.
+- Four-slot replacement exposed a missing removal control; Remove selected was
+  added with restore-before-removal behavior and a regression test. Manual
+  confirmation of the new removal control is pending.
+
+## Real-application liveness results
+
+Browser and Explorer comparisons are now recorded in [LIVENESS-REPORT.md](LIVENESS-REPORT.md)
+and [LIVENESS-RESULTS.csv](LIVENESS-RESULTS.csv). Visible previews changed; browser
+off-screen previews froze; Explorer had partial off-screen updates. Minimized
+and hidden previews froze for these sources. This does not generalize to every app.
+
+## Remaining evidence
+
+- Compare a capture backend with DWM for the browser limitations.
+- Complete the manual terminal row and broader app/browser coverage.
 - Check mixed-DPI monitor movement, 225% scaling, and display reconnection.
 - Record DWM/source CPU/GPU and battery impact with and without previews.
 - Check elevated apps, protected content, fullscreen apps, and focus behavior.
