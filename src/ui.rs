@@ -1,3 +1,4 @@
+use crate::controls::*;
 use crate::{
     platform::{self, wide, Candidate, Handle, Monitor},
     preview::{Backend, Renderer},
@@ -12,25 +13,15 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
-    System::{LibraryLoader::GetModuleHandleW, Threading::*},
+    System::{LibraryLoader::GetModuleHandleW, SystemServices::SS_NOPREFIX, Threading::*},
     UI::{Controls::SetScrollInfo, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
-const ADD: usize = 101;
-const REFRESH: usize = 102;
-const APPLY: usize = 103;
-const RESTORE: usize = 104;
-const RESTORE_ALL: usize = 105;
-const MONITOR: usize = 106;
-const SOURCE: usize = 107;
-const MODE: usize = 108;
-const REMOVE: usize = 109;
-const BACKEND: usize = 110;
-const AUTO: usize = 111;
 const HOTKEY: i32 = 41;
 const SHOW_PANEL_HOTKEY: i32 = 42;
 struct Preview {
     source: Candidate,
+    chrome: crate::cards::Chrome,
     identity: Option<crate::model::SavedWindow>,
     latest_placement: Option<crate::model::SavedWindow>,
     thumbnail: Renderer,
@@ -48,7 +39,9 @@ struct App {
     scroll: i32,
     wheel_remainder: i32,
     controls: Vec<(usize, HWND)>,
+    diagnostics: Option<crate::diagnostics::Window>,
     font: HFONT,
+    bold_font: HFONT,
     candidates: Vec<Candidate>,
     monitors: Vec<Monitor>,
     previews: Vec<Preview>,
@@ -80,10 +73,16 @@ impl App {
     fn px(&self, n: i32) -> i32 {
         (n as f64 * self.scale).round() as i32
     }
-    unsafe fn create_controls(&mut self) {
+    unsafe fn create_controls(&mut self) -> Result<(), String> {
+        self.diagnostics = Some(crate::diagnostics::Window::new(self.window)?);
         for (id, class, label, style) in [
             (SOURCE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL),
             (ADD, "BUTTON", "Add and park", BS_PUSHBUTTON as u32),
+            (DIAGNOSTICS,"BUTTON","Diagnostics…",BS_PUSHBUTTON as u32),
+            (DIAG_METRICS,"STATIC","",SS_NOPREFIX),
+            (DIAG_STATUS,"STATIC","",SS_NOPREFIX),
+            (DIAG_SELECTED,"STATIC","No window selected",SS_NOPREFIX),
+            (DIAG_HELP,"STATIC","Select a sidebar card before applying experiments. Closing this window keeps Stage Manager running. WGC is an experimental comparison backend.",SS_NOPREFIX),
             (
                 AUTO,
                 "BUTTON",
@@ -114,20 +113,22 @@ impl App {
                 BS_PUSHBUTTON as u32,
             ),
         ] {
+            let parent=if matches!(id,BACKEND|MODE|APPLY|RESTORE|REMOVE|MONITOR|DIAG_METRICS|DIAG_STATUS|DIAG_SELECTED|DIAG_HELP) {self.diagnostics.as_ref().unwrap().handle} else {self.window};
             let h = CreateWindowExW(
                 0,
                 wide(class).as_ptr(),
                 wide(label).as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+                WS_CHILD | WS_VISIBLE | (if class=="STATIC" {0}else{WS_TABSTOP}) | style,
                 0,
                 0,
                 0,
                 0,
-                self.window,
+                parent,
                 id as HMENU,
                 GetModuleHandleW(null()),
                 null(),
             );
+            if h.is_null() {return Err(platform::err("Create sidebar control"));}
             self.controls.push((id, h));
         }
         for label in [
@@ -177,6 +178,7 @@ impl App {
             eprintln!("Ctrl+Alt+F11 is already in use; bring the panel back with Alt+Tab or its taskbar button.");
         }
         SetTimer(self.window, 1, 1000, None);
+        Ok(())
     }
     unsafe fn update_font(&mut self) {
         self.scale = GetDpiForWindow(self.window).max(96) as f64 / 96.;
@@ -197,12 +199,40 @@ impl App {
             wide("Segoe UI").as_ptr(),
         );
         for (_, h) in &self.controls {
-            SendMessageW(*h, WM_SETFONT, font as usize, 1);
+            if GetParent(*h) == self.window {
+                SendMessageW(*h, WM_SETFONT, font as usize, 1);
+            }
+        }
+        for p in &self.previews {
+            SendMessageW(p.chrome.button, WM_SETFONT, font as usize, 1);
         }
         if !self.font.is_null() {
             DeleteObject(self.font);
         }
         self.font = font;
+        let bold = CreateFontW(
+            -self.px(14),
+            0,
+            0,
+            0,
+            600,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            0,
+            0,
+            CLEARTYPE_QUALITY as u32,
+            0,
+            wide("Segoe UI").as_ptr(),
+        );
+        if !self.bold_font.is_null() {
+            DeleteObject(self.bold_font);
+        }
+        self.bold_font = bold;
+        if let Some(d) = &self.diagnostics {
+            d.layout();
+        }
     }
     unsafe fn refresh_windows(&mut self) {
         self.candidates = platform::windows();
@@ -265,7 +295,7 @@ impl App {
         unsafe {
             GetClientRect(self.window, &mut r);
         }
-        [0, self.px(336), r.right, r.bottom]
+        [0, self.px(196), r.right, r.bottom]
     }
     fn card_area(&self, i: usize) -> [i32; 4] {
         let v = self.viewport();
@@ -305,34 +335,54 @@ impl App {
         SetScrollInfo(self.window, SB_VERT, &info, 1);
         let w = (r.right - self.px(20)).max(20);
         for (id, x, y, width, height) in [
-            (SOURCE, 10, 10, w, 220),
-            (ADD, 10, 42, (w - self.px(6)) / 2, 28),
-            (REFRESH, 0, 42, (w - self.px(6)) / 2, 28),
-            (AUTO, 10, 238, w, 28),
-            (BACKEND, 10, 76, w, 160),
-            (MONITOR, 10, 108, w, 180),
-            (MODE, 10, 140, w, 160),
-            (APPLY, 10, 172, (w - self.px(6)) / 2, 28),
-            (RESTORE, 0, 172, (w - self.px(6)) / 2, 28),
-            (RESTORE_ALL, 10, 206, (w - self.px(6)) / 2, 28),
-            (REMOVE, 0, 206, (w - self.px(6)) / 2, 28),
+            (SOURCE, self.px(10), 10, w, 220),
+            (ADD, self.px(10), 42, (w - self.px(6)) / 2, 28),
+            (
+                REFRESH,
+                self.px(16) + (w - self.px(6)) / 2,
+                42,
+                (w - self.px(6)) / 2,
+                28,
+            ),
+            (AUTO, self.px(10), 76, w, 28),
+            (RESTORE_ALL, self.px(10), 110, (w - self.px(6)) / 2, 28),
+            (
+                DIAGNOSTICS,
+                self.px(16) + (w - self.px(6)) / 2,
+                110,
+                (w - self.px(6)) / 2,
+                28,
+            ),
         ] {
-            let x = if x == 0 {
-                self.px(16) + (w - self.px(6)) / 2
-            } else {
-                self.px(x)
-            };
             MoveWindow(self.control(id), x, self.px(y), width, self.px(height), 1);
         }
         for (i, p) in self.previews.iter().enumerate() {
             let mut area = self.card_area(i);
-            area[1] += self.px(60);
+            let a = area;
+            p.chrome.layout(
+                [
+                    a[2] - self.px(80),
+                    a[1] + self.px(38),
+                    a[2] - self.px(8),
+                    a[1] + self.px(64),
+                ],
+                self.viewport(),
+            );
+            area[1] += self.px(72);
             p.thumbnail.layout(area, self.viewport());
         }
+        self.sync_diagnostics();
         InvalidateRect(self.window, null(), 0);
     }
     unsafe fn command(&mut self, id: usize, notification: u32) {
         let result = match id {
+            DIAGNOSTICS => {
+                self.sync_diagnostics();
+                if let Some(d) = &self.diagnostics {
+                    d.show();
+                }
+                Ok(())
+            }
             BACKEND if notification == CBN_SELCHANGE => self.switch_backend(),
             MONITOR if notification == CBN_SELCHANGE => {
                 self.move_to_monitor();
@@ -397,21 +447,7 @@ impl App {
                     Err("Add a preview first".into())
                 }
             }
-            REMOVE => {
-                if let Err(error) = self.remember_active() {
-                    return self.show_error(error);
-                }
-                let session = &self.session;
-                let removed = self.previews.get(self.selected).map(|p| p.source.handle);
-                let result =
-                    crate::model::remove_preview(&mut self.previews, &mut self.selected, |p| {
-                        session.finish(p.source.handle, p.latest_placement.as_ref())
-                    });
-                if result.is_ok() && self.active == removed {
-                    self.active = None;
-                }
-                result
-            }
+            REMOVE => self.remove_card(self.selected),
             RESTORE => self.activate_selected(),
             RESTORE_ALL => {
                 self.pause_enrollment();
@@ -433,6 +469,42 @@ impl App {
             Err(e) => e,
         };
         self.layout();
+    }
+    unsafe fn remove_card(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.previews.len() {
+            return Err("Select a window first".into());
+        }
+        self.remember_active()?;
+        self.selected = index;
+        let removed = self.previews[index].source.handle;
+        let session = &self.session;
+        crate::model::remove_preview(&mut self.previews, &mut self.selected, |p| {
+            session.finish(p.source.handle, p.latest_placement.as_ref())
+        })?;
+        if self.active == Some(removed) {
+            self.active = None;
+        }
+        Ok(())
+    }
+    unsafe fn sync_diagnostics(&self) {
+        if let Some(d) = &self.diagnostics {
+            let selected = self
+                .previews
+                .get(self.selected)
+                .map(|p| {
+                    format!(
+                        "Selected: {}\n{} · {}",
+                        p.source.title, p.chrome.app_name, p.state
+                    )
+                })
+                .unwrap_or_else(|| "No window selected".into());
+            let status = self
+                .previews
+                .get(self.selected)
+                .map(|p| format!("{}\n{}", self.notice, p.thumbnail.status()))
+                .unwrap_or_else(|| self.notice.clone());
+            d.update(&self.metrics, &status, &selected);
+        }
     }
     unsafe fn place_dock(&mut self) -> Result<(), String> {
         if let Some(dock) = &mut self.dock {
@@ -485,6 +557,7 @@ impl App {
             return Err("Emergency hotkey unavailable; cannot park sources".into());
         }
         let thumbnail = Renderer::create(self.backend, self.window, platform::hwnd(c.handle))?;
+        let chrome = crate::cards::Chrome::new(self.window, platform::hwnd(c.handle), self.font)?;
         if self.dock.is_none() {
             self.dock = Some(crate::dock::Dock::new(self.window)?);
             self.place_dock()?;
@@ -498,6 +571,7 @@ impl App {
             if let Err(restore) = self.session.restore(Some(c.handle)) {
                 self.previews.push(Preview {
                     source: c.clone(),
+                    chrome,
                     identity: self.session.managed(c.handle).ok(),
                     latest_placement: None,
                     thumbnail,
@@ -510,6 +584,7 @@ impl App {
         let identity = self.session.managed(c.handle)?;
         self.previews.push(Preview {
             source: c,
+            chrome,
             latest_placement: Some(identity.clone()),
             identity: Some(identity),
             thumbnail,
@@ -796,6 +871,25 @@ impl App {
         }
         self.last_cpu = cpu;
         self.last_sample = Instant::now();
+        for i in 0..self.previews.len() {
+            let a = self.card_area(i);
+            let v = self.viewport();
+            if a[3] > v[1] && a[1] < v[3] {
+                let title = platform::title(platform::hwnd(self.previews[i].source.handle));
+                if !title.is_empty() && title != self.previews[i].source.title {
+                    self.previews[i].source.title = title;
+                    let r = RECT {
+                        left: a[0],
+                        top: a[1].max(v[1]),
+                        right: a[2],
+                        bottom: (a[1] + self.px(72)).min(v[3]),
+                    };
+                    if r.bottom > r.top {
+                        InvalidateRect(self.window, &r, 0);
+                    }
+                }
+            }
+        }
         self.metrics = format!(
             "App + guard: {percent:.2}% CPU | {:.1} MiB\nDWM/source GPU use: see Task Manager.",
             memory as f64 / 1048576.
@@ -805,12 +899,13 @@ impl App {
         } else {
             let strip = RECT {
                 left: 0,
-                top: self.px(275),
+                top: self.px(144),
                 right: self.px(2000),
-                bottom: self.px(336),
+                bottom: self.px(196),
             };
             InvalidateRect(self.window, &strip, 0);
         }
+        self.sync_diagnostics();
     }
     unsafe fn paint(&self) {
         let mut ps = std::mem::zeroed();
@@ -837,27 +932,31 @@ impl App {
             );
         };
         draw(
-            &self.metrics,
-            [
-                self.px(10),
-                self.px(275),
-                r.right - self.px(10),
-                self.px(311),
-            ],
-            DT_WORDBREAK,
-        );
-        draw(
             &self.notice,
             [
                 self.px(10),
-                self.px(312),
+                self.px(146),
                 r.right - self.px(10),
-                self.px(335),
+                self.px(170),
             ],
             DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        if ps.rcPaint.bottom > self.px(336) && self.previews.is_empty() {
-            draw("Minimize a normal app to park it here, or use Add and park. Scroll to reach more windows. Click a card to activate it and park the previous managed window. Remove restores a window and stops managing it.\n\nLive updates depend on the source app. Protected, hidden, or minimized windows may freeze or be blank.",[self.px(15),self.px(351),r.right-self.px(15),r.bottom],DT_WORDBREAK);
+        draw(
+            &format!(
+                "{} windows · minimize enrollment {}",
+                self.previews.len(),
+                if self.auto_enroll { "on" } else { "paused" }
+            ),
+            [
+                self.px(10),
+                self.px(171),
+                r.right - self.px(10),
+                self.px(195),
+            ],
+            DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        if self.previews.is_empty() {
+            draw("Minimize an app to add it here, or use Add and park.\n\nClick a card to switch windows. Remove returns a window to your desktop without closing it.",[self.px(15),self.px(212),r.right-self.px(15),r.bottom],DT_WORDBREAK);
         }
         let saved_dc = SaveDC(dc);
         let clip = self.viewport();
@@ -879,23 +978,61 @@ impl App {
                 bottom: a[3],
             };
             FrameRect(dc, &border, GetSysColorBrush(color));
-            draw(
-                &p.thumbnail.status(),
-                [a[0] + 4, a[1] + self.px(24), a[2] - 4, a[1] + self.px(60)],
-                DT_WORDBREAK,
+            let active = self.active == Some(p.source.handle);
+            let header = RECT {
+                left: a[0] + 1,
+                top: a[1] + 1,
+                right: a[2] - 1,
+                bottom: a[1] + self.px(70),
+            };
+            FillRect(
+                dc,
+                &header,
+                GetSysColorBrush(if active {
+                    COLOR_HIGHLIGHT
+                } else {
+                    COLOR_BTNFACE
+                }),
             );
-            p.thumbnail
-                .paint(dc, [a[0] + 2, a[1] + self.px(60), a[2] - 2, a[3] - 2]);
+            SetTextColor(
+                dc,
+                GetSysColor(if active {
+                    COLOR_HIGHLIGHTTEXT
+                } else {
+                    COLOR_BTNTEXT
+                }),
+            );
+            p.chrome
+                .draw_icon(dc, a[0] + self.px(10), a[1] + self.px(8), self.px(26));
+            SelectObject(dc, self.bold_font);
+            draw(
+                &p.source.title,
+                [
+                    a[0] + self.px(46),
+                    a[1] + self.px(6),
+                    a[2] - self.px(8),
+                    a[1] + self.px(32),
+                ],
+                DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+            );
+            SelectObject(dc, self.font);
             draw(
                 &format!(
-                    "{}: {} — {}",
-                    i + 1,
-                    p.state,
-                    platform::title(platform::hwnd(p.source.handle))
+                    "{} · {}",
+                    if active { "Active" } else { &p.state },
+                    p.chrome.app_name
                 ),
-                [a[0] + 4, a[1] + 2, a[2] - 4, a[1] + self.px(24)],
-                DT_SINGLELINE | DT_END_ELLIPSIS,
+                [
+                    a[0] + self.px(10),
+                    a[1] + self.px(38),
+                    a[2] - self.px(86),
+                    a[1] + self.px(64),
+                ],
+                DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
             );
+            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+            p.thumbnail
+                .paint(dc, [a[0] + 2, a[1] + self.px(72), a[2] - 2, a[3] - 2]);
         }
         RestoreDC(dc, saved_dc);
         EndPaint(self.window, &ps);
@@ -991,10 +1128,14 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     };
     let app = &mut *borrowed;
     match msg {
-        WM_CREATE => {
-            app.create_controls();
-            0
-        }
+        WM_CREATE => match app.create_controls() {
+            Ok(()) => 0,
+            Err(e) => {
+                app.notice = e;
+                eprintln!("{}", app.notice);
+                -1
+            }
+        },
         WM_SIZE => {
             if w == SIZE_MINIMIZED as usize && app.dock.is_some() {
                 app.pause_enrollment();
@@ -1094,6 +1235,21 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_COMMAND => {
+            if w & 0xffff == CARD_REMOVE {
+                if let Some(index) = app
+                    .previews
+                    .iter()
+                    .position(|p| p.chrome.button == l as HWND)
+                {
+                    let result = app.remove_card(index);
+                    app.notice = match result {
+                        Ok(()) => "Window restored and removed from sidebar.".into(),
+                        Err(e) => e,
+                    };
+                    app.layout();
+                }
+                return 0;
+            }
             app.command(w & 0xffff, ((w >> 16) & 0xffff) as u32);
             0
         }
@@ -1157,6 +1313,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 Ok(()) => {
                     app.dock.take();
                     app.watch.take();
+                    app.diagnostics.take();
                     DestroyWindow(h);
                 }
                 Err(error) => {
@@ -1189,7 +1346,9 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         scroll: 0,
         wheel_remainder: 0,
         controls: Vec::new(),
+        diagnostics: None,
         font: null_mut(),
+        bold_font: null_mut(),
         candidates: Vec::new(),
         monitors: Vec::new(),
         previews: Vec::new(),
@@ -1231,7 +1390,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         let h = CreateWindowExW(
             WS_EX_APPWINDOW | WS_EX_TOPMOST,
             class.as_ptr(),
-            wide("Stage Manager — native preview lab").as_ptr(),
+            wide("Stage Manager").as_ptr(),
             (WS_OVERLAPPEDWINDOW & !WS_MAXIMIZEBOX) | WS_CLIPCHILDREN | WS_VSCROLL,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -1261,8 +1420,10 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 .take(4)
             {
                 let thumbnail = Renderer::create(Backend::Dwm, h, platform::hwnd(c.handle))?;
+                let chrome = crate::cards::Chrome::new(h, platform::hwnd(c.handle), state.font)?;
                 state.previews.push(Preview {
                     source: c,
+                    chrome,
                     identity: None,
                     latest_placement: None,
                     thumbnail,
@@ -1281,14 +1442,28 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
             if result <= 0 {
                 break;
             }
-            if IsDialogMessageW(h, &msg) == 0 {
+            let diagnostics = app
+                .borrow()
+                .diagnostics
+                .as_ref()
+                .map(|d| d.handle)
+                .unwrap_or(null_mut());
+            if (diagnostics.is_null()
+                || IsWindowVisible(diagnostics) == 0
+                || IsDialogMessageW(diagnostics, &msg) == 0)
+                && IsDialogMessageW(h, &msg) == 0
+            {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
         app.borrow_mut().previews.clear();
+        app.borrow_mut().diagnostics.take();
         if !app.borrow().font.is_null() {
             DeleteObject(app.borrow().font);
+        }
+        if !app.borrow().bold_font.is_null() {
+            DeleteObject(app.borrow().bold_font);
         }
     }
     Ok(())

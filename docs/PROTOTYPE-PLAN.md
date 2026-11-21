@@ -188,3 +188,36 @@ windows fit beside the reserved sidebar instead of covering it. These are
 qualitative everyday-use observations. Eleven unit tests, formatting, Clippy,
 and release compilation passed before this feedback. Extended lifecycle,
 multiple-monitor, and resource validation remain separate work.
+
+## Cleaner sidebar presentation (implemented, manual validation pending)
+
+Diagnostics now lives in a separate modeless native window, opened by a sidebar
+button. Backend/placement controls, monitor selection, metrics, and selected-source
+capture status reuse the existing command handlers. Closing/Escape hides this
+window without stopping management. It owns its DPI/font state separately.
+
+Cards cache copied application icons, display window title and app/state on
+separate lines, and identify the active managed source with text and system
+highlight colors. Visible titles refresh at the existing one-second cadence.
+Each card has a native Remove button routed by its actual child-window identity,
+so parked cards can be removed without first activating them. Button clipping
+uses the same scroll viewport as thumbnails. No capture/parking policy changes
+are intended. See [manual UI checks](../tests/liveness/CARDS-DIAGNOSTICS.md).
+
+### Diagnostics/cards manual acceptance and follow-up
+
+The user confirmed that the separate diagnostics window, updated cards, and
+per-card removal work correctly. Eleven existing non-GUI tests, formatting,
+Clippy, and release compilation passed before this manual acceptance.
+
+New observation: enrolling a window through Minimize can initially show what
+appears to be the minimizing view or stale output. Activating the source and
+switching away then produces the expected live preview. Animation timing or
+asynchronous normalization/parking is a hypothesis, not a confirmed cause.
+Compare first enrollment against later parking before choosing a fix; do not
+assume universal browser liveness can be restored.
+
+Next discussion includes explicit user-created groups/stages of windows. Group
+creation, activation/parking, focus, removal, minimizing a member, and partial
+failures need an agreed interaction before implementation. No grouping code is
+included in this change.

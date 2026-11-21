@@ -1,7 +1,13 @@
 #[cfg(windows)]
 mod capture;
 #[cfg(windows)]
+mod cards;
+#[cfg(windows)]
+mod controls;
+#[cfg(windows)]
 mod demo;
+#[cfg(windows)]
+mod diagnostics;
 #[cfg(windows)]
 mod dock;
 #[cfg(windows)]

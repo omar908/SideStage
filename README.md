@@ -16,7 +16,7 @@ cargo build --release --locked
 
 The sidebar starts empty, **docked to the left edge and above normal windows**.
 It reserves screen space through the Windows appbar API so maximized apps fit
-beside it. Choose another display with the monitor dropdown. Resize its width;
+beside it. Choose another display with the monitor dropdown in **Diagnostics**. Resize its width;
 it reanchors to the edge when you finish moving/resizing. Full-screen apps are
 allowed above it when the Shell reports full-screen mode.
 
@@ -38,8 +38,12 @@ its source and park the previous active managed source. Merely clicking an
 unmanaged app does not park it; minimizing it explicitly enrolls it. The Shell
 may resize other maximized windows to fit the newly reserved work area.
 
-**Activate selected** is the keyboard-reachable action for the selected card.
-**Remove from sidebar** restores its latest working layout without closing it.
+Cards show an app icon, a readable window title, and a separate app/state line.
+The active managed card has a highlighted header and an explicit **Active** label.
+Visible titles refresh once per second. Apps without a window/class icon use a
+generic application icon. Icons are copied and cached in memory, not persisted.
+Each card has its own native **Remove** button: it restores that source to its
+latest working layout and unmanages it without first activating it or closing it.
 **Restore all / stop**, including Ctrl+Alt+F12, restores sources, clears cards,
 pauses enrollment, and releases reserved space. Resume or manual Add can reserve
 it again; manual Add alone leaves enrollment paused. Close restores sources,
@@ -55,11 +59,17 @@ changes can be accounted for; old journal records remain readable.
 The panel still appears in Alt+Tab and the taskbar. If you minimize the panel
 itself, enrollment pauses and reserved space is released; use Resume after
 bringing it back. Ctrl+Alt+F11 raises only the panel. There is no focus on hover.
-The diagnostic placement controls and WGC backend remain available; manually
-applying the Minimize experiment is excluded from automatic re-parking.
+Use the sidebar **Diagnostics…** button for backend selection, placement
+experiments, monitor selection, app/guard CPU and memory, and selected-source
+capture counters/errors. It opens a separate resizable, modeless window; closing
+it or pressing Escape hides diagnostics without stopping the sidebar. Reopening
+keeps its control selections. Tab works within both windows. **Activate selected**
+and **Remove from sidebar** remain available there and reuse sidebar actions.
+Applying the Minimize experiment is excluded from automatic re-parking.
 
 See [the sidebar checklist](tests/liveness/SIDEBAR-FLOW.md) and
 [the docking/enrollment checklist](tests/liveness/DOCKED-SIDEBAR.md).
+For the cleaner sidebar UI, see [diagnostics and card checks](tests/liveness/CARDS-DIAGNOSTICS.md).
 
 For recognizable, changing source windows, run this in another terminal:
 
@@ -121,7 +131,7 @@ restoration. The sidebar reserves work area while docked; Windows shortcuts rema
 The **Preview** dropdown switches all cards between **DWM** (default) and
 **Windows.Graphics.Capture (10 fps)**. Existing sources keep their placement;
 switching backends does not restore, minimize, or move them. DWM registration failures retain the previous backend. WGC starts lazily for
-visible cards, with capture failures reported on those cards rather than silently
+visible cards, with capture failures reported in Diagnostics for the selected card rather than silently
 falling back.
 Removing cards, switching back to DWM, or exiting closes their capture sessions.
 
@@ -141,12 +151,13 @@ DWM has no
 capture/repaint timer; WGC intentionally incurs extra work. This is a **liveness
 experiment**, not a fair power comparison against a future GPU-only WGC renderer.
 
-Each WGC card shows samples received, samples whose downsized pixels changed,
+Diagnostics shows samples received, samples whose downsized pixels changed,
+for the selected WGC card,
 and elapsed time since the last sample/change. A rising sample count alone does
 not prove useful source content is live; inspect the visible fixture counter too.
 Small changes may disappear during downsampling, and animated decorations can
 change while the useful content remains stale. No-frame periods preserve the
-last image and increase its age. Errors appear on the card; retry by switching
+last image and increase its age. Errors appear in Diagnostics for the selected card; retry by switching
 back to DWM and then WGC.
 
 See [the manual comparison checklist](tests/liveness/WGC-COMPARISON.md).
@@ -248,7 +259,10 @@ No release publishing, autostart, or installer has been added.
 - `minimize`: out-of-context minimize-event notifications.
 - `capture`: worker-owned WinRT/D3D11 capture and bounded frame cache.
 - `preview`: selectable DWM/WGC rendering.
-- `ui`: temporary native controls and preview panel, replaceable later.
+- `ui`: native sidebar orchestration and preview panel, replaceable later.
+- `controls`: shared native command identifiers.
+- `cards`: owned application icons and per-card native removal controls.
+- `diagnostics`: independent modeless lab window with its own DPI/font lifecycle.
 - `demo`: changing source windows for manual tests.
 - `smoke`: isolated desktop recovery experiments.
 

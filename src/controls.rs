@@ -1,0 +1,17 @@
+pub const ADD: usize = 101;
+pub const REFRESH: usize = 102;
+pub const APPLY: usize = 103;
+pub const RESTORE: usize = 104;
+pub const RESTORE_ALL: usize = 105;
+pub const MONITOR: usize = 106;
+pub const SOURCE: usize = 107;
+pub const MODE: usize = 108;
+pub const REMOVE: usize = 109;
+pub const BACKEND: usize = 110;
+pub const AUTO: usize = 111;
+pub const DIAGNOSTICS: usize = 112;
+pub const CARD_REMOVE: usize = 1000;
+pub const DIAG_METRICS: usize = 201;
+pub const DIAG_STATUS: usize = 202;
+pub const DIAG_SELECTED: usize = 203;
+pub const DIAG_HELP: usize = 204;

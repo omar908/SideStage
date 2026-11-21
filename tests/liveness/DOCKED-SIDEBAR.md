@@ -28,12 +28,12 @@ No GUI automation has been run for this feature. Validate these everyday paths:
    clears the list, pauses enrollment, and releases reserved screen space.
    Subsequent minimizes behave normally until Resume. Maximize an app after Stop:
    it uses the full available work area again. Check no shifted restored layout.
-7. Switch backend to WGC and scroll: capture borders/sessions exist only for
-   visible cards; scrolling back restarts counters. Capture errors appear on cards.
+7. Open Diagnostics and switch backend to WGC and scroll: capture borders/sessions exist only for
+   visible cards; scrolling back restarts counters. Capture errors appear in Diagnostics for the selected card.
    Switch to DWM: no WGC sessions remain. Source placements must not change.
 8. Minimize the sidebar itself: reservation is released and enrollment pauses.
    Restore it and Resume to dock/enroll again. Ctrl+Alt+F11 raises only the panel.
-9. Diagnostic Minimize followed by Apply experiment should stay minimized instead
+9. In Diagnostics, Minimize followed by Apply experiment should stay minimized instead
    of being immediately auto-parked. Normal minimize enrollment resumes for later
    user actions after the short suppression interval.
 
