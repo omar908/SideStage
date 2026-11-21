@@ -13,6 +13,7 @@ mod dock;
 #[cfg(windows)]
 mod minimize;
 mod model;
+mod parking;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]

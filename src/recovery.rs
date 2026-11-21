@@ -187,7 +187,7 @@ impl Session {
     pub fn apply(&mut self, h: HWND, mode: usize) -> Result<(), String> {
         self.apply_with_baseline(h, mode, false)
     }
-    pub fn park_minimized(&mut self, h: HWND) -> Result<(), String> {
+    pub fn begin_minimized_parking(&mut self, h: HWND) -> Result<(), String> {
         self.apply_with_baseline(h, 1, true)
     }
     fn apply_with_baseline(
@@ -233,7 +233,11 @@ impl Session {
             return Err("Guard intervened during journal write; no placement applied".into());
         }
         self.pulse();
-        platform::change(h, mode)
+        if from_minimize {
+            platform::normalize_for_parking(h)
+        } else {
+            platform::change(h, mode)
+        }
     }
     pub fn managed(&self, target: u64) -> Result<crate::model::SavedWindow, String> {
         let saved = load(&self.path)?

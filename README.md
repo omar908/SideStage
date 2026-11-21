@@ -26,7 +26,11 @@ foreground change, and does not collect windows already minimized at startup.
 Normal titled top-level app windows are eligible; the prototype itself, desktop,
 taskbars, owned/tool/no-activate windows and cloaked windows are excluded.
 Elevated/protected apps may reject enrollment. The source is briefly restored
-without activation before parking; a transition may be visible. Windows Minimize
+without activation before parking; a transition may be visible. Minimize enrollment
+now confirms restored geometry and then off-screen placement on timer ticks before
+rebuilding its preview. The card says Preparing preview during setup. Failure to
+complete within three seconds attempts to restore/unmanage the source and reports
+an error. Explicit activation/removal/stop takes precedence over pending parking. Windows Minimize
 All/Show Desktop can generate eligible minimize events too. **Pause minimize →
 sidebar** disables automatic enrollment while keeping existing cards usable.
 **Resume** re-enables it. No code is injected into other processes.
@@ -255,6 +259,7 @@ No release publishing, autostart, or installer has been added.
 - `platform`: Win32 identity, placement, monitor enumeration, and DWM wrappers.
 - `recovery`: journal, watchdog, startup recovery, and single-instance lifecycle.
 - `sidebar`: managed switching policy and failure rollback.
+- `parking`: asynchronous minimize-enrollment readiness and timeout policy.
 - `dock`: Shell appbar work-area reservation and cleanup.
 - `minimize`: out-of-context minimize-event notifications.
 - `capture`: worker-owned WinRT/D3D11 capture and bounded frame cache.

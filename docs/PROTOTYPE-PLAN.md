@@ -221,3 +221,33 @@ Next discussion includes explicit user-created groups/stages of windows. Group
 creation, activation/parking, focus, removal, minimizing a member, and partial
 failures need an agreed interaction before implementation. No grouping code is
 included in this change.
+
+## Initial minimize-enrollment preview sequencing
+
+Code inspection found that initial enrollment queues asynchronous restoration and
+movement immediately together, and configures a thumbnail before completion. It
+also reads initial bounds while the source can still be minimized. These are
+plausible contributors to the observed transition/stale preview, not a confirmed
+runtime root cause.
+
+The new path journals first, queues restoration without activation, confirms
+normal visible geometry on successive 100 ms timer observations, then parks and
+confirms off-screen geometry before rebuilding the renderer. Pending cards hide
+transient thumbnails. No sleep, global animation changes, focus forcing, or
+automatic foreground cycling is used. A three-second timeout attempts latest-
+layout restoration and reports failure. Explicit activation/diagnostic actions
+cancel pending parking; removing/stopping/exiting also takes precedence.
+
+Two new non-GUI tests cover readiness ordering, unsettled/minimized observations,
+and bounded timeout. They do not prove native frame freshness. See
+[manual regression checks](../tests/liveness/MINIMIZE-PREVIEW.md). Group membership
+and minimize semantics remain under discussion; no grouping implementation is
+part of this preview fix.
+
+### Initial minimize-preview manual acceptance
+
+The user confirmed that the preview now works on the first minimize without
+activating and switching the source first. This is qualitative manual acceptance
+for their tested setup, not a universal source-liveness guarantee. Thirteen unit
+tests, formatting, Clippy, and release compilation passed before this feedback.
+App-based organization and custom group behavior remain a design discussion.

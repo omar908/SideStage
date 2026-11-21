@@ -287,6 +287,39 @@ pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
     Ok(())
 }
 
+/// Queue restoration only; the UI confirms geometry before off-screen movement.
+pub fn normalize_for_parking(h: HWND) -> Result<(), String> {
+    unsafe {
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        if GetWindowPlacement(h, &mut placement) == 0 {
+            return Err(err("Read normal placement"));
+        }
+        placement.showCmd = SW_SHOWNOACTIVATE as u32;
+        placement.flags = WPF_ASYNCWINDOWPLACEMENT;
+        if SetWindowPlacement(h, &placement) == 0 {
+            return Err(err("Restore before parking"));
+        }
+    }
+    Ok(())
+}
+pub fn parking_observation(h: HWND) -> Result<(bool, bool, [i32; 4]), String> {
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r) == 0 {
+            return Err(err("Observe parking bounds"));
+        }
+        let normal = IsWindowVisible(h) != 0
+            && IsIconic(h) == 0
+            && IsZoomed(h) == 0
+            && r.right > r.left
+            && r.bottom > r.top;
+        let offscreen = r.right <= GetSystemMetrics(SM_XVIRTUALSCREEN);
+        Ok((normal, offscreen, [r.left, r.top, r.right, r.bottom]))
+    }
+}
 pub fn change(h: HWND, mode: usize) -> Result<(), String> {
     unsafe {
         match mode {

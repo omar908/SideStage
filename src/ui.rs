@@ -19,9 +19,22 @@ use windows_sys::Win32::{
 
 const HOTKEY: i32 = 41;
 const SHOW_PANEL_HOTKEY: i32 = 42;
+struct PendingParking {
+    progress: crate::parking::Progress,
+    started: Instant,
+}
+impl PendingParking {
+    fn new() -> Self {
+        Self {
+            progress: crate::parking::Progress::new(),
+            started: Instant::now(),
+        }
+    }
+}
 struct Preview {
     source: Candidate,
     chrome: crate::cards::Chrome,
+    parking: Option<PendingParking>,
     identity: Option<crate::model::SavedWindow>,
     latest_placement: Option<crate::model::SavedWindow>,
     thumbnail: Renderer,
@@ -369,7 +382,14 @@ impl App {
                 self.viewport(),
             );
             area[1] += self.px(72);
-            p.thumbnail.layout(area, self.viewport());
+            p.thumbnail.layout(
+                area,
+                if p.parking.is_some() {
+                    [0; 4]
+                } else {
+                    self.viewport()
+                },
+            );
         }
         self.sync_diagnostics();
         InvalidateRect(self.window, null(), 0);
@@ -417,6 +437,7 @@ impl App {
                     }
                 }
                 if let Some(p) = self.previews.get_mut(self.selected) {
+                    p.parking = None;
                     if self.active == Some(p.source.handle) {
                         self.active = None;
                     }
@@ -540,7 +561,9 @@ impl App {
         self.auto_enroll = false;
         self.watch.take();
         self.pending_minimize.clear();
-        KillTimer(self.window, 3);
+        if !self.previews.iter().any(|p| p.parking.is_some()) {
+            KillTimer(self.window, 3);
+        }
         SetWindowTextW(
             self.control(AUTO),
             wide("Resume minimize → sidebar").as_ptr(),
@@ -563,7 +586,8 @@ impl App {
             self.place_dock()?;
         }
         let moved = if from_minimize {
-            self.session.park_minimized(platform::hwnd(c.handle))
+            self.session
+                .begin_minimized_parking(platform::hwnd(c.handle))
         } else {
             self.session.apply(platform::hwnd(c.handle), 1)
         };
@@ -572,6 +596,7 @@ impl App {
                 self.previews.push(Preview {
                     source: c.clone(),
                     chrome,
+                    parking: None,
                     identity: self.session.managed(c.handle).ok(),
                     latest_placement: None,
                     thumbnail,
@@ -585,12 +610,21 @@ impl App {
         self.previews.push(Preview {
             source: c,
             chrome,
+            parking: from_minimize.then(PendingParking::new),
             latest_placement: Some(identity.clone()),
             identity: Some(identity),
             thumbnail,
-            state: "Parked".into(),
+            state: if from_minimize {
+                "Preparing preview"
+            } else {
+                "Parked"
+            }
+            .into(),
         });
         self.selected = self.previews.len() - 1;
+        if from_minimize {
+            SetTimer(self.window, 3, 100, None);
+        }
         self.reveal_selected();
         Ok(())
     }
@@ -612,10 +646,72 @@ impl App {
             SetTimer(self.window, 3, 100, None);
         }
     }
-    unsafe fn process_minimize(&mut self) {
-        if !self.auto_enroll {
-            return;
+    unsafe fn progress_parking(&mut self) {
+        let mut refresh = false;
+        for i in 0..self.previews.len() {
+            if self.previews[i].parking.is_none() {
+                continue;
+            }
+            let handle = self.previews[i].source.handle;
+            let observed = self
+                .session
+                .managed(handle)
+                .and_then(|_| platform::parking_observation(platform::hwnd(handle)));
+            let result = (|| -> Result<(), String> {
+                let (normal, offscreen, bounds) = observed?;
+                let pending = self.previews[i].parking.as_mut().unwrap();
+                let step =
+                    pending
+                        .progress
+                        .poll(pending.started.elapsed(), normal, offscreen, bounds);
+                match step {
+                    crate::parking::Step::Wait => {}
+                    crate::parking::Step::Park => {
+                        self.session.apply(platform::hwnd(handle), 1)?;
+                        self.previews[i].state = "Parking".into();
+                        refresh = true;
+                    }
+                    crate::parking::Step::Attach => {
+                        let renderer =
+                            Renderer::create(self.backend, self.window, platform::hwnd(handle))?;
+                        self.previews[i].thumbnail = renderer;
+                        self.previews[i].parking = None;
+                        self.previews[i].state = "Parked".into();
+                        self.notice = "Window parked; preview ready.".into();
+                        refresh = true;
+                    }
+                    crate::parking::Step::Timeout => {
+                        return Err(
+                            "Source did not finish restoring/parking within 3 seconds".into()
+                        )
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                self.previews[i].parking = None;
+                let rollback = self
+                    .session
+                    .finish(handle, self.previews[i].latest_placement.as_ref());
+                self.previews[i].state = if rollback.is_ok() {
+                    "Restored after enrollment failed"
+                } else {
+                    "Recovery needed"
+                }
+                .into();
+                self.notice = match rollback {
+                    Ok(()) => format!("Enrollment stopped: {error}"),
+                    Err(e) => format!("{error}; restore failed: {e}"),
+                };
+                refresh = true;
+            }
         }
+        if refresh {
+            self.layout();
+        }
+    }
+    unsafe fn process_minimize(&mut self) {
+        self.progress_parking();
         let pending = std::mem::take(&mut self.pending_minimize);
         for (handle, started) in pending {
             let h = platform::hwnd(handle);
@@ -645,9 +741,10 @@ impl App {
                                     }
                                 }
                             }
-                            let result = self.session.park_minimized(h);
+                            let result = self.session.begin_minimized_parking(h);
                             if result.is_ok() {
-                                self.previews[index].state = "Parked".into();
+                                self.previews[index].parking = Some(PendingParking::new());
+                                self.previews[index].state = "Preparing preview".into();
                                 if self.active == Some(handle) {
                                     self.active = None;
                                 }
@@ -663,12 +760,12 @@ impl App {
                     continue;
                 };
             self.notice = match result {
-                Ok(()) => "Minimized window parked in sidebar.".into(),
+                Ok(()) => "Preparing minimized window for the sidebar.".into(),
                 Err(e) => e,
             };
             self.layout();
         }
-        if self.pending_minimize.is_empty() {
+        if self.pending_minimize.is_empty() && !self.previews.iter().any(|p| p.parking.is_some()) {
             KillTimer(self.window, 3);
         }
     }
@@ -772,6 +869,10 @@ impl App {
             .source
             .handle;
         self.session.managed(target)?;
+        // Explicit activation cancels any pending off-screen work for this source.
+        if let Some(p) = self.previews.get_mut(self.selected) {
+            p.parking = None;
+        }
         if self.active == Some(target) {
             let h = platform::hwnd(target);
             if IsIconic(h) != 0 {
@@ -1031,8 +1132,21 @@ impl App {
                 DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
             );
             SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-            p.thumbnail
-                .paint(dc, [a[0] + 2, a[1] + self.px(72), a[2] - 2, a[3] - 2]);
+            if p.parking.is_some() {
+                draw(
+                    "Preparing preview…",
+                    [
+                        a[0] + self.px(10),
+                        a[1] + self.px(80),
+                        a[2] - self.px(10),
+                        a[3],
+                    ],
+                    DT_WORDBREAK,
+                );
+            } else {
+                p.thumbnail
+                    .paint(dc, [a[0] + 2, a[1] + self.px(72), a[2] - 2, a[3] - 2]);
+            }
         }
         RestoreDC(dc, saved_dc);
         EndPaint(self.window, &ps);
@@ -1424,6 +1538,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 state.previews.push(Preview {
                     source: c,
                     chrome,
+                    parking: None,
                     identity: None,
                     latest_placement: None,
                     thumbnail,
