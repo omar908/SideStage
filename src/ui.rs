@@ -30,6 +30,8 @@ const HOTKEY: i32 = 41;
 const SHOW_PANEL_HOTKEY: i32 = 42;
 struct Preview {
     source: Candidate,
+    identity: Option<crate::model::SavedWindow>,
+    latest_placement: Option<crate::model::SavedWindow>,
     thumbnail: Renderer,
     state: String,
 }
@@ -43,6 +45,7 @@ struct App {
     previews: Vec<Preview>,
     backend: Backend,
     selected: usize,
+    active: Option<u64>,
     session: Session,
     guard_handle: Option<Handle>,
     last_cpu: u64,
@@ -71,7 +74,7 @@ impl App {
     unsafe fn create_controls(&mut self) {
         for (id, class, label, style) in [
             (SOURCE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL),
-            (ADD, "BUTTON", "Add preview", BS_PUSHBUTTON as u32),
+            (ADD, "BUTTON", "Add and park", BS_PUSHBUTTON as u32),
             (REFRESH, "BUTTON", "Refresh windows", BS_PUSHBUTTON as u32),
             (
                 MONITOR,
@@ -81,10 +84,20 @@ impl App {
             ),
             (MODE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32),
             (BACKEND, "COMBOBOX", "", CBS_DROPDOWNLIST as u32),
-            (APPLY, "BUTTON", "Apply to selected", BS_PUSHBUTTON as u32),
-            (RESTORE, "BUTTON", "Restore selected", BS_PUSHBUTTON as u32),
-            (REMOVE, "BUTTON", "Remove selected", BS_PUSHBUTTON as u32),
-            (RESTORE_ALL, "BUTTON", "Restore all", BS_PUSHBUTTON as u32),
+            (APPLY, "BUTTON", "Apply experiment", BS_PUSHBUTTON as u32),
+            (RESTORE, "BUTTON", "Activate selected", BS_PUSHBUTTON as u32),
+            (
+                REMOVE,
+                "BUTTON",
+                "Remove from sidebar",
+                BS_PUSHBUTTON as u32,
+            ),
+            (
+                RESTORE_ALL,
+                "BUTTON",
+                "Restore all / stop",
+                BS_PUSHBUTTON as u32,
+            ),
         ] {
             let h = CreateWindowExW(
                 0,
@@ -103,7 +116,7 @@ impl App {
             self.controls.push((id, h));
         }
         for label in [
-            "Preview only / restore",
+            "Show original (experiment)",
             "Move off-screen (experimental)",
             "Minimize (experimental)",
             "Hide (experimental)",
@@ -299,13 +312,46 @@ impl App {
                         match Renderer::create(self.backend, self.window, platform::hwnd(c.handle))
                         {
                             Ok(thumbnail) => {
+                                if !self.hotkey {
+                                    return self.show_error(
+                                        "Emergency hotkey unavailable; cannot park sources".into(),
+                                    );
+                                }
                                 self.selected = self.previews.len();
                                 self.previews.push(Preview {
-                                    source: c,
+                                    source: c.clone(),
+                                    identity: None,
+                                    latest_placement: None,
                                     thumbnail,
-                                    state: "Preview only".into(),
+                                    state: "Adding".into(),
                                 });
-                                Ok(())
+                                match self.session.apply(platform::hwnd(c.handle), 1) {
+                                    Ok(()) => {
+                                        self.previews[self.selected].identity =
+                                            self.session.managed(c.handle).ok();
+                                        self.previews[self.selected].state = "Parked".into();
+                                        Ok(())
+                                    }
+                                    Err(error) => {
+                                        // Roll back any journaled mutation. Keep the card if recovery fails.
+                                        match self.session.restore(Some(c.handle)) {
+                                            Ok(()) => {
+                                                self.previews.pop();
+                                                self.selected = self
+                                                    .selected
+                                                    .min(self.previews.len().saturating_sub(1));
+                                                Err(error)
+                                            }
+                                            Err(restore) => {
+                                                self.previews[self.selected].identity =
+                                                    self.session.managed(c.handle).ok();
+                                                self.previews[self.selected].state =
+                                                    "Recovery needed".into();
+                                                Err(format!("{error}; {restore}"))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             Err(e) => Err(e),
                         }
@@ -317,18 +363,30 @@ impl App {
             APPLY => {
                 let mode = SendMessageW(self.control(MODE), CB_GETCURSEL, 0, 0) as usize;
                 if let Some(p) = self.previews.get_mut(self.selected) {
+                    if self.active == Some(p.source.handle) {
+                        self.active = None;
+                    }
                     let result = if mode == 0 {
-                        self.session.restore(Some(p.source.handle))
+                        self.session
+                            .managed(p.source.handle)
+                            .and_then(|saved| platform::reveal(&saved))
                     } else if !self.hotkey {
                         Err("Emergency hotkey unavailable; placement disabled".into())
                     } else {
-                        self.session.apply(platform::hwnd(p.source.handle), mode)
+                        self.session
+                            .managed(p.source.handle)
+                            .and_then(|_| self.session.apply(platform::hwnd(p.source.handle), mode))
                     };
                     if result.is_ok() {
-                        p.state = ["Preview only", "Off-screen", "Minimized", "Hidden"]
-                            .get(mode)
-                            .unwrap_or(&"Unknown")
-                            .to_string();
+                        p.state = [
+                            "Available",
+                            "Parked",
+                            "Minimized (experiment)",
+                            "Hidden (experiment)",
+                        ]
+                        .get(mode)
+                        .unwrap_or(&"Unknown")
+                        .to_string();
                     }
                     result
                 } else {
@@ -336,18 +394,27 @@ impl App {
                 }
             }
             REMOVE => {
+                if let Err(error) = self.remember_active() {
+                    return self.show_error(error);
+                }
                 let session = &self.session;
-                crate::model::remove_preview(&mut self.previews, &mut self.selected, |p| {
-                    session.restore(Some(p.source.handle))
-                })
+                let removed = self.previews.get(self.selected).map(|p| p.source.handle);
+                let result =
+                    crate::model::remove_preview(&mut self.previews, &mut self.selected, |p| {
+                        session.finish(p.source.handle, p.latest_placement.as_ref())
+                    });
+                if result.is_ok() && self.active == removed {
+                    self.active = None;
+                }
+                result
             }
-            RESTORE => self.restore_selected(false),
+            RESTORE => self.activate_selected(),
             RESTORE_ALL => {
-                let r = self.session.restore(None);
+                let r = self.finish_all();
                 if r.is_ok() {
-                    for p in &mut self.previews {
-                        p.state = "Preview only".into();
-                    }
+                    self.active = None;
+                    self.previews.clear();
+                    self.selected = 0;
                 }
                 r
             }
@@ -355,7 +422,7 @@ impl App {
         };
         self.update_font();
         self.notice = match result {
-            Ok(()) => "Ready. Select a card; double-click to restore and switch.".into(),
+            Ok(()) => "Ready. Click a card to activate; the previous managed window parks.".into(),
             Err(e) => e,
         };
         self.layout();
@@ -412,17 +479,96 @@ impl App {
             }
         }
     }
-    unsafe fn restore_selected(&mut self, focus: bool) -> Result<(), String> {
-        let p = self
-            .previews
-            .get_mut(self.selected)
-            .ok_or("Add a preview first")?;
-        self.session.restore(Some(p.source.handle))?;
-        p.state = "Preview only".into();
-        if focus {
-            SetForegroundWindow(platform::hwnd(p.source.handle));
+    unsafe fn remember_active(&mut self) -> Result<(), String> {
+        if let Some(handle) = self.active {
+            if let Some(p) = self.previews.iter_mut().find(|p| p.source.handle == handle) {
+                if let Some(identity) = &p.identity {
+                    if platform::same_window(identity) {
+                        p.latest_placement = Some(platform::snapshot(
+                            platform::hwnd(handle),
+                            &identity.property,
+                        )?);
+                    }
+                }
+            }
         }
         Ok(())
+    }
+    unsafe fn finish_all(&mut self) -> Result<(), String> {
+        self.remember_active()?;
+        let mut errors = Vec::new();
+        for p in &self.previews {
+            if let Err(error) = self
+                .session
+                .finish(p.source.handle, p.latest_placement.as_ref())
+            {
+                errors.push(error);
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+    unsafe fn show_error(&mut self, error: String) {
+        self.notice = error;
+        self.layout();
+    }
+    unsafe fn activate_selected(&mut self) -> Result<(), String> {
+        let target = self
+            .previews
+            .get(self.selected)
+            .ok_or("Add a window first")?
+            .source
+            .handle;
+        self.session.managed(target)?;
+        if self.active == Some(target) {
+            let h = platform::hwnd(target);
+            if IsIconic(h) != 0 {
+                ShowWindowAsync(h, SW_RESTORE);
+            }
+            return if SetForegroundWindow(h) != 0 {
+                Ok(())
+            } else {
+                Err("Windows denied foreground focus".into())
+            };
+        }
+        if !self.hotkey {
+            return Err("Emergency hotkey unavailable; switching disabled".into());
+        }
+        let session = &mut self.session;
+        let previews = &mut self.previews;
+        crate::sidebar::switch(&mut self.active, target, |action, handle| {
+            let original = session.managed(handle)?;
+            let preview = previews
+                .iter_mut()
+                .find(|p| p.source.handle == handle)
+                .ok_or("Managed card no longer exists")?;
+            let result = match action {
+                crate::sidebar::Action::Park => {
+                    let latest = platform::snapshot(platform::hwnd(handle), &original.property)?;
+                    // Save before attempting a move so rollback also has the latest geometry.
+                    preview.latest_placement = Some(latest);
+                    session.apply(platform::hwnd(handle), 1)
+                }
+                crate::sidebar::Action::Activate => {
+                    session.activate(handle, preview.latest_placement.as_ref())
+                }
+            };
+            if let Some(p) = previews.iter_mut().find(|p| p.source.handle == handle) {
+                p.state = if result.is_ok() {
+                    match action {
+                        crate::sidebar::Action::Park => "Parked",
+                        crate::sidebar::Action::Activate => "Active",
+                    }
+                } else {
+                    "Check window / retry"
+                }
+                .into();
+            }
+            result
+        })
     }
     unsafe fn tick(&mut self) {
         let previous_count = self.previews.len();
@@ -431,8 +577,22 @@ impl App {
             self.notice =
                 "Recovery guard stopped/intervened. Restart before more experiments.".into();
         }
-        self.previews
-            .retain(|p| IsWindow(platform::hwnd(p.source.handle)) != 0);
+        self.previews.retain(|p| {
+            if self.benchmark.is_some() {
+                IsWindow(platform::hwnd(p.source.handle)) != 0
+            } else {
+                p.identity
+                    .as_ref()
+                    .map(platform::same_window)
+                    .unwrap_or_else(|| IsWindow(platform::hwnd(p.source.handle)) != 0)
+            }
+        });
+        if self
+            .active
+            .is_some_and(|h| !self.previews.iter().any(|p| p.source.handle == h))
+        {
+            self.active = None;
+        }
         self.selected = self.selected.min(self.previews.len().saturating_sub(1));
         let own = GetCurrentProcess();
         let mut cpu = platform::times(own).map(|t| t.1).unwrap_or(0);
@@ -520,14 +680,14 @@ impl App {
             DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         if ps.rcPaint.bottom > self.px(302) && self.previews.is_empty() {
-            draw("Add up to four windows. Start with a timer, video, or download progress. Then compare each placement mode.\n\nLive updates depend on the source app. Protected, hidden, or minimized windows may freeze or be blank.",[self.px(15),self.px(317),r.right-self.px(15),r.bottom],DT_WORDBREAK);
+            draw("Add and park up to four windows. Click a card to activate it and park the previous managed window. Remove restores a window and stops managing it.\n\nLive updates depend on the source app. Protected, hidden, or minimized windows may freeze or be blank.",[self.px(15),self.px(317),r.right-self.px(15),r.bottom],DT_WORDBREAK);
         }
         for (i, p) in self.previews.iter().enumerate() {
             let a = self.card_area(i);
             if ps.rcPaint.bottom <= a[1] || ps.rcPaint.top >= a[3] {
                 continue;
             }
-            let color = if i == self.selected {
+            let color = if self.active == Some(p.source.handle) {
                 COLOR_HIGHLIGHT
             } else {
                 COLOR_WINDOWFRAME
@@ -687,31 +847,37 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_LBUTTONDOWN => {
+            let x = (l as u16) as i16 as i32;
             let y = ((l >> 16) as u16) as i16 as i32;
             for i in 0..app.previews.len() {
                 let a = app.card_area(i);
-                if y >= a[1] && y < a[3] {
+                if x >= a[0] && x < a[2] && y >= a[1] && y < a[3] {
                     app.selected = i;
+                    let result = app.activate_selected();
+                    app.notice = match result {
+                        Ok(()) => "Managed window activated.".into(),
+                        Err(e) => e,
+                    };
+                    app.layout();
                     break;
                 }
             }
-            InvalidateRect(h, null(), 0);
             0
         }
-        WM_LBUTTONDBLCLK => {
-            if let Err(e) = app.restore_selected(true) {
-                app.notice = e;
-            }
-            app.layout();
-            0
-        }
+        WM_LBUTTONDBLCLK => 0,
         WM_PAINT => {
             app.paint();
             0
         }
         WM_CLOSE => {
-            app.command(RESTORE_ALL, 0);
-            DestroyWindow(h);
+            match app.finish_all() {
+                Ok(()) => {
+                    DestroyWindow(h);
+                }
+                Err(error) => {
+                    app.show_error(format!("Close postponed: {error}. Retry Restore all."))
+                }
+            }
             0
         }
         _ => DefWindowProcW(h, msg, w, l),
@@ -736,6 +902,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         previews: Vec::new(),
         backend: Backend::Dwm,
         selected: 0,
+        active: None,
         session,
         guard_handle: if guard_handle.is_null() {
             None
@@ -749,7 +916,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         benchmark_sample: None,
         peak_memory: 0,
         metrics: "Measuring app + guard...".into(),
-        notice: "Preview only until you explicitly apply a placement mode.".into(),
+        notice: "Add and park a window to begin. Unmanaged windows are left alone.".into(),
         hotkey: false,
         scale: 1.,
     }));
@@ -797,6 +964,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 let thumbnail = Renderer::create(Backend::Dwm, h, platform::hwnd(c.handle))?;
                 state.previews.push(Preview {
                     source: c,
+                    identity: None,
+                    latest_placement: None,
                     thumbnail,
                     state: "Preview only".into(),
                 });

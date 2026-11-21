@@ -14,12 +14,36 @@ cargo build --release --locked
 .\target\release\stage-manager-prototype.exe
 ```
 
-The panel initially previews nothing and moves no windows. Choose a window and
-click **Add preview** (up to four). Select a card with one click; double-click to
-restore it and switch to its source. **Remove selected** restores a managed
-source first, then removes its thumbnail and frees a slot for another window.
-A failed restoration keeps the preview available for retry. Use the monitor dropdown to move the panel
-between displays. Use Tab to reach the native controls.
+The panel starts empty and moves no windows until you explicitly choose one and
+click **Add and park** (up to four). That saves the original placement and parks
+the restored source off-screen. **Single-click a card** to activate its source;
+the previously active managed source parks automatically. Clicking unmanaged
+apps does not trigger parking, and unmanaged windows are never rearranged.
+
+Cards stay in the sidebar while active. The active card is highlighted; the
+caption reports its state. **Activate selected** is the keyboard-reachable
+alternative for the currently selected card. **Remove from sidebar** restores
+the selected source to its latest working placement and ends its management, without
+closing it. **Restore all / stop** restores all sources and clears the sidebar.
+The rescue shortcut and display-configuration change also restore and clear it.
+A failed restore keeps cards available for retry; a failed activation attempts
+to reactivate the previous managed window. Close restores sources before exit.
+
+Original recovery placement/identity stays journaled throughout repeated switches,
+including while a source is active. Moves/resizes of an active source are remembered in memory when it is parked
+and reused on the next activation. They do not replace the recovery baseline:
+removing, Restore all / stop, and normal exit preserve the latest working
+layout. The original placement is reserved for crash/watchdog recovery. Clicking the already
+active card focuses it without resetting its geometry. Closed/replaced source identities are retired without moving their
+replacement. The prototype still uses a normal, movable/resizable panel; if an
+activated window covers it, **Ctrl+Alt+F11** brings only the panel back. No focus
+on hover or foreground-window monitoring is added.
+
+Use the monitor dropdown to move the panel between displays. Tab reaches native
+controls. The placement-mode dropdown and **Apply experiment** remain diagnostic
+controls for the selected managed card, separate from normal sidebar switching.
+WGC remains selectable for comparison. GUI/liveness/recovery testing of this
+sidebar flow is manual; see [the checklist](tests/liveness/SIDEBAR-FLOW.md).
 
 For recognizable, changing source windows, run this in another terminal:
 
@@ -45,21 +69,33 @@ and the taskbar remain available. Closing is still exit, not hide-to-tray. The
 historical automation-window build feature is retained as a compatibility no-op.
 This exploration UX does not choose the final product's taskbar/tray behavior.
 
+## Working direction
+
+The sidebar prototype uses **DWM with off-screen parking**, keeping
+source windows restored. Tested VS Code and standalone terminals continued
+updating off-screen and under overlapping windows; tested browsers became stale.
+DWM retained the last image in those stale cases, so no separate snapshot cache
+is planned for this prototype. Live updates remain application-dependent.
+**WGC stays available for experimental comparison.** Sidebar switching is implemented for manual testing; mixed-DPI parking/recovery
+and resource validation remain.
+See [the latest manual findings](docs/LIVENESS-REPORT.md#additional-manual-findings-and-working-direction).
+
 ## Compare preview modes
 
-1. Start with **Preview only / restore**; the source remains in place.
-2. Select a card and **Move off-screen**, then **Apply to selected**.
-3. Restore it before comparing **Minimize** and **Hide**.
+1. Add and park a source, then activate its card for the visible baseline.
+2. Select **Move off-screen (experimental)**, then **Apply experiment**.
+3. Use **Show original (experiment)** before comparing **Minimize** and **Hide**.
 4. Observe whether the counter, video, or download progress still changes.
 
 The point is to establish which apps keep rendering in each state. DWM gives us
 live thumbnail relationships, not a guarantee that every application will
 continue drawing while hidden, minimized, or occluded. A stale/black preview is
-a test finding; it does not mean the source window is lost. Off-screen mode
-refuses maximized sources: restore the source first. Protected/DRM content and
+a test finding; it does not mean the source window is lost. Parking normalizes maximized/minimized sources before moving them; final
+normal restoration uses their latest working placement/show state; recovery
+retains the original baseline. Protected/DRM content and
 higher-integrity apps may be unavailable. DWM remains the default backend.
 
-**Restore selected**, **Restore all**, and **Ctrl+Alt+F12** return managed windows.
+**Remove from sidebar**, **Restore all / stop**, and **Ctrl+Alt+F12** return managed windows.
 If the global hotkey is already taken, placement experiments are disabled.
 Closing the panel restores windows. Changing display configuration also requests
 restoration. The prototype does not reserve work area or replace Windows shortcuts.
@@ -98,7 +134,9 @@ See [the manual comparison checklist](tests/liveness/WGC-COMPARISON.md).
 ## Recovery foundation
 
 Before changing a source, save its original WINDOWPLACEMENT with an atomic,
-flushed journal replacement. Identify it using its HWND, PID, process creation
+flushed journal replacement. Normal removal/stop/exit restores the latest
+in-memory working placement and retires the original record only after successful
+restoration. Crash/watchdog recovery uses the original on-disk placement. Identify it using its HWND, PID, process creation
 time, and a per-session window property, avoiding restoration of a recycled HWND.
 No window titles, pixels, or document contents are persisted.
 
@@ -185,6 +223,7 @@ No release publishing, autostart, or installer has been added.
 - `model`: serializable recovery records and thumbnail geometry.
 - `platform`: Win32 identity, placement, monitor enumeration, and DWM wrappers.
 - `recovery`: journal, watchdog, startup recovery, and single-instance lifecycle.
+- `sidebar`: managed switching policy and failure rollback.
 - `capture`: worker-owned WinRT/D3D11 capture and bounded frame cache.
 - `preview`: selectable DWM/WGC rendering.
 - `ui`: temporary native controls and preview panel, replaceable later.

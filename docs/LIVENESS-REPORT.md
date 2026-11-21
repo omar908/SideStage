@@ -128,3 +128,35 @@ For the tested setup, switching capture backends alone did not resolve the
 liveness limitation. Source rendering or Windows occlusion behavior is a possible
 explanation, not an established cause. Keep both backends available for further
 manual discovery; do not infer universal behavior across applications.
+
+## Additional manual findings and working direction
+
+Subsequent user exploration distinguished application behavior:
+
+| Source | Fully covered / overlapping other windows | Fully off-screen | Minimized / hidden |
+| --- | --- | --- | --- |
+| Browsers tested, including Zen (Mozilla-based) | Preview stopped updating | Preview stopped updating | Preview stopped updating |
+| VS Code terminal | Continued updating | Continued updating through DWM | Reported to stop updating |
+| Standalone terminal (application unspecified) | Continued updating | Continued updating through DWM | Reported to stop updating |
+| Task Manager | Continued updating | Not established; user could not move it fully off-screen | Reported to stop updating |
+
+These are qualitative manual observations, without recorded durations, Windows
+build, display configuration, or resource samples. The terminal coverage above
+supersedes the earlier pending-terminal note for this limited exploration; a
+controlled matrix is still incomplete. Overlap did not prevent updates in the
+tested terminals. Browser results must not be generalized to all applications.
+Neither the responsible rendering layer nor the exact browser mechanism has
+been isolated. WGC was reported to behave similarly to DWM; this is not a claim
+that every row was independently repeated with both backends.
+
+**Working direction:** use DWM with restored source windows parked off-screen.
+Do not minimize or hide sources as the normal parking action. Keep WGC selectable
+for experimental comparison, rather than replacing DWM. DWM retained the last
+image naturally in the tested stale cases; no separate snapshot/cache mechanism
+is required for this prototype. This observation is not a guarantee for every
+source or lifecycle state. Do not infer a frozen source solely from unchanged
+pixels, or automatically restore/focus a source just to refresh it.
+
+Discuss the sidebar interaction before implementation. Mixed-monitor/DPI parking,
+restoration, topology changes, whole-system resource use, and thumbnail/control
+composition remain validation work. A final UI toolkit is not selected.

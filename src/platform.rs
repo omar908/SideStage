@@ -195,6 +195,18 @@ pub fn restore(saved: &SavedWindow) -> Result<(), String> {
     if !same_window(saved) {
         return Ok(());
     }
+    reveal(saved)?;
+    unsafe {
+        RemovePropW(hwnd(saved.hwnd), wide(&saved.property).as_ptr());
+    }
+    Ok(())
+}
+
+/// Restore placement while retaining the recovery identity and journal entry.
+pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
+    if !same_window(saved) {
+        return Err("Managed source closed or changed identity".into());
+    }
     let h = hwnd(saved.hwnd);
     let r = saved.normal;
     let p = WINDOWPLACEMENT {
@@ -219,10 +231,6 @@ pub fn restore(saved: &SavedWindow) -> Result<(), String> {
     if unsafe { SetWindowPlacement(h, &p) } == 0 {
         return Err(err("Restore window"));
     }
-    // Placement restores windows hidden for the experiment as well as moved/minimized ones.
-    unsafe {
-        RemovePropW(h, wide(&saved.property).as_ptr());
-    }
     Ok(())
 }
 
@@ -234,8 +242,27 @@ pub fn change(h: HWND, mode: usize) -> Result<(), String> {
                 if GetWindowRect(h, &mut r) == 0 {
                     return Err(err("Read window bounds"));
                 }
-                if IsZoomed(h) != 0 {
-                    return Err("Restore maximized windows before the off-screen experiment".into());
+                if IsZoomed(h) != 0 || IsIconic(h) != 0 || IsWindowVisible(h) == 0 {
+                    let mut placement = WINDOWPLACEMENT {
+                        length: size_of::<WINDOWPLACEMENT>() as u32,
+                        ..Default::default()
+                    };
+                    if GetWindowPlacement(h, &mut placement) == 0 {
+                        return Err(err("Read normal placement"));
+                    }
+                    placement.showCmd = SW_SHOWNOACTIVATE as u32;
+                    placement.flags = WPF_ASYNCWINDOWPLACEMENT;
+                    if SetWindowPlacement(h, &placement) == 0 {
+                        return Err(err("Restore before parking"));
+                    }
+                    // Queued placement and move target the same window thread. Use normal
+                    // dimensions because an asynchronous restore may not have completed yet.
+                    r.right = r.left
+                        + (placement.rcNormalPosition.right - placement.rcNormalPosition.left)
+                            .max(1);
+                    r.bottom = r.top
+                        + (placement.rcNormalPosition.bottom - placement.rcNormalPosition.top)
+                            .max(1);
                 }
                 let x = GetSystemMetrics(SM_XVIRTUALSCREEN)
                     .saturating_sub(r.right - r.left)

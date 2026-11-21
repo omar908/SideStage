@@ -135,3 +135,56 @@ mod preview_removal_tests {
         assert!(remove_preview(&mut previews, &mut selected, |_| Ok(())).is_err());
     }
 }
+
+/// Latest working geometry must belong to the same recovery identity.
+pub fn working_placement(
+    original: &SavedWindow,
+    latest: Option<&SavedWindow>,
+) -> Result<SavedWindow, String> {
+    let chosen = latest.unwrap_or(original);
+    if chosen.hwnd != original.hwnd
+        || chosen.pid != original.pid
+        || chosen.process_created != original.process_created
+        || chosen.property != original.property
+    {
+        return Err("Working placement does not match managed identity".into());
+    }
+    Ok(chosen.clone())
+}
+#[cfg(test)]
+mod working_placement_tests {
+    use super::*;
+    #[test]
+    fn latest_layout_is_separate_from_recovery_and_rejects_recycled_sources() {
+        let original = SavedWindow {
+            hwnd: 1,
+            pid: 2,
+            process_created: 3,
+            property: "StageManagerPrototype.test".into(),
+            flags: 0,
+            show: 1,
+            min: [0; 2],
+            max: [0; 2],
+            normal: [10, 20, 810, 620],
+        };
+        let mut latest = original.clone();
+        latest.normal = [100, 200, 1100, 900];
+        latest.show = 3;
+        assert_eq!(working_placement(&original, Some(&latest)).unwrap(), latest);
+        assert_eq!(
+            working_placement(&original, None).unwrap().normal,
+            [10, 20, 810, 620]
+        );
+        assert_eq!(original.show, 1);
+        for field in 0..4 {
+            let mut wrong = latest.clone();
+            match field {
+                0 => wrong.hwnd += 1,
+                1 => wrong.pid += 1,
+                2 => wrong.process_created += 1,
+                _ => wrong.property.push('x'),
+            };
+            assert!(working_placement(&original, Some(&wrong)).is_err());
+        }
+    }
+}

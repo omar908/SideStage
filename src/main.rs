@@ -9,6 +9,7 @@ mod platform;
 mod preview;
 #[cfg(windows)]
 mod recovery;
+mod sidebar;
 #[cfg(windows)]
 mod smoke;
 #[cfg(windows)]

@@ -220,6 +220,67 @@ impl Session {
         self.pulse();
         platform::change(h, mode)
     }
+    pub fn managed(&self, target: u64) -> Result<crate::model::SavedWindow, String> {
+        let saved = load(&self.path)?
+            .windows
+            .into_iter()
+            .find(|w| w.hwnd == target)
+            .ok_or("Window is no longer managed; remove and add it again")?;
+        if !platform::same_window(&saved) {
+            return Err("Managed source closed or changed identity".into());
+        }
+        Ok(saved)
+    }
+    pub fn activate(
+        &mut self,
+        target: u64,
+        latest: Option<&crate::model::SavedWindow>,
+    ) -> Result<(), String> {
+        if !self.healthy() {
+            return Err("Recovery guard unavailable; use Restore all and restart".into());
+        }
+        let original = self.managed(target)?;
+        let mut saved = crate::model::working_placement(&original, latest)?;
+        // Activation opens an originally minimized source while final recovery
+        // still uses its untouched original show state from the journal.
+        if matches!(saved.show, 2 | 6 | 7 | 11) {
+            saved.show = 1;
+            saved.flags &= !2;
+        }
+        self.pulse();
+        platform::reveal(&saved)?;
+        // Windows can deny foreground activation; report it rather than claiming success.
+        if unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(platform::hwnd(target))
+        } == 0
+        {
+            return Err("Window restored, but Windows denied foreground focus".into());
+        }
+        Ok(())
+    }
+    /// Normal unmanagement uses working geometry; the on-disk recovery baseline
+    /// remains untouched until restoration succeeds and its entry is retired.
+    pub fn finish(
+        &self,
+        target: u64,
+        latest: Option<&crate::model::SavedWindow>,
+    ) -> Result<(), String> {
+        if unsafe { WaitForSingleObject(self.recovered.0, 0) } == WAIT_OBJECT_0 {
+            // Let the guard finish with the original baseline; never race its restore.
+            return self.restore(Some(target));
+        }
+        self.pulse();
+        let mut journal = load(&self.path)?;
+        if let Some(original) = journal.windows.iter().find(|w| w.hwnd == target) {
+            if platform::same_window(original) {
+                let working = crate::model::working_placement(original, latest)?;
+                platform::restore(&working)?;
+            }
+            journal.windows.retain(|w| w.hwnd != target);
+            save(&self.path, &journal)?;
+        }
+        Ok(())
+    }
     pub fn restore(&self, target: Option<u64>) -> Result<(), String> {
         if unsafe { WaitForSingleObject(self.recovered.0, 0) } == WAIT_OBJECT_0
             && unsafe { WaitForSingleObject(self.guard.as_raw_handle() as HANDLE, 2000) }

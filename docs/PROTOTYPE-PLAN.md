@@ -42,7 +42,8 @@ not solved by granting administrator privileges or weakening recovery.
 
 Automated recovery and local baseline results are recorded in
 `docs/LOCAL-RESULTS.md`. Browser/Explorer liveness findings are recorded in `LIVENESS-REPORT.md`;
-terminal coverage and real mixed-monitor hardware testing remain pending. CI does not claim to validate a live interactive desktop.
+additional qualitative terminal findings are recorded there; controlled terminal
+and real mixed-monitor hardware testing remain incomplete. CI does not claim to validate a live interactive desktop.
 
 ## References
 
@@ -53,7 +54,22 @@ terminal coverage and real mixed-monitor hardware testing remain pending. CI doe
 The prototype intentionally leaves out automatic app grouping/staging, animation,
 virtual-desktop support, tray/settings polish, and update distribution.
 
-## Manual feedback and proposed preview policies
+## Working direction after manual exploration
+
+Use **DWM with off-screen parking** for the next sidebar prototype. Keep source
+windows restored while parked; minimizing/hiding are comparison experiments, not
+the normal sidebar action. VS Code and a standalone terminal stayed live when
+covered, overlapping, and off-screen; tested browsers did not. Task Manager stayed
+live when covered; its fully off-screen case remains unverified. See the latest
+manual findings in [LIVENESS-REPORT.md](LIVENESS-REPORT.md).
+
+Keep **WGC as a selectable experimental comparison backend**. DWM naturally kept
+the last image in tested stale cases, so a separate snapshot mechanism is not
+needed for this prototype. Universal liveness is not promised. Discuss sidebar
+interaction before implementation; recovery remains foundational. The UI toolkit
+and production parking geometry remain undecided.
+
+## Earlier proposed preview policies (deferred)
 
 Manual testing confirmed that minimizing a source directly through Windows can
 stop its thumbnail updating. This is a source-window rendering limitation;
@@ -80,8 +96,8 @@ retention, successful removal, selection clamping, and slot reuse.
 
 The current measurements justify continuing the native/DWM approach. They do not
 select a final UI toolkit or prove live previews across source-window states.
-Keep Live, Snapshots (interval/events), Frozen last frame, and Icons only as
-proposed policies; do not implement them as part of these validation gates.
+The working baseline is now DWM/off-screen parking with WGC for comparison.
+Separate Snapshots, Frozen, and Icons-only policies remain deferred ideas.
 
 | Priority | Experiment | Evidence needed / decision informed |
 | --- | --- | --- |
@@ -97,12 +113,46 @@ or automatic staging before the evidence above is recorded.
 
 We can discuss broad architectural options now. A toolkit decision should wait
 for the liveness/placement results and composition spike. If reliable off-screen
-liveness fails for representative apps, explicitly evaluate a capture backend
+liveness fails for representative apps, use the available WGC comparison backend for further discovery
 rather than assuming any toolkit or refresh timer will solve it.
 
 ## Liveness gate outcome
 
 See [LIVENESS-REPORT.md](LIVENESS-REPORT.md): the browser sources froze fully
-off-screen, while Explorer only partially updated. Next compare capture backends
-for the same browser fixtures before committing to a universal live-preview path.
+off-screen, while Explorer only partially updated. The WGC comparison and later manual terminal findings are now recorded in that
+report. They support the working DWM/off-screen direction, with app-dependent
+liveness rather than a universal live-preview promise.
 Keep the toolkit decision open; no preview-policy implementation is added here.
+
+## Sidebar flow implementation
+
+The prototype now implements explicit Add and park, single-click activation with
+automatic parking of the previous managed source, removal without closing the
+source, and Restore all / stop. No foreground monitoring or unmanaged-window
+parking is added. Original recovery records remain intact across activation.
+DWM remains default and WGC remains available for comparison. The native panel
+is movable/resizable and can be raised with Ctrl+Alt+F11 when covered.
+
+See [manual sidebar checks](../tests/liveness/SIDEBAR-FLOW.md). Unit-tested
+switching policy covers successful switching, parking failure, and activation
+rollback including rollback failure. Native placement/focus, mixed-DPI behavior,
+and recovery after this new flow require manual validation.
+
+### Working layout versus recovery baseline
+
+Normal removal, Restore all / stop, and normal exit preserve the latest working
+position, size, and show state. Capture the active source immediately before these
+actions; parked sources use their most recent pre-parking placement. The original
+on-disk recovery baseline is not overwritten by working-layout changes. It remains
+the fallback for crashes/watchdog intervention. Retire an entry only after normal
+restoration succeeds; failed normal restores remain available for retry/recovery.
+The registered restore-all shortcut follows the normal stop path.
+
+### Manual sidebar acceptance feedback
+
+The user confirmed that managed-window switching works, including retaining
+working position/size changes, and that removal, Restore all / stop, and normal
+exit preserve the latest layout. These are qualitative manual acceptance results;
+crash/watchdog recovery after the new flow and mixed-monitor/DPI validation remain
+separate checks. Nine unit tests, formatting, Clippy, and release compilation
+passed before this manual feedback.
