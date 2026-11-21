@@ -185,15 +185,24 @@ impl Session {
             && matches!(self.guard.try_wait(), Ok(None))
     }
     pub fn apply(&mut self, h: HWND, mode: usize) -> Result<(), String> {
+        self.apply_with_baseline(h, mode, false)
+    }
+    pub fn park_minimized(&mut self, h: HWND) -> Result<(), String> {
+        self.apply_with_baseline(h, 1, true)
+    }
+    fn apply_with_baseline(
+        &mut self,
+        h: HWND,
+        mode: usize,
+        from_minimize: bool,
+    ) -> Result<(), String> {
         if !self.healthy() {
             return Err("Recovery guard intervened or stopped. Restart the prototype before moving windows.".into());
         }
         self.pulse();
         let mut journal = load(&self.path)?;
         // Discard stale records before assigning this session marker to a recycled HWND.
-        journal
-            .windows
-            .retain(|w| w.hwnd != h as u64 || platform::same_window(w));
+        journal.windows.retain(platform::same_window);
         if !journal
             .windows
             .iter()
@@ -202,7 +211,13 @@ impl Session {
             if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(h) } == 0 {
                 return Err("Select a visible window first".into());
             }
-            let saved = platform::snapshot(h, &self.property)?;
+            if journal.windows.len() >= crate::model::MAX_MANAGED {
+                return Err("Sidebar capacity reached; window left alone".into());
+            }
+            let mut saved = platform::snapshot(h, &self.property)?;
+            if from_minimize {
+                crate::model::before_minimize(&mut saved);
+            }
             journal.windows.push(saved.clone());
             if let Err(e) = save(&self.path, &journal) {
                 unsafe {
@@ -243,10 +258,7 @@ impl Session {
         let mut saved = crate::model::working_placement(&original, latest)?;
         // Activation opens an originally minimized source while final recovery
         // still uses its untouched original show state from the journal.
-        if matches!(saved.show, 2 | 6 | 7 | 11) {
-            saved.show = 1;
-            saved.flags &= !2;
-        }
+        crate::model::before_minimize(&mut saved);
         self.pulse();
         platform::reveal(&saved)?;
         // Windows can deny foreground activation; report it rather than claiming success.

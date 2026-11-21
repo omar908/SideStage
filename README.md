@@ -14,36 +14,52 @@ cargo build --release --locked
 .\target\release\stage-manager-prototype.exe
 ```
 
-The panel starts empty and moves no windows until you explicitly choose one and
-click **Add and park** (up to four). That saves the original placement and parks
-the restored source off-screen. **Single-click a card** to activate its source;
-the previously active managed source parks automatically. Clicking unmanaged
-apps does not trigger parking, and unmanaged windows are never rearranged.
+The sidebar starts empty, **docked to the left edge and above normal windows**.
+It reserves screen space through the Windows appbar API so maximized apps fit
+beside it. Choose another display with the monitor dropdown. Resize its width;
+it reanchors to the edge when you finish moving/resizing. Full-screen apps are
+allowed above it when the Shell reports full-screen mode.
 
-Cards stay in the sidebar while active. The active card is highlighted; the
-caption reports its state. **Activate selected** is the keyboard-reachable
-alternative for the currently selected card. **Remove from sidebar** restores
-the selected source to its latest working placement and ends its management, without
-closing it. **Restore all / stop** restores all sources and clears the sidebar.
-The rescue shortcut and display-configuration change also restore and clear it.
-A failed restore keeps cards available for retry; a failed activation attempts
-to reactivate the previous managed window. Close restores sources before exit.
+**Minimize an eligible app** to enroll it and park its restored window off-screen.
+Automatic enrollment starts enabled. It watches new minimize events, not every
+foreground change, and does not collect windows already minimized at startup.
+Normal titled top-level app windows are eligible; the prototype itself, desktop,
+taskbars, owned/tool/no-activate windows and cloaked windows are excluded.
+Elevated/protected apps may reject enrollment. The source is briefly restored
+without activation before parking; a transition may be visible. Windows Minimize
+All/Show Desktop can generate eligible minimize events too. **Pause minimize →
+sidebar** disables automatic enrollment while keeping existing cards usable.
+**Resume** re-enables it. No code is injected into other processes.
 
-Original recovery placement/identity stays journaled throughout repeated switches,
-including while a source is active. Moves/resizes of an active source are remembered in memory when it is parked
-and reused on the next activation. They do not replace the recovery baseline:
-removing, Restore all / stop, and normal exit preserve the latest working
-layout. The original placement is reserved for crash/watchdog recovery. Clicking the already
-active card focuses it without resetting its geometry. Closed/replaced source identities are retired without moving their
-replacement. The prototype still uses a normal, movable/resizable panel; if an
-activated window covers it, **Ctrl+Alt+F11** brings only the panel back. No focus
-on hover or foreground-window monitoring is added.
+You can also select a window and click **Add and park**. The sidebar supports up
+to **128 managed windows**, with fixed-size cards and a mouse-wheel/native
+scrollbar. Cards stay in the list while active. **Single-click a card** to activate
+its source and park the previous active managed source. Merely clicking an
+unmanaged app does not park it; minimizing it explicitly enrolls it. The Shell
+may resize other maximized windows to fit the newly reserved work area.
 
-Use the monitor dropdown to move the panel between displays. Tab reaches native
-controls. The placement-mode dropdown and **Apply experiment** remain diagnostic
-controls for the selected managed card, separate from normal sidebar switching.
-WGC remains selectable for comparison. GUI/liveness/recovery testing of this
-sidebar flow is manual; see [the checklist](tests/liveness/SIDEBAR-FLOW.md).
+**Activate selected** is the keyboard-reachable action for the selected card.
+**Remove from sidebar** restores its latest working layout without closing it.
+**Restore all / stop**, including Ctrl+Alt+F12, restores sources, clears cards,
+pauses enrollment, and releases reserved space. Resume or manual Add can reserve
+it again; manual Add alone leaves enrollment paused. Close restores sources,
+releases the reservation, and exits. Restore failures keep recovery available.
+
+Working position/size/show state is remembered when parking and immediately
+before removal/stop/exit. The original placement remains journaled for crash/
+watchdog recovery. Newly enrolled minimized windows use their pre-minimize normal
+or maximized show state, inferred from Windows placement flags, as the baseline.
+Screen-coordinate normal rectangles accompany new records so appbar work-area
+changes can be accounted for; old journal records remain readable.
+
+The panel still appears in Alt+Tab and the taskbar. If you minimize the panel
+itself, enrollment pauses and reserved space is released; use Resume after
+bringing it back. Ctrl+Alt+F11 raises only the panel. There is no focus on hover.
+The diagnostic placement controls and WGC backend remain available; manually
+applying the Minimize experiment is excluded from automatic re-parking.
+
+See [the sidebar checklist](tests/liveness/SIDEBAR-FLOW.md) and
+[the docking/enrollment checklist](tests/liveness/DOCKED-SIDEBAR.md).
 
 For recognizable, changing source windows, run this in another terminal:
 
@@ -98,14 +114,15 @@ higher-integrity apps may be unavailable. DWM remains the default backend.
 **Remove from sidebar**, **Restore all / stop**, and **Ctrl+Alt+F12** return managed windows.
 If the global hotkey is already taken, placement experiments are disabled.
 Closing the panel restores windows. Changing display configuration also requests
-restoration. The prototype does not reserve work area or replace Windows shortcuts.
+restoration. The sidebar reserves work area while docked; Windows shortcuts remain available.
 
 ## Compare DWM and Windows.Graphics.Capture
 
 The **Preview** dropdown switches all cards between **DWM** (default) and
 **Windows.Graphics.Capture (10 fps)**. Existing sources keep their placement;
-switching backends does not restore, minimize, or move them. Startup failures
-retain the previous backend and show an error, rather than silently falling back.
+switching backends does not restore, minimize, or move them. DWM registration failures retain the previous backend. WGC starts lazily for
+visible cards, with capture failures reported on those cards rather than silently
+falling back.
 Removing cards, switching back to DWM, or exiting closes their capture sessions.
 
 WGC needs supported Windows capture APIs (including cursor exclusion, Windows 10
@@ -117,7 +134,10 @@ This implementation polls a two-buffer free-threaded frame pool at up to 10 fps,
 reads GPU frames back to CPU, downsizes them to at most 640×480, and paints them
 with GDI. It keeps one CPU image per source and writes no images to disk. Cursor
 capture is disabled so pointer motion cannot masquerade as content changes.
-Capture continues while the panel is minimized, but painting pauses. DWM has no
+WGC sessions are created only for visible cards and are closed when cards scroll
+out of view. Counts reset when a session restarts. DWM relationships remain
+registered but off-viewport thumbnails are hidden and partial cards are clipped.
+DWM has no
 capture/repaint timer; WGC intentionally incurs extra work. This is a **liveness
 experiment**, not a fair power comparison against a future GPU-only WGC renderer.
 
@@ -224,6 +244,8 @@ No release publishing, autostart, or installer has been added.
 - `platform`: Win32 identity, placement, monitor enumeration, and DWM wrappers.
 - `recovery`: journal, watchdog, startup recovery, and single-instance lifecycle.
 - `sidebar`: managed switching policy and failure rollback.
+- `dock`: Shell appbar work-area reservation and cleanup.
+- `minimize`: out-of-context minimize-event notifications.
 - `capture`: worker-owned WinRT/D3D11 capture and bounded frame cache.
 - `preview`: selectable DWM/WGC rendering.
 - `ui`: temporary native controls and preview panel, replaceable later.

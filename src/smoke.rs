@@ -100,7 +100,7 @@ pub fn run() -> Result<(), String> {
     }
     let _destination = Fixture(dest);
     let thumb = platform::Thumbnail::register(dest, h)?;
-    thumb.layout([0, 0, 300, 180]);
+    thumb.layout_clipped([0, 0, 300, 180], [0, 0, 300, 180]);
     let mut size = SIZE::default();
     if unsafe { DwmQueryThumbnailSourceSize(thumb.0, &mut size) } < 0 || size.cx <= 0 {
         return Err("DWM source size unavailable".into());

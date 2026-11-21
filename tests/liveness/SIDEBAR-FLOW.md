@@ -1,12 +1,12 @@
 # Sidebar flow: manual acceptance
 
-Close the old lab normally, then run target/sidebar-latest/release/stage-manager-prototype.exe.
+Close the old lab normally, then run target/docked-sidebar/release/stage-manager-prototype.exe.
 Use disposable windows first. No desktop automation was run for this change.
 
-- Start empty: nothing moves. Add A and B with Add and park: each goes off-screen.
+- Start empty: the sidebar reserves a screen edge; minimize enrollment is enabled. Add A and B with Add and park: each goes off-screen.
 - Click A: it returns/focuses, and its card stays. Click B: A parks, B returns.
   Switch repeatedly; clicking the same active card does not park it first.
-- Focus and move an unmanaged app: it stays untouched, and no automatic parking
+- Focus and move an unmanaged app: it stays untouched until explicitly minimized; no automatic parking
   occurs merely because foreground focus changed.
 - Try restored, maximized, and manually minimized sources. Verify useful normal
   size while parked, latest working show state on removal/exit, and correct activation.
@@ -29,8 +29,9 @@ Use disposable windows first. No desktop automation was run for this change.
   switches and layout changes (not the latest working layout).
 - Repeat across monitors/scales, including negative origins and disconnects.
   Display-configuration changes restore all and end management.
-- If the panel is covered, Ctrl+Alt+F11 brings only the panel back. Minimize/restore
-  the panel without restoring sources; it remains a normal taskbar/Alt+Tab window.
+- The docked panel remains above normal windows and reserves space. If minimized,
+  it pauses enrollment and releases the reservation; Resume docks/enrolls again.
+  It remains a taskbar/Alt+Tab window; Ctrl+Alt+F11 raises only the panel.
 
 Record source app, display layout/scaling, action, expected/actual placement and
 show state, any focus rejection/error, and recovery result. Asynchronous Win32

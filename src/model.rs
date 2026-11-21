@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+pub const MAX_MANAGED: usize = 128;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SavedWindow {
@@ -11,6 +12,8 @@ pub struct SavedWindow {
     pub min: [i32; 2],
     pub max: [i32; 2],
     pub normal: [i32; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_screen: Option<[i32; 4]>,
 }
 
 #[derive(Default, Debug, Serialize, Deserialize)]
@@ -28,7 +31,7 @@ impl Journal {
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         let journal: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        if journal.version != 1 || journal.windows.len() > 16 {
+        if journal.version != 1 || journal.windows.len() > MAX_MANAGED {
             return Err("Unsupported or oversized recovery journal".into());
         }
         if journal
@@ -83,6 +86,7 @@ mod tests {
             min: [0; 2],
             max: [0; 2],
             normal: [0, 0, 800, 600],
+            normal_screen: None,
         };
         let mut journal = Journal::fresh();
         journal.windows.push(entry);
@@ -166,6 +170,7 @@ mod working_placement_tests {
             min: [0; 2],
             max: [0; 2],
             normal: [10, 20, 810, 620],
+            normal_screen: None,
         };
         let mut latest = original.clone();
         latest.normal = [100, 200, 1100, 900];
@@ -186,5 +191,74 @@ mod working_placement_tests {
             };
             assert!(working_placement(&original, Some(&wrong)).is_err());
         }
+    }
+}
+
+/// Pixel scroll bounds shared by wheel, scrollbar, and reveal-selection actions.
+pub fn scroll_limit(count: usize, card_height: i32, viewport_height: i32) -> i32 {
+    (count as i32 * card_height - viewport_height.max(0)).max(0)
+}
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+    #[test]
+    fn large_lists_scroll_without_shrinking_and_journal_capacity_matches() {
+        assert_eq!(scroll_limit(0, 200, 500), 0);
+        assert_eq!(scroll_limit(2, 200, 500), 0);
+        assert_eq!(scroll_limit(30, 200, 500), 5500);
+        let entry = SavedWindow {
+            hwnd: 1,
+            pid: 2,
+            process_created: 3,
+            property: "StageManagerPrototype.test".into(),
+            flags: 0,
+            show: 1,
+            min: [0; 2],
+            max: [0; 2],
+            normal: [0, 0, 800, 600],
+            normal_screen: None,
+        };
+        let mut journal = Journal::fresh();
+        journal.windows = vec![entry; MAX_MANAGED];
+        assert!(Journal::decode(&serde_json::to_vec(&journal).unwrap()).is_ok());
+        journal.windows.push(journal.windows[0].clone());
+        assert!(Journal::decode(&serde_json::to_vec(&journal).unwrap()).is_err());
+    }
+}
+
+/// Undo a minimize action while retaining whether it was maximized beforehand.
+pub fn before_minimize(saved: &mut SavedWindow) {
+    if matches!(saved.show, 2 | 6 | 7 | 11) {
+        saved.show = if saved.flags & 2 != 0 { 3 } else { 1 };
+    }
+    saved.flags &= !2;
+}
+#[cfg(test)]
+mod minimize_tests {
+    use super::*;
+    #[test]
+    fn minimize_enrollment_preserves_normal_or_maximized_layout() {
+        let mut saved = SavedWindow {
+            hwnd: 1,
+            pid: 2,
+            process_created: 3,
+            property: "StageManagerPrototype.test".into(),
+            flags: 2,
+            show: 2,
+            min: [0; 2],
+            max: [0; 2],
+            normal: [10, 20, 810, 620],
+            normal_screen: Some([370, 20, 1170, 620]),
+        };
+        before_minimize(&mut saved);
+        assert_eq!(saved.show, 3);
+        assert_eq!(saved.flags, 0);
+        assert_eq!(saved.normal_screen, Some([370, 20, 1170, 620]));
+        saved.show = 2;
+        before_minimize(&mut saved);
+        assert_eq!(saved.show, 1);
+        saved.show = 3;
+        before_minimize(&mut saved);
+        assert_eq!(saved.show, 3);
     }
 }

@@ -2,6 +2,10 @@
 mod capture;
 #[cfg(windows)]
 mod demo;
+#[cfg(windows)]
+mod dock;
+#[cfg(windows)]
+mod minimize;
 mod model;
 #[cfg(windows)]
 mod platform;

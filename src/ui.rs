@@ -13,7 +13,7 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::{LibraryLoader::GetModuleHandleW, Threading::*},
-    UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Controls::SetScrollInfo, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 const ADD: usize = 101;
@@ -26,6 +26,7 @@ const SOURCE: usize = 107;
 const MODE: usize = 108;
 const REMOVE: usize = 109;
 const BACKEND: usize = 110;
+const AUTO: usize = 111;
 const HOTKEY: i32 = 41;
 const SHOW_PANEL_HOTKEY: i32 = 42;
 struct Preview {
@@ -38,6 +39,14 @@ struct Preview {
 
 struct App {
     window: HWND,
+    dock: Option<crate::dock::Dock>,
+    watch: Option<crate::minimize::Watch>,
+    auto_enroll: bool,
+    enabled_since: u32,
+    pending_minimize: Vec<(u64, Instant)>,
+    ignore_minimize: std::collections::HashMap<u64, Instant>,
+    scroll: i32,
+    wheel_remainder: i32,
     controls: Vec<(usize, HWND)>,
     font: HFONT,
     candidates: Vec<Candidate>,
@@ -75,6 +84,12 @@ impl App {
         for (id, class, label, style) in [
             (SOURCE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL),
             (ADD, "BUTTON", "Add and park", BS_PUSHBUTTON as u32),
+            (
+                AUTO,
+                "BUTTON",
+                "Pause minimize → sidebar",
+                BS_PUSHBUTTON as u32,
+            ),
             (REFRESH, "BUTTON", "Refresh windows", BS_PUSHBUTTON as u32),
             (
                 MONITOR,
@@ -241,30 +256,59 @@ impl App {
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
+        if let Err(error) = self.place_dock() {
+            self.notice = error;
+        }
     }
-    fn card_area(&self, i: usize) -> [i32; 4] {
+    fn viewport(&self) -> [i32; 4] {
         let mut r = RECT::default();
         unsafe {
             GetClientRect(self.window, &mut r);
         }
-        let top = self.px(302);
-        let count = self.previews.len().max(1) as i32;
-        let height = ((r.bottom - top - self.px(8)) / count).max(1);
-        [
-            self.px(10),
-            top + i as i32 * height,
-            r.right - self.px(10),
-            top + (i as i32 + 1) * height - self.px(6),
-        ]
+        [0, self.px(336), r.right, r.bottom]
+    }
+    fn card_area(&self, i: usize) -> [i32; 4] {
+        let v = self.viewport();
+        let top = v[1] + i as i32 * self.px(220) - self.scroll;
+        [self.px(10), top, v[2] - self.px(10), top + self.px(214)]
+    }
+    unsafe fn scroll_to(&mut self, value: i32) {
+        let v = self.viewport();
+        let max = crate::model::scroll_limit(self.previews.len(), self.px(220), v[3] - v[1]);
+        self.scroll = value.clamp(0, max);
+        self.layout();
+    }
+    unsafe fn reveal_selected(&mut self) {
+        let a = self.card_area(self.selected);
+        let v = self.viewport();
+        if a[1] < v[1] {
+            self.scroll_to(self.scroll + a[1] - v[1]);
+        } else if a[3] > v[3] {
+            self.scroll_to(self.scroll + a[3] - v[3]);
+        }
     }
     unsafe fn layout(&mut self) {
         let mut r = RECT::default();
         GetClientRect(self.window, &mut r);
+        let v = self.viewport();
+        let max = crate::model::scroll_limit(self.previews.len(), self.px(220), v[3] - v[1]);
+        self.scroll = self.scroll.clamp(0, max);
+        let info = SCROLLINFO {
+            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
+            nMin: 0,
+            nMax: (self.previews.len() as i32 * self.px(220) - 1).max(0),
+            nPage: (v[3] - v[1]).max(0) as u32,
+            nPos: self.scroll,
+            ..Default::default()
+        };
+        SetScrollInfo(self.window, SB_VERT, &info, 1);
         let w = (r.right - self.px(20)).max(20);
         for (id, x, y, width, height) in [
             (SOURCE, 10, 10, w, 220),
             (ADD, 10, 42, (w - self.px(6)) / 2, 28),
             (REFRESH, 0, 42, (w - self.px(6)) / 2, 28),
+            (AUTO, 10, 238, w, 28),
             (BACKEND, 10, 76, w, 160),
             (MONITOR, 10, 108, w, 180),
             (MODE, 10, 140, w, 160),
@@ -283,9 +327,7 @@ impl App {
         for (i, p) in self.previews.iter().enumerate() {
             let mut area = self.card_area(i);
             area[1] += self.px(60);
-            if area[3] > area[1] {
-                p.thumbnail.layout(area);
-            }
+            p.thumbnail.layout(area, self.viewport());
         }
         InvalidateRect(self.window, null(), 0);
     }
@@ -301,67 +343,29 @@ impl App {
                 self.refresh_monitors();
                 Ok(())
             }
+            AUTO => {
+                if self.auto_enroll {
+                    self.pause_enrollment();
+                    Ok(())
+                } else {
+                    self.start_enrollment()
+                }
+            }
             ADD => {
                 let i = SendMessageW(self.control(SOURCE), CB_GETCURSEL, 0, 0) as usize;
-                if self.previews.len() >= 4 {
-                    Err("This lab supports four previews at once".into())
-                } else if let Some(c) = self.candidates.get(i).cloned() {
-                    if self.previews.iter().any(|p| p.source.handle == c.handle) {
-                        Err("That window is already in the panel".into())
-                    } else {
-                        match Renderer::create(self.backend, self.window, platform::hwnd(c.handle))
-                        {
-                            Ok(thumbnail) => {
-                                if !self.hotkey {
-                                    return self.show_error(
-                                        "Emergency hotkey unavailable; cannot park sources".into(),
-                                    );
-                                }
-                                self.selected = self.previews.len();
-                                self.previews.push(Preview {
-                                    source: c.clone(),
-                                    identity: None,
-                                    latest_placement: None,
-                                    thumbnail,
-                                    state: "Adding".into(),
-                                });
-                                match self.session.apply(platform::hwnd(c.handle), 1) {
-                                    Ok(()) => {
-                                        self.previews[self.selected].identity =
-                                            self.session.managed(c.handle).ok();
-                                        self.previews[self.selected].state = "Parked".into();
-                                        Ok(())
-                                    }
-                                    Err(error) => {
-                                        // Roll back any journaled mutation. Keep the card if recovery fails.
-                                        match self.session.restore(Some(c.handle)) {
-                                            Ok(()) => {
-                                                self.previews.pop();
-                                                self.selected = self
-                                                    .selected
-                                                    .min(self.previews.len().saturating_sub(1));
-                                                Err(error)
-                                            }
-                                            Err(restore) => {
-                                                self.previews[self.selected].identity =
-                                                    self.session.managed(c.handle).ok();
-                                                self.previews[self.selected].state =
-                                                    "Recovery needed".into();
-                                                Err(format!("{error}; {restore}"))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Err(e) => Err(e),
-                        }
-                    }
+                if let Some(c) = self.candidates.get(i).cloned() {
+                    self.add_source(c, false)
                 } else {
                     Err("Select a source window first".into())
                 }
             }
             APPLY => {
                 let mode = SendMessageW(self.control(MODE), CB_GETCURSEL, 0, 0) as usize;
+                if mode == 2 {
+                    if let Some(p) = self.previews.get(self.selected) {
+                        self.ignore_minimize.insert(p.source.handle, Instant::now());
+                    }
+                }
                 if let Some(p) = self.previews.get_mut(self.selected) {
                     if self.active == Some(p.source.handle) {
                         self.active = None;
@@ -410,11 +414,14 @@ impl App {
             }
             RESTORE => self.activate_selected(),
             RESTORE_ALL => {
+                self.pause_enrollment();
                 let r = self.finish_all();
                 if r.is_ok() {
                     self.active = None;
                     self.previews.clear();
                     self.selected = 0;
+                    self.scroll = 0;
+                    self.dock.take();
                 }
                 r
             }
@@ -426,6 +433,169 @@ impl App {
             Err(e) => e,
         };
         self.layout();
+    }
+    unsafe fn place_dock(&mut self) -> Result<(), String> {
+        if let Some(dock) = &mut self.dock {
+            let mut r = RECT::default();
+            GetWindowRect(self.window, &mut r);
+            dock.place(
+                MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST),
+                (r.right - r.left).max(100),
+            )?;
+        }
+        Ok(())
+    }
+    unsafe fn start_enrollment(&mut self) -> Result<(), String> {
+        if !self.hotkey || !self.session.healthy() {
+            return Err("Recovery unavailable; automatic enrollment stays paused".into());
+        }
+        if self.watch.is_none() {
+            self.watch = Some(crate::minimize::Watch::new(self.window)?);
+        }
+        if self.dock.is_none() {
+            self.dock = Some(crate::dock::Dock::new(self.window)?);
+        }
+        self.place_dock()?;
+        self.enabled_since = windows_sys::Win32::System::SystemInformation::GetTickCount();
+        self.auto_enroll = true;
+        SetWindowTextW(
+            self.control(AUTO),
+            wide("Pause minimize → sidebar").as_ptr(),
+        );
+        Ok(())
+    }
+    unsafe fn pause_enrollment(&mut self) {
+        self.auto_enroll = false;
+        self.watch.take();
+        self.pending_minimize.clear();
+        KillTimer(self.window, 3);
+        SetWindowTextW(
+            self.control(AUTO),
+            wide("Resume minimize → sidebar").as_ptr(),
+        );
+    }
+    unsafe fn add_source(&mut self, c: Candidate, from_minimize: bool) -> Result<(), String> {
+        if self.previews.len() >= crate::model::MAX_MANAGED {
+            return Err("Sidebar capacity (128) reached; source left alone".into());
+        }
+        if self.previews.iter().any(|p| p.source.handle == c.handle) {
+            return Err("Window is already in the sidebar".into());
+        }
+        if !self.hotkey {
+            return Err("Emergency hotkey unavailable; cannot park sources".into());
+        }
+        let thumbnail = Renderer::create(self.backend, self.window, platform::hwnd(c.handle))?;
+        if self.dock.is_none() {
+            self.dock = Some(crate::dock::Dock::new(self.window)?);
+            self.place_dock()?;
+        }
+        let moved = if from_minimize {
+            self.session.park_minimized(platform::hwnd(c.handle))
+        } else {
+            self.session.apply(platform::hwnd(c.handle), 1)
+        };
+        if let Err(error) = moved {
+            if let Err(restore) = self.session.restore(Some(c.handle)) {
+                self.previews.push(Preview {
+                    source: c.clone(),
+                    identity: self.session.managed(c.handle).ok(),
+                    latest_placement: None,
+                    thumbnail,
+                    state: "Recovery needed".into(),
+                });
+                return Err(format!("{error}; {restore}"));
+            }
+            return Err(error);
+        }
+        let identity = self.session.managed(c.handle)?;
+        self.previews.push(Preview {
+            source: c,
+            latest_placement: Some(identity.clone()),
+            identity: Some(identity),
+            thumbnail,
+            state: "Parked".into(),
+        });
+        self.selected = self.previews.len() - 1;
+        self.reveal_selected();
+        Ok(())
+    }
+    unsafe fn queue_minimize(&mut self, handle: u64, event_time: u32) {
+        if !self.auto_enroll || (event_time.wrapping_sub(self.enabled_since) as i32) < 0 {
+            return;
+        }
+        if self
+            .ignore_minimize
+            .get(&handle)
+            .is_some_and(|t| t.elapsed().as_secs_f64() < 1.5)
+        {
+            return;
+        }
+        if self.pending_minimize.len() < crate::model::MAX_MANAGED
+            && !self.pending_minimize.iter().any(|p| p.0 == handle)
+        {
+            self.pending_minimize.push((handle, Instant::now()));
+            SetTimer(self.window, 3, 100, None);
+        }
+    }
+    unsafe fn process_minimize(&mut self) {
+        if !self.auto_enroll {
+            return;
+        }
+        let pending = std::mem::take(&mut self.pending_minimize);
+        for (handle, started) in pending {
+            let h = platform::hwnd(handle);
+            if IsWindow(h) == 0 {
+                continue;
+            }
+            if IsIconic(h) == 0 {
+                if started.elapsed().as_secs_f64() < 1.0 {
+                    self.pending_minimize.push((handle, started));
+                }
+                continue;
+            }
+            let result =
+                if let Some(index) = self.previews.iter().position(|p| p.source.handle == handle) {
+                    match self.session.managed(handle) {
+                        Err(e) => Err(e),
+                        Ok(original) => {
+                            if self.active == Some(handle) {
+                                match platform::snapshot(h, &original.property) {
+                                    Ok(mut latest) => {
+                                        crate::model::before_minimize(&mut latest);
+                                        self.previews[index].latest_placement = Some(latest);
+                                    }
+                                    Err(e) => {
+                                        self.notice = e;
+                                        continue;
+                                    }
+                                }
+                            }
+                            let result = self.session.park_minimized(h);
+                            if result.is_ok() {
+                                self.previews[index].state = "Parked".into();
+                                if self.active == Some(handle) {
+                                    self.active = None;
+                                }
+                                self.selected = index;
+                                self.reveal_selected();
+                            }
+                            result
+                        }
+                    }
+                } else if let Some(c) = platform::candidate(h) {
+                    self.add_source(c, true)
+                } else {
+                    continue;
+                };
+            self.notice = match result {
+                Ok(()) => "Minimized window parked in sidebar.".into(),
+                Err(e) => e,
+            };
+            self.layout();
+        }
+        if self.pending_minimize.is_empty() {
+            KillTimer(self.window, 3);
+        }
     }
     unsafe fn switch_backend(&mut self) -> Result<(), String> {
         let next = if SendMessageW(self.control(BACKEND), CB_GETCURSEL, 0, 0) == 1 {
@@ -469,6 +639,10 @@ impl App {
         if self.backend == Backend::Wgc && IsIconic(self.window) == 0 {
             for i in 0..self.previews.len() {
                 let a = self.card_area(i);
+                let v = self.viewport();
+                if a[3] <= v[1] || a[1] >= v[3] {
+                    continue;
+                }
                 let r = RECT {
                     left: a[0],
                     top: a[1],
@@ -571,9 +745,12 @@ impl App {
         })
     }
     unsafe fn tick(&mut self) {
+        self.ignore_minimize
+            .retain(|_, t| t.elapsed().as_secs_f64() < 1.5);
         let previous_count = self.previews.len();
         self.session.pulse();
         if !self.session.healthy() {
+            self.pause_enrollment();
             self.notice =
                 "Recovery guard stopped/intervened. Restart before more experiments.".into();
         }
@@ -628,9 +805,9 @@ impl App {
         } else {
             let strip = RECT {
                 left: 0,
-                top: self.px(241),
+                top: self.px(275),
                 right: self.px(2000),
-                bottom: self.px(302),
+                bottom: self.px(336),
             };
             InvalidateRect(self.window, &strip, 0);
         }
@@ -663,9 +840,9 @@ impl App {
             &self.metrics,
             [
                 self.px(10),
-                self.px(241),
+                self.px(275),
                 r.right - self.px(10),
-                self.px(277),
+                self.px(311),
             ],
             DT_WORDBREAK,
         );
@@ -673,15 +850,18 @@ impl App {
             &self.notice,
             [
                 self.px(10),
-                self.px(278),
+                self.px(312),
                 r.right - self.px(10),
-                self.px(301),
+                self.px(335),
             ],
             DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        if ps.rcPaint.bottom > self.px(302) && self.previews.is_empty() {
-            draw("Add and park up to four windows. Click a card to activate it and park the previous managed window. Remove restores a window and stops managing it.\n\nLive updates depend on the source app. Protected, hidden, or minimized windows may freeze or be blank.",[self.px(15),self.px(317),r.right-self.px(15),r.bottom],DT_WORDBREAK);
+        if ps.rcPaint.bottom > self.px(336) && self.previews.is_empty() {
+            draw("Minimize a normal app to park it here, or use Add and park. Scroll to reach more windows. Click a card to activate it and park the previous managed window. Remove restores a window and stops managing it.\n\nLive updates depend on the source app. Protected, hidden, or minimized windows may freeze or be blank.",[self.px(15),self.px(351),r.right-self.px(15),r.bottom],DT_WORDBREAK);
         }
+        let saved_dc = SaveDC(dc);
+        let clip = self.viewport();
+        IntersectClipRect(dc, clip[0], clip[1], clip[2], clip[3]);
         for (i, p) in self.previews.iter().enumerate() {
             let a = self.card_area(i);
             if ps.rcPaint.bottom <= a[1] || ps.rcPaint.top >= a[3] {
@@ -717,6 +897,7 @@ impl App {
                 DT_SINGLELINE | DT_END_ELLIPSIS,
             );
         }
+        RestoreDC(dc, saved_dc);
         EndPaint(self.window, &ps);
     }
 }
@@ -749,6 +930,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if msg == WM_DESTROY {
         KillTimer(h, 1);
         KillTimer(h, 2);
+        KillTimer(h, 3);
         UnregisterHotKey(h, HOTKEY);
         UnregisterHotKey(h, SHOW_PANEL_HOTKEY);
         PostQuitMessage(0);
@@ -757,6 +939,21 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if msg == WM_NCDESTROY {
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
         return DefWindowProcW(h, msg, w, l);
+    }
+    if msg == WM_ACTIVATE || msg == WM_WINDOWPOSCHANGED {
+        let mut data = windows_sys::Win32::UI::Shell::APPBARDATA {
+            cbSize: std::mem::size_of::<windows_sys::Win32::UI::Shell::APPBARDATA>() as u32,
+            hWnd: h,
+            ..Default::default()
+        };
+        windows_sys::Win32::UI::Shell::SHAppBarMessage(
+            if msg == WM_ACTIVATE {
+                windows_sys::Win32::UI::Shell::ABM_ACTIVATE
+            } else {
+                windows_sys::Win32::UI::Shell::ABM_WINDOWPOSCHANGED
+            },
+            &mut data,
+        );
     }
     // Do not hold an App borrow while DefWindowProc runs a modal move/resize loop.
     if !matches!(
@@ -772,6 +969,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_LBUTTONDBLCLK
             | WM_PAINT
             | WM_CLOSE
+            | WM_VSCROLL
+            | WM_MOUSEWHEEL
+            | WM_EXITSIZEMOVE
+            | crate::dock::MESSAGE
+            | crate::minimize::MESSAGE
     ) {
         return DefWindowProcW(h, msg, w, l);
     }
@@ -781,6 +983,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     }
     // Win32 may synchronously reenter this procedure during a native call.
     let Ok(mut borrowed) = (*ptr).try_borrow_mut() else {
+        if msg == crate::dock::MESSAGE {
+            PostMessageW(h, msg, w, l);
+            return 0;
+        }
         return DefWindowProcW(h, msg, w, l);
     };
     let app = &mut *borrowed;
@@ -790,6 +996,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_SIZE => {
+            if w == SIZE_MINIMIZED as usize && app.dock.is_some() {
+                app.pause_enrollment();
+                app.dock.take();
+                app.notice =
+                    "Sidebar minimized; use Resume to reserve the edge and enroll again.".into();
+            }
             if w != SIZE_MINIMIZED as usize {
                 app.layout();
             }
@@ -816,12 +1028,79 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             app.move_to_monitor();
             0
         }
+        crate::dock::MESSAGE => {
+            if w == windows_sys::Win32::UI::Shell::ABN_POSCHANGED as usize {
+                if let Err(e) = app.place_dock() {
+                    app.show_error(e);
+                }
+            }
+            if w == windows_sys::Win32::UI::Shell::ABN_FULLSCREENAPP as usize {
+                SetWindowPos(
+                    h,
+                    if l != 0 { HWND_NOTOPMOST } else { HWND_TOPMOST },
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            0
+        }
+        crate::minimize::MESSAGE => {
+            app.queue_minimize(w as u64, l as u32);
+            0
+        }
+        WM_EXITSIZEMOVE => {
+            if let Err(e) = app.place_dock() {
+                app.show_error(e);
+            }
+            app.layout();
+            0
+        }
+        WM_MOUSEWHEEL => {
+            let mut cursor = POINT {
+                x: (l as u16) as i16 as i32,
+                y: ((l >> 16) as u16) as i16 as i32,
+            };
+            ScreenToClient(h, &mut cursor);
+            if cursor.y >= app.viewport()[1] {
+                app.wheel_remainder += ((w >> 16) as u16) as i16 as i32;
+                let steps = app.wheel_remainder / 120;
+                app.wheel_remainder %= 120;
+                app.scroll_to(app.scroll - steps * app.px(66));
+            }
+            0
+        }
+        WM_VSCROLL => {
+            let mut info = SCROLLINFO {
+                cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+                fMask: SIF_ALL,
+                ..Default::default()
+            };
+            GetScrollInfo(h, SB_VERT, &mut info);
+            let v = app.viewport();
+            let next = match (w & 0xffff) as i32 {
+                SB_LINEUP => app.scroll - app.px(40),
+                SB_LINEDOWN => app.scroll + app.px(40),
+                SB_PAGEUP => app.scroll - (v[3] - v[1]),
+                SB_PAGEDOWN => app.scroll + (v[3] - v[1]),
+                SB_THUMBTRACK | SB_THUMBPOSITION => info.nTrackPos,
+                SB_TOP => 0,
+                SB_BOTTOM => i32::MAX,
+                _ => app.scroll,
+            };
+            app.scroll_to(next);
+            0
+        }
         WM_COMMAND => {
             app.command(w & 0xffff, ((w >> 16) & 0xffff) as u32);
             0
         }
         WM_TIMER => {
-            if w == 2 {
+            if w == 3 {
+                app.process_minimize();
+            } else if w == 2 {
                 app.capture_tick();
             } else {
                 app.tick();
@@ -849,6 +1128,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         WM_LBUTTONDOWN => {
             let x = (l as u16) as i16 as i32;
             let y = ((l >> 16) as u16) as i16 as i32;
+            if y < app.viewport()[1] {
+                return 0;
+            }
             for i in 0..app.previews.len() {
                 let a = app.card_area(i);
                 if x >= a[0] && x < a[2] && y >= a[1] && y < a[3] {
@@ -870,8 +1152,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_CLOSE => {
+            app.pause_enrollment();
             match app.finish_all() {
                 Ok(()) => {
+                    app.dock.take();
+                    app.watch.take();
                     DestroyWindow(h);
                 }
                 Err(error) => {
@@ -895,6 +1180,14 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
     };
     let app = Box::new(RefCell::new(App {
         window: null_mut(),
+        dock: None,
+        watch: None,
+        auto_enroll: false,
+        enabled_since: 0,
+        pending_minimize: Vec::new(),
+        ignore_minimize: std::collections::HashMap::new(),
+        scroll: 0,
+        wheel_remainder: 0,
         controls: Vec::new(),
         font: null_mut(),
         candidates: Vec::new(),
@@ -916,7 +1209,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         benchmark_sample: None,
         peak_memory: 0,
         metrics: "Measuring app + guard...".into(),
-        notice: "Add and park a window to begin. Unmanaged windows are left alone.".into(),
+        notice: "Minimize an app to park it here, or use Add and park. Pause stops automatic enrollment.".into(),
         hotkey: false,
         scale: 1.,
     }));
@@ -936,10 +1229,10 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
             return Err(platform::err("Register panel"));
         }
         let h = CreateWindowExW(
-            WS_EX_APPWINDOW,
+            WS_EX_APPWINDOW | WS_EX_TOPMOST,
             class.as_ptr(),
             wide("Stage Manager — native preview lab").as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            (WS_OVERLAPPEDWINDOW & !WS_MAXIMIZEBOX) | WS_CLIPCHILDREN | WS_VSCROLL,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             380,
@@ -954,6 +1247,12 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         }
         app.borrow_mut().move_to_monitor();
         app.borrow_mut().update_font();
+        if !benchmark {
+            let mut state = app.borrow_mut();
+            if let Err(e) = state.start_enrollment() {
+                state.show_error(e);
+            }
+        }
         if let Some(pid) = demo_pid {
             let mut state = app.borrow_mut();
             for c in platform::windows()

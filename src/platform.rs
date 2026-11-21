@@ -87,24 +87,41 @@ pub struct Candidate {
     pub handle: u64,
     pub title: String,
 }
-pub fn windows() -> Vec<Candidate> {
-    unsafe extern "system" fn collect(h: HWND, data: LPARAM) -> i32 {
-        if IsWindowVisible(h) == 0
+pub fn candidate(h: HWND) -> Option<Candidate> {
+    unsafe {
+        if IsWindow(h) == 0
+            || IsWindowVisible(h) == 0
+            || GetAncestor(h, GA_ROOT) != h
             || !GetWindow(h, GW_OWNER).is_null()
-            || GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
+            || GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0
             || pid(h) == GetCurrentProcessId()
             || h == GetShellWindow()
+            || h == GetDesktopWindow()
         {
-            return 1;
+            return None;
         }
-        let mut cloaked: u32 = 0;
+        let mut class = [0u16; 128];
+        let n = GetClassNameW(h, class.as_mut_ptr(), class.len() as i32);
+        let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+        if matches!(
+            class.as_str(),
+            "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW"
+        ) {
+            return None;
+        }
+        let mut cloaked = 0u32;
         DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut cloaked as *mut _ as _, 4);
         let title = title(h);
-        if cloaked == 0 && !title.trim().is_empty() {
-            (*(data as *mut Vec<Candidate>)).push(Candidate {
-                handle: h as u64,
-                title,
-            });
+        (cloaked == 0 && !title.trim().is_empty()).then_some(Candidate {
+            handle: h as u64,
+            title,
+        })
+    }
+}
+pub fn windows() -> Vec<Candidate> {
+    unsafe extern "system" fn collect(h: HWND, data: LPARAM) -> i32 {
+        if let Some(candidate) = candidate(h) {
+            (*(data as *mut Vec<Candidate>)).push(candidate);
         }
         1
     }
@@ -145,6 +162,19 @@ pub fn monitors() -> Vec<Monitor> {
     out
 }
 
+fn work_offset(monitor: HMONITOR) -> Result<[i32; 2], String> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return Err(err("Read window work area"));
+    }
+    Ok([
+        info.rcWork.left - info.rcMonitor.left,
+        info.rcWork.top - info.rcMonitor.top,
+    ])
+}
 pub fn snapshot(h: HWND, property: &str) -> Result<SavedWindow, String> {
     let pid = pid(h);
     let p = process(pid)?;
@@ -156,6 +186,7 @@ pub fn snapshot(h: HWND, property: &str) -> Result<SavedWindow, String> {
     if unsafe { GetWindowPlacement(h, &mut placement) } == 0 {
         return Err(err("GetWindowPlacement"));
     }
+    let offset = work_offset(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })?;
     if unsafe { SetPropW(h, wide(property).as_ptr(), 1usize as HANDLE) } == 0 {
         return Err(err(
             "Cannot mark window (elevated/protected apps are unsupported)",
@@ -172,6 +203,12 @@ pub fn snapshot(h: HWND, property: &str) -> Result<SavedWindow, String> {
         min: [placement.ptMinPosition.x, placement.ptMinPosition.y],
         max: [placement.ptMaxPosition.x, placement.ptMaxPosition.y],
         normal: [r.left, r.top, r.right, r.bottom],
+        normal_screen: Some([
+            r.left + offset[0],
+            r.top + offset[1],
+            r.right + offset[0],
+            r.bottom + offset[1],
+        ]),
     })
 }
 
@@ -208,7 +245,23 @@ pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
         return Err("Managed source closed or changed identity".into());
     }
     let h = hwnd(saved.hwnd);
-    let r = saved.normal;
+    let r = if let Some(screen) = saved.normal_screen {
+        let rect = RECT {
+            left: screen[0],
+            top: screen[1],
+            right: screen[2],
+            bottom: screen[3],
+        };
+        let offset = work_offset(unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) })?;
+        [
+            screen[0] - offset[0],
+            screen[1] - offset[1],
+            screen[2] - offset[0],
+            screen[3] - offset[1],
+        ]
+    } else {
+        saved.normal
+    };
     let p = WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,
         flags: saved.flags | WPF_ASYNCWINDOWPLACEMENT,
@@ -307,26 +360,45 @@ impl Thumbnail {
             Ok(Self(handle))
         }
     }
-    pub fn layout(&self, area: [i32; 4]) {
+    pub fn layout_clipped(&self, area: [i32; 4], clip: [i32; 4]) {
         let mut size = SIZE::default();
         unsafe {
             DwmQueryThumbnailSourceSize(self.0, &mut size);
         }
         let r = crate::model::fit_aspect((size.cx, size.cy), area);
-        let p = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
-            rcDestination: RECT {
-                left: r[0],
-                top: r[1],
-                right: r[2],
-                bottom: r[3],
-            },
-            opacity: 255,
-            fVisible: 1,
+        let c = [
+            r[0].max(clip[0]),
+            r[1].max(clip[1]),
+            r[2].min(clip[2]),
+            r[3].min(clip[3]),
+        ];
+        let visible = area[3] > area[1] && c[2] > c[0] && c[3] > c[1];
+        let mut props = DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_VISIBLE,
+            fVisible: visible.into(),
             ..Default::default()
         };
+        if visible {
+            let source = |n: i32, start: i32, extent: i32, pixels: i32| {
+                ((n - start) as i64 * pixels.max(1) as i64 / extent.max(1) as i64) as i32
+            };
+            props.dwFlags |= DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY;
+            props.rcDestination = RECT {
+                left: c[0],
+                top: c[1],
+                right: c[2],
+                bottom: c[3],
+            };
+            props.rcSource = RECT {
+                left: source(c[0], r[0], r[2] - r[0], size.cx),
+                top: source(c[1], r[1], r[3] - r[1], size.cy),
+                right: source(c[2], r[0], r[2] - r[0], size.cx),
+                bottom: source(c[3], r[1], r[3] - r[1], size.cy),
+            };
+            props.opacity = 255;
+        }
         unsafe {
-            DwmUpdateThumbnailProperties(self.0, &p);
+            DwmUpdateThumbnailProperties(self.0, &props);
         }
     }
 }

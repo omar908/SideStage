@@ -156,3 +156,35 @@ exit preserve the latest layout. These are qualitative manual acceptance results
 crash/watchdog recovery after the new flow and mixed-monitor/DPI validation remain
 separate checks. Nine unit tests, formatting, Clippy, and release compilation
 passed before this manual feedback.
+
+## Docked everyday-use flow (implemented, manual validation pending)
+
+The next prototype iteration docks a topmost sidebar using the Shell appbar API,
+reserves work area beside normal maximized apps, and provides a fixed-card scroll
+list with a shared 128-window UI/recovery capacity. WGC remains experimental and
+is started only for visible cards. DWM thumbnails are clipped/hidden at viewport
+bounds. An out-of-context minimize notification hook enrolls eligible newly
+minimized windows while enabled; ordinary focus changes do not enroll windows.
+Pause disables enrollment; Restore all / stop also clears cards and releases
+reserved space. Startup enables enrollment. No existing minimized windows are
+collected. This supersedes the earlier no-always-on-top/no-work-area-reservation
+prototype target; the final UI toolkit is still undecided.
+
+Original recovery layouts stay journaled; normal exit/removal/stop keeps latest
+working layouts. New records retain a screen-coordinate normal rectangle to
+account for changing appbar workspace offsets. Automatically enrolled minimized
+windows infer their pre-minimize normal/maximized state from placement flags.
+See [manual checks](../tests/liveness/DOCKED-SIDEBAR.md). No native desktop
+acceptance results or updated power measurements are claimed for this iteration.
+
+References: [Windows appbars](https://learn.microsoft.com/en-us/windows/win32/shell/application-desktop-toolbars),
+[SetWinEventHook](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook).
+
+### Docked sidebar manual acceptance feedback
+
+The user confirmed that the sidebar stays visible, minimizing apps enrolls them,
+and scrolling works beyond four entries. They also confirmed that maximized
+windows fit beside the reserved sidebar instead of covering it. These are
+qualitative everyday-use observations. Eleven unit tests, formatting, Clippy,
+and release compilation passed before this feedback. Extended lifecycle,
+multiple-monitor, and resource validation remain separate work.
