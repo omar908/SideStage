@@ -1,5 +1,6 @@
 use crate::{
-    platform::{self, wide, Candidate, Handle, Monitor, Thumbnail},
+    platform::{self, wide, Candidate, Handle, Monitor},
+    preview::{Backend, Renderer},
     recovery::Session,
 };
 use std::{
@@ -24,10 +25,12 @@ const MONITOR: usize = 106;
 const SOURCE: usize = 107;
 const MODE: usize = 108;
 const REMOVE: usize = 109;
+const BACKEND: usize = 110;
 const HOTKEY: i32 = 41;
+const SHOW_PANEL_HOTKEY: i32 = 42;
 struct Preview {
     source: Candidate,
-    thumbnail: Thumbnail,
+    thumbnail: Renderer,
     state: String,
 }
 
@@ -38,6 +41,7 @@ struct App {
     candidates: Vec<Candidate>,
     monitors: Vec<Monitor>,
     previews: Vec<Preview>,
+    backend: Backend,
     selected: usize,
     session: Session,
     guard_handle: Option<Handle>,
@@ -76,6 +80,7 @@ impl App {
                 CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
             ),
             (MODE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32),
+            (BACKEND, "COMBOBOX", "", CBS_DROPDOWNLIST as u32),
             (APPLY, "BUTTON", "Apply to selected", BS_PUSHBUTTON as u32),
             (RESTORE, "BUTTON", "Restore selected", BS_PUSHBUTTON as u32),
             (REMOVE, "BUTTON", "Remove selected", BS_PUSHBUTTON as u32),
@@ -111,6 +116,15 @@ impl App {
             );
         }
         SendMessageW(self.control(MODE), CB_SETCURSEL, 0, 0);
+        for label in ["Preview: DWM", "Preview: Windows.Graphics.Capture (10 fps)"] {
+            SendMessageW(
+                self.control(BACKEND),
+                CB_ADDSTRING,
+                0,
+                wide(label).as_ptr() as isize,
+            );
+        }
+        SendMessageW(self.control(BACKEND), CB_SETCURSEL, 0, 0);
         self.refresh_monitors();
         self.refresh_windows();
         self.update_font();
@@ -122,6 +136,17 @@ impl App {
         ) != 0;
         if !self.hotkey {
             self.notice = "Emergency hotkey is in use. Placement experiments disabled.".into();
+        }
+        if RegisterHotKey(
+            self.window,
+            SHOW_PANEL_HOTKEY,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            VK_F11 as u32,
+        ) == 0
+        {
+            self.notice
+                .push_str(" Show shortcut unavailable; use the taskbar.");
+            eprintln!("Ctrl+Alt+F11 is already in use; bring the panel back with Alt+Tab or its taskbar button.");
         }
         SetTimer(self.window, 1, 1000, None);
     }
@@ -209,7 +234,7 @@ impl App {
         unsafe {
             GetClientRect(self.window, &mut r);
         }
-        let top = self.px(270);
+        let top = self.px(302);
         let count = self.previews.len().max(1) as i32;
         let height = ((r.bottom - top - self.px(8)) / count).max(1);
         [
@@ -227,12 +252,13 @@ impl App {
             (SOURCE, 10, 10, w, 220),
             (ADD, 10, 42, (w - self.px(6)) / 2, 28),
             (REFRESH, 0, 42, (w - self.px(6)) / 2, 28),
-            (MONITOR, 10, 76, w, 180),
-            (MODE, 10, 108, w, 160),
-            (APPLY, 10, 140, (w - self.px(6)) / 2, 28),
-            (RESTORE, 0, 140, (w - self.px(6)) / 2, 28),
-            (RESTORE_ALL, 10, 174, (w - self.px(6)) / 2, 28),
-            (REMOVE, 0, 174, (w - self.px(6)) / 2, 28),
+            (BACKEND, 10, 76, w, 160),
+            (MONITOR, 10, 108, w, 180),
+            (MODE, 10, 140, w, 160),
+            (APPLY, 10, 172, (w - self.px(6)) / 2, 28),
+            (RESTORE, 0, 172, (w - self.px(6)) / 2, 28),
+            (RESTORE_ALL, 10, 206, (w - self.px(6)) / 2, 28),
+            (REMOVE, 0, 206, (w - self.px(6)) / 2, 28),
         ] {
             let x = if x == 0 {
                 self.px(16) + (w - self.px(6)) / 2
@@ -243,7 +269,7 @@ impl App {
         }
         for (i, p) in self.previews.iter().enumerate() {
             let mut area = self.card_area(i);
-            area[1] += self.px(24);
+            area[1] += self.px(60);
             if area[3] > area[1] {
                 p.thumbnail.layout(area);
             }
@@ -252,6 +278,7 @@ impl App {
     }
     unsafe fn command(&mut self, id: usize, notification: u32) {
         let result = match id {
+            BACKEND if notification == CBN_SELCHANGE => self.switch_backend(),
             MONITOR if notification == CBN_SELCHANGE => {
                 self.move_to_monitor();
                 Ok(())
@@ -269,7 +296,8 @@ impl App {
                     if self.previews.iter().any(|p| p.source.handle == c.handle) {
                         Err("That window is already in the panel".into())
                     } else {
-                        match Thumbnail::register(self.window, platform::hwnd(c.handle)) {
+                        match Renderer::create(self.backend, self.window, platform::hwnd(c.handle))
+                        {
                             Ok(thumbnail) => {
                                 self.selected = self.previews.len();
                                 self.previews.push(Preview {
@@ -332,6 +360,58 @@ impl App {
         };
         self.layout();
     }
+    unsafe fn switch_backend(&mut self) -> Result<(), String> {
+        let next = if SendMessageW(self.control(BACKEND), CB_GETCURSEL, 0, 0) == 1 {
+            Backend::Wgc
+        } else {
+            Backend::Dwm
+        };
+        if next == self.backend {
+            return Ok(());
+        }
+        let replacements: Result<Vec<_>, _> = self
+            .previews
+            .iter()
+            .map(|p| Renderer::create(next, self.window, platform::hwnd(p.source.handle)))
+            .collect();
+        match replacements {
+            Ok(renderers) => {
+                for (p, renderer) in self.previews.iter_mut().zip(renderers) {
+                    p.thumbnail = renderer;
+                }
+                self.backend = next;
+                if next == Backend::Wgc {
+                    SetTimer(self.window, 2, 100, None);
+                } else {
+                    KillTimer(self.window, 2);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                SendMessageW(
+                    self.control(BACKEND),
+                    CB_SETCURSEL,
+                    usize::from(self.backend == Backend::Wgc),
+                    0,
+                );
+                Err(error)
+            }
+        }
+    }
+    unsafe fn capture_tick(&self) {
+        if self.backend == Backend::Wgc && IsIconic(self.window) == 0 {
+            for i in 0..self.previews.len() {
+                let a = self.card_area(i);
+                let r = RECT {
+                    left: a[0],
+                    top: a[1],
+                    right: a[2],
+                    bottom: a[3],
+                };
+                InvalidateRect(self.window, &r, 0);
+            }
+        }
+    }
     unsafe fn restore_selected(&mut self, focus: bool) -> Result<(), String> {
         let p = self
             .previews
@@ -388,9 +468,9 @@ impl App {
         } else {
             let strip = RECT {
                 left: 0,
-                top: self.px(209),
+                top: self.px(241),
                 right: self.px(2000),
-                bottom: self.px(270),
+                bottom: self.px(302),
             };
             InvalidateRect(self.window, &strip, 0);
         }
@@ -423,9 +503,9 @@ impl App {
             &self.metrics,
             [
                 self.px(10),
-                self.px(209),
+                self.px(241),
                 r.right - self.px(10),
-                self.px(245),
+                self.px(277),
             ],
             DT_WORDBREAK,
         );
@@ -433,14 +513,14 @@ impl App {
             &self.notice,
             [
                 self.px(10),
-                self.px(246),
+                self.px(278),
                 r.right - self.px(10),
-                self.px(269),
+                self.px(301),
             ],
             DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        if ps.rcPaint.bottom > self.px(270) && self.previews.is_empty() {
-            draw("Add up to four windows. Start with a timer, video, or download progress. Then compare each placement mode.\n\nLive updates depend on the source app. Protected, hidden, or minimized windows may freeze or be blank.",[self.px(15),self.px(285),r.right-self.px(15),r.bottom],DT_WORDBREAK);
+        if ps.rcPaint.bottom > self.px(302) && self.previews.is_empty() {
+            draw("Add up to four windows. Start with a timer, video, or download progress. Then compare each placement mode.\n\nLive updates depend on the source app. Protected, hidden, or minimized windows may freeze or be blank.",[self.px(15),self.px(317),r.right-self.px(15),r.bottom],DT_WORDBREAK);
         }
         for (i, p) in self.previews.iter().enumerate() {
             let a = self.card_area(i);
@@ -459,6 +539,13 @@ impl App {
                 bottom: a[3],
             };
             FrameRect(dc, &border, GetSysColorBrush(color));
+            draw(
+                &p.thumbnail.status(),
+                [a[0] + 4, a[1] + self.px(24), a[2] - 4, a[1] + self.px(60)],
+                DT_WORDBREAK,
+            );
+            p.thumbnail
+                .paint(dc, [a[0] + 2, a[1] + self.px(60), a[2] - 2, a[3] - 2]);
             draw(
                 &format!(
                     "{}: {} — {}",
@@ -494,14 +581,16 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             limits.ptMinTrackSize.x =
                 ((320. * dpi) as i32).min(info.rcWork.right - info.rcWork.left);
             limits.ptMinTrackSize.y =
-                ((420. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
+                ((452. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
         }
         return 0;
     }
     // Destruction messages can arrive synchronously while another handler borrows App.
     if msg == WM_DESTROY {
         KillTimer(h, 1);
+        KillTimer(h, 2);
         UnregisterHotKey(h, HOTKEY);
+        UnregisterHotKey(h, SHOW_PANEL_HOTKEY);
         PostQuitMessage(0);
         return 0;
     }
@@ -541,7 +630,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_SIZE => {
-            app.layout();
+            if w != SIZE_MINIMIZED as usize {
+                app.layout();
+            }
             0
         }
         WM_DPICHANGED => {
@@ -570,11 +661,29 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_TIMER => {
-            app.tick();
+            if w == 2 {
+                app.capture_tick();
+            } else {
+                app.tick();
+            }
             0
         }
         WM_HOTKEY => {
-            app.command(RESTORE_ALL, 0);
+            if w == SHOW_PANEL_HOTKEY as usize {
+                // Restore only this panel; keep source-window experiments intact.
+                ShowWindow(
+                    h,
+                    if IsIconic(h) != 0 {
+                        SW_RESTORE
+                    } else {
+                        SW_SHOW
+                    },
+                );
+                SetForegroundWindow(h);
+                app.layout();
+            } else if w == HOTKEY as usize {
+                app.command(RESTORE_ALL, 0);
+            }
             0
         }
         WM_LBUTTONDOWN => {
@@ -625,6 +734,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         candidates: Vec::new(),
         monitors: Vec::new(),
         previews: Vec::new(),
+        backend: Backend::Dwm,
         selected: 0,
         session,
         guard_handle: if guard_handle.is_null() {
@@ -659,11 +769,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
             return Err(platform::err("Register panel"));
         }
         let h = CreateWindowExW(
-            if cfg!(feature = "automation-window") {
-                WS_EX_APPWINDOW
-            } else {
-                WS_EX_TOOLWINDOW
-            },
+            WS_EX_APPWINDOW,
             class.as_ptr(),
             wide("Stage Manager — native preview lab").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -688,7 +794,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 .filter(|c| platform::pid(platform::hwnd(c.handle)) == pid)
                 .take(4)
             {
-                let thumbnail = Thumbnail::register(h, platform::hwnd(c.handle))?;
+                let thumbnail = Renderer::create(Backend::Dwm, h, platform::hwnd(c.handle))?;
                 state.previews.push(Preview {
                     source: c,
                     thumbnail,

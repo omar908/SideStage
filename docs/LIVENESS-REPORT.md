@@ -8,8 +8,10 @@ Mixed-DPI and multi-monitor behavior were not exercised in this run.
 ## Method
 
 Used the native DWM backend with the automation-window feature, which exposes
-the destination panel as a normal window for the desktop helper. Default builds
-retain their tool-window style. No thumbnail/capture implementation was changed.
+the destination panel as a normal window for the desktop helper. At the time of this matrix, default builds
+retained their tool-window style. A later exploration UX change makes normal app
+windows the default for Alt+Tab/taskbar access. No thumbnail/capture implementation
+was changed for either window-style adjustment.
 
 Browser sources were disposable local pages: a real streamed HTTP response with
 progress, and an HTML video playing a locally generated looping WebM. No remote
@@ -114,3 +116,15 @@ commitment. Proposed Live / Snapshots / Frozen / Icons-only modes remain unimple
 
 Terminal coverage is still manual because the computer-use workflow prohibits
 terminal UI automation. No terminal application was automated in this run.
+
+## Manual WGC comparison follow-up
+
+The user tested the selectable Windows.Graphics.Capture backend and reported
+the same behavior previously observed with DWM. No per-case app list, durations,
+frame counters, or resource measurements were supplied for this follow-up, so it
+is a qualitative observation rather than a completed comparison matrix.
+
+For the tested setup, switching capture backends alone did not resolve the
+liveness limitation. Source rendering or Windows occlusion behavior is a possible
+explanation, not an established cause. Keep both backends available for further
+manual discovery; do not infer universal behavior across applications.

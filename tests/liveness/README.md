@@ -28,9 +28,10 @@ WebM before playing it. No remote assets, permissions, or personal data needed.
 Telemetry under target/liveness-data records only fixture counters, video time,
 and visibility, to distinguish paused work from a stale thumbnail.
 
-An automation-window Cargo feature exposes the panel as a normal taskbar window
-for desktop helpers that exclude tool windows. Default builds remain tool windows.
-This affects discovery/taskbar presentation, not the thumbnail/placement backend.
+The panel now uses a normal taskbar/Alt+Tab window in all builds. The historical
+automation-window feature is a compatibility no-op. Ctrl+Alt+F11 restores only the
+panel for exploration; Ctrl+Alt+F12 restores managed source windows. The original
+liveness matrix used the feature before normal app-window styling became default.
 
 ## Explorer workload
 

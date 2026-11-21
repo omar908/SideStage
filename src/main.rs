@@ -1,8 +1,12 @@
 #[cfg(windows)]
+mod capture;
+#[cfg(windows)]
 mod demo;
 mod model;
 #[cfg(windows)]
 mod platform;
+#[cfg(windows)]
+mod preview;
 #[cfg(windows)]
 mod recovery;
 #[cfg(windows)]
