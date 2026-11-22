@@ -3,7 +3,7 @@
 Close the previous prototype normally (Menu → Restore all and exit), then run:
 
 ```powershell
-.\target\collapsible-list\release\stage-manager-prototype.exe
+.\target\lighter-glass\release\stage-manager-prototype.exe
 ```
 
 No desktop automation was run. Geometry tests cover multiple work-area/scaling configurations; native multi-monitor validation remains pending.
@@ -33,3 +33,10 @@ The prior blank-list rendering fix has been manually accepted. New behavior to t
 - Use arrow keys without Enter: selection/highlight changes without activation. Enter/Open only opens one; Open app restores the app. Reopening while collapsed should have usable keyboard focus.
 - Click blank space below the rows, scroll the list, drag a press outside the original row, and use right-click row menus. These should not accidentally open a window. Confirm context-menu actions still target the intended row.
 - Test long titles, 225% scaling, light/dark, transparency off, and DWM/WGC. Look for old list backgrounds obscuring the expanded preview or title updates revealing a collapsed list.
+
+## Name hover and lighter glass
+
+- Hover names without clicking: the row, selected title, and matching preview should update, with no real window opening or keyboard focus moving. Click a name to confirm opening only that member. In Spread, hovering must not swap grid slots.
+- Scroll the list while the pointer stays still and check that the visible row beneath it becomes the highlighted target. Move from a name to Open app and verify it uses that selected member. Keyboard arrows/Enter and right-click actions should remain usable.
+- Over bright/busy content, check the lighter blurred background through the footer, toolbar padding, and unselected rows. Text must stay sharp/readable; selected rows and source preview images, including black regions, stay opaque.
+- Repeat in light/dark and with Windows Transparency effects off. The solid fallback must keep text and controls visible. Check collapsed-list behavior, Escape/outside-click dismissal, and DWM/WGC.

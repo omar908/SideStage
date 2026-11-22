@@ -16,7 +16,7 @@ cargo build --release --locked
 
 ## Native appearance
 
-The sidebar is a borderless shell panel without a taskbar or Alt+Tab entry. It and the app overview follow Windows app light/dark preference. The system-drawn backdrop extends through tile backgrounds and overview desktop surfaces; titles are drawn with composited alpha while previews retain full opacity. Native overview controls/lists and small icon badges remain solid for readability; previews never inherit whole-window opacity. Diagnostics uses a matching solid background. Borders are muted except for selection, active state, and keyboard focus.
+The sidebar is a borderless shell panel without a taskbar or Alt+Tab entry. It and the app overview follow Windows app light/dark preference. The system-drawn backdrop extends through tile backgrounds and overview desktop surfaces; titles are drawn with composited alpha while previews retain full opacity. Glass toolbar/footer and unselected list-row backgrounds use minimal tint, while selected rows and small icon badges remain solid for readability; previews never inherit whole-window opacity. Diagnostics uses a matching solid background. Borders are muted except for selection, active state, and keyboard focus.
 
 Windows transparency off, high contrast, energy saver, remote sessions, unavailable backdrop support, or buffered-paint failure use solid backgrounds. Theme/settings notifications update the windows without polling or extra capture sessions. Existing context menus and diagnostic combo boxes retain standard Windows control rendering.
 
@@ -62,7 +62,7 @@ code is retained as proof of concept, but those controls are hidden in this
 app-only iteration. The earlier view-only app sections are superseded by explicit
 click-to-restore-app behavior.
 
-The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Click a name to open only that window, matching a preview click. Arrow keys select/highlight without activation; Enter opens only the selected window. **Hide list / Show list** replaces the redundant Close button; Escape and click-outside still dismiss. Hiding the list expands the preview into its space, and this choice is remembered for the current run. The selected window title appears below the overview. The scrollable list is retained for fully overlapping or similar-looking windows; its rows use opaque rendering on the translucent flyout. Right-click list rows for the same per-window actions as previews.
+The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Hover a name to highlight it and bring its matching preview forward inside the flyout without activating the real window or taking keyboard focus. Click confirms opening only that window, matching a preview click. Arrow keys select/highlight without activation; Enter opens only the selected window. **Hide list / Show list** replaces the redundant Close button; Escape and click-outside still dismiss. Hiding the list expands the preview into its space, and this choice is remembered for the current run. The selected window title appears below the overview. The scrollable list is retained for fully overlapping or similar-looking windows; its rows use explicit alpha-correct text rendering on the translucent flyout. Right-click list rows for the same per-window actions as previews.
 
 The spatial map uses saved on-screen bounds, never parked coordinates. Multiple
 monitor outlines and negative origins are supported by the geometry model;

@@ -11,7 +11,10 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
-    System::{LibraryLoader::GetModuleHandleW, SystemServices::SS_NOPREFIX},
+    System::{
+        LibraryLoader::GetModuleHandleW,
+        SystemServices::{SS_NOPREFIX, SS_OWNERDRAW},
+    },
     UI::{
         HiDpi::*,
         Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
@@ -138,7 +141,7 @@ impl Window {
             (ONLY, "Open only this window", BS_DEFPUSHBUTTON as u32),
             (OPEN, "Open app", BS_PUSHBUTTON as u32),
             (LIST_TOGGLE, "Hide list", BS_PUSHBUTTON as u32),
-            (STATUS, "", SS_NOPREFIX),
+            (STATUS, "", SS_NOPREFIX | SS_OWNERDRAW),
             (
                 WINDOWS,
                 "",
@@ -656,9 +659,8 @@ impl State {
             right: client.right - self.px(6),
             bottom: client.bottom - self.px(4),
         };
-        paint.opaque(footer, self.visuals.panel());
-        opaque.push(footer);
-        // Keep native child controls on solid islands, including their surrounding padding.
+        paint.surface(footer, self.visuals.panel());
+        // Light glass padding; child controls paint their own text alpha.
         for id in [SPREAD, OPEN, ONLY, LIST_TOGGLE, STATUS, WINDOWS] {
             if id == WINDOWS && !self.list_visible {
                 continue;
@@ -669,8 +671,7 @@ impl State {
             ClientToScreen(h, &mut origin);
             OffsetRect(&mut r, -origin.x, -origin.y);
             InflateRect(&mut r, self.px(2), self.px(2));
-            paint.opaque(r, self.visuals.panel());
-            opaque.push(r);
+            paint.surface(r, self.visuals.panel());
         }
         SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
@@ -1119,6 +1120,38 @@ unsafe fn list_target_at(list: HWND, parent: HWND, l: LPARAM) -> Option<(u64, u6
     }
     s.list_members.get(row).map(|r| (r.0, r.1))
 }
+unsafe fn hover_list_row(parent: HWND, list: HWND, target: Option<(u64, u64)>) {
+    let Some((handle, token)) = target else {
+        return;
+    };
+    let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *const RefCell<State>;
+    if ptr.is_null() {
+        return;
+    }
+    if let Ok(mut s) = (*ptr).try_borrow_mut() {
+        if s.list_visible
+            && s.entries
+                .iter()
+                .any(|e| e.data.handle == handle && e.data.token == token)
+            && (s.selected != Some(handle) || s.hover != Some(handle))
+        {
+            s.selected = Some(handle);
+            s.hover = Some(handle);
+            s.raise_preview(parent, handle);
+            // Programmatic selection does not confirm/open or move keyboard focus.
+            SendMessageW(
+                list,
+                LB_SETCURSEL,
+                s.list_members
+                    .iter()
+                    .position(|r| r.0 == handle && r.1 == token)
+                    .unwrap_or(usize::MAX),
+                0,
+            );
+            s.layout(parent);
+        }
+    }
+}
 unsafe extern "system" fn list_procedure(
     list: HWND,
     msg: u32,
@@ -1136,7 +1169,18 @@ unsafe extern "system" fn list_procedure(
     if ptr.is_null() {
         return DefSubclassProc(list, msg, w, l);
     }
-    if msg == WM_LBUTTONDOWN {
+    if msg == WM_MOUSEMOVE {
+        hover_list_row(parent, list, list_target_at(list, parent, l));
+    } else if msg == WM_MOUSEWHEEL {
+        let result = DefSubclassProc(list, msg, w, l);
+        let mut point = POINT::default();
+        if GetCursorPos(&mut point) != 0 && WindowFromPoint(point) == list {
+            ScreenToClient(list, &mut point);
+            let packed = (((point.y as u16 as u32) << 16) | point.x as u16 as u32) as isize;
+            hover_list_row(parent, list, list_target_at(list, parent, packed));
+        }
+        return result;
+    } else if msg == WM_LBUTTONDOWN {
         let target = list_target_at(list, parent, l);
         if let Ok(mut s) = (*ptr).try_borrow_mut() {
             s.list_press = target;
@@ -1184,6 +1228,32 @@ mod list_tests {
                 ready: true,
             },
         ]
+    }
+    #[test]
+    fn name_hover_highlights_matching_preview_without_confirming_or_moving_focus() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            window.update(
+                fixture_members(),
+                vec![[0, 0, 1920, 1080]],
+                Backend::Dwm,
+                [0, 100, 360, 250],
+            );
+            let list = GetDlgItem(window.handle, WINDOWS as i32);
+            let focus = GetFocus();
+            let selected = window.state.borrow().selected;
+            hover_list_row(window.handle, list, Some((1, 999)));
+            assert_eq!(window.state.borrow().selected, selected);
+            hover_list_row(window.handle, list, Some((1, 10)));
+            let state = window.state.borrow();
+            assert_eq!(state.selected, Some(1));
+            assert_eq!(state.hover, Some(1));
+            assert_eq!(state.scene.windows.last().map(|w| w.0), Some(1));
+            assert_eq!(SendMessageW(list, LB_GETCURSEL, 0, 0), 0);
+            assert!(state.actions.is_empty());
+            assert_eq!(GetFocus(), focus);
+            assert_eq!(IsWindowVisible(window.handle), 0);
+        }
     }
     #[test]
     fn collapsed_list_reclaims_space_and_stays_hidden_when_titles_update() {

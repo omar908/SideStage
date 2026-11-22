@@ -314,7 +314,7 @@ impl Paint {
             self.opaque(rect, brush);
             return;
         }
-        let alpha = 32u8;
+        let alpha = 12u8;
         let color = brush_color(brush);
         let premul = |v: u32| ((v * alpha as u32 + 127) / 255) as u8;
         let tint = CreateSolidBrush(rgb(
@@ -414,6 +414,11 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
     };
     match msg {
         WM_ERASEBKGND => Some(1),
+        WM_CTLCOLORLISTBOX if s.glass => {
+            SetTextColor(w as HDC, s.text);
+            SetBkColor(w as HDC, 0);
+            Some(GetStockObject(BLACK_BRUSH) as isize)
+        }
         WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
             let dc = w as HDC;
             SetBkMode(dc, OPAQUE as i32);
@@ -423,6 +428,10 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
         }
         WM_DRAWITEM => {
             let d = &*(l as *const DRAWITEMSTRUCT);
+            if d.CtlType == ODT_STATIC {
+                paint_static(&s, d);
+                return Some(1);
+            }
             if d.CtlType == ODT_LISTBOX {
                 paint_list_item(&s, d);
                 return Some(1);
@@ -617,7 +626,21 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
         dc = item.hDC;
     }
     let selected = item.itemState & ODS_SELECTED != 0;
-    FillRect(dc, &item.rcItem, if selected { s.accent } else { s.panel });
+    let mut glass = s.glass && buffer != 0 && !selected;
+    FillRect(
+        dc,
+        &item.rcItem,
+        if glass {
+            GetStockObject(BLACK_BRUSH) as HBRUSH
+        } else if selected {
+            s.accent
+        } else {
+            s.panel
+        },
+    );
+    if glass {
+        BufferedPaintSetAlpha(buffer, null(), 0);
+    }
     SetBkMode(dc, TRANSPARENT as i32);
     SetTextColor(dc, if selected { s.selection } else { s.text });
     let font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HFONT;
@@ -642,13 +665,24 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
                 let mut rect = item.rcItem;
                 rect.left += inset;
                 rect.right -= inset;
-                DrawTextW(
-                    dc,
-                    title.as_ptr(),
-                    len as i32,
-                    &mut rect,
-                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
+                let flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+                if !glass
+                    || !composited_text(
+                        item.hwndItem,
+                        dc,
+                        title.as_ptr(),
+                        len as i32,
+                        &rect,
+                        flags,
+                        s.text,
+                    )
+                {
+                    if glass {
+                        FillRect(dc, &item.rcItem, s.panel);
+                        glass = false;
+                    }
+                    DrawTextW(dc, title.as_ptr(), len as i32, &mut rect, flags);
+                }
             }
         }
     }
@@ -656,12 +690,73 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
         let mut rect = item.rcItem;
         InflateRect(&mut rect, -2, -2);
         DrawFocusRect(dc, &rect);
+        if glass {
+            opaque_frame(buffer, dc, rect);
+        }
     }
     if !previous.is_null() {
         SelectObject(dc, previous);
     }
     if buffer != 0 {
-        BufferedPaintSetAlpha(buffer, null(), 255);
+        if !glass {
+            BufferedPaintSetAlpha(buffer, null(), 255);
+        }
+        EndBufferedPaint(buffer, 1);
+    }
+}
+
+unsafe fn paint_static(s: &Surface, item: &DRAWITEMSTRUCT) {
+    let mut dc = null_mut();
+    let buffer = BeginBufferedPaint(item.hDC, &item.rcItem, BPBF_TOPDOWNDIB, null(), &mut dc);
+    if buffer == 0 {
+        dc = item.hDC;
+    }
+    let glass = s.glass && buffer != 0;
+    FillRect(
+        dc,
+        &item.rcItem,
+        if glass {
+            GetStockObject(BLACK_BRUSH) as HBRUSH
+        } else {
+            s.panel
+        },
+    );
+    if glass {
+        BufferedPaintSetAlpha(buffer, null(), 0);
+    }
+    let font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HFONT;
+    let old = if font.is_null() {
+        null_mut()
+    } else {
+        SelectObject(dc, font)
+    };
+    let mut text = vec![0u16; GetWindowTextLengthW(item.hwndItem).max(0) as usize + 1];
+    let len = GetWindowTextW(item.hwndItem, text.as_mut_ptr(), text.len() as i32);
+    let flags = DT_LEFT | DT_NOPREFIX | DT_WORDBREAK;
+    let composited = glass
+        && composited_text(
+            item.hwndItem,
+            dc,
+            text.as_ptr(),
+            len,
+            &item.rcItem,
+            flags,
+            s.text,
+        );
+    if !composited {
+        FillRect(dc, &item.rcItem, s.panel);
+        SetTextColor(dc, s.text);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let mut rect = item.rcItem;
+        DrawTextW(dc, text.as_ptr(), len, &mut rect, flags);
+    }
+    if !old.is_null() {
+        SelectObject(dc, old);
+    }
+    if buffer != 0 {
+        if !composited {
+            BufferedPaintSetAlpha(buffer, null(), 255);
+        }
         EndBufferedPaint(buffer, 1);
     }
 }
@@ -669,6 +764,87 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glass_list_rows_keep_visible_opaque_text_when_rendered_to_a_bitmap() {
+        unsafe {
+            BufferedPaintInit();
+            let list = CreateWindowExW(
+                0,
+                windows_sys::core::w!("LISTBOX"),
+                null(),
+                WS_POPUP | LBS_HASSTRINGS as u32,
+                0,
+                0,
+                260,
+                80,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            assert!(!list.is_null());
+            SendMessageW(
+                list,
+                LB_ADDSTRING,
+                0,
+                wide("Visible window title").as_ptr() as isize,
+            );
+            SendMessageW(
+                list,
+                WM_SETFONT,
+                GetStockObject(DEFAULT_GUI_FONT) as usize,
+                0,
+            );
+            let dc = CreateCompatibleDC(null_mut());
+            let mut bits = null_mut();
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: 260,
+                    biHeight: -32,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            assert!(!bitmap.is_null());
+            let old = SelectObject(dc, bitmap);
+            std::ptr::write_bytes(bits as *mut u8, 0, 260 * 32 * 4);
+            let mut surface = Surface::new(false);
+            surface.glass = true;
+            let background = brush_color(surface.panel);
+            let item = DRAWITEMSTRUCT {
+                CtlType: ODT_LISTBOX,
+                itemID: 0,
+                hwndItem: list,
+                hDC: dc,
+                rcItem: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 260,
+                    bottom: 32,
+                },
+                ..Default::default()
+            };
+            paint_list_item(&surface, &item);
+            GdiFlush();
+            let pixels = std::slice::from_raw_parts(bits as *const u8, 260 * 32 * 4);
+            assert!(
+                pixels.chunks_exact(4).any(|p| p[3] == 255
+                    && rgb(p[2], p[1], p[0]) != background
+                    && p[..3] != [0, 0, 0]),
+                "glass rows must contain opaque text pixels, not just a background"
+            );
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            DestroyWindow(list);
+            BufferedPaintUnInit();
+        }
+    }
     #[test]
     fn backdrop_respects_accessibility_energy_and_remote_preferences() {
         assert!(allow_backdrop(false, true, false, false));
