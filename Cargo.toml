@@ -6,7 +6,7 @@ license = "MIT"
 description = "Windows live-preview and recoverable window-placement experiment"
 
 [features]
-# Compatibility flag for older fixture commands; the panel is now always an app window.
+# Compatibility flag for older fixture commands; the panel now always uses the shell-panel style.
 automation-window = []
 
 [dependencies]
@@ -22,7 +22,7 @@ windows = { version = "0.62", features = [
 ] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi",
-  "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus",
+  "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus",
   "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_Security"
 ] }

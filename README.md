@@ -14,6 +14,14 @@ cargo build --release --locked
 .\target\release\stage-manager-prototype.exe
 ```
 
+## Native appearance
+
+The sidebar is a borderless shell panel without a taskbar or Alt+Tab entry. It and the app overview follow Windows app light/dark preference. The system-drawn backdrop extends through tile backgrounds and overview desktop surfaces; titles are drawn with composited alpha while previews retain full opacity. Native overview controls/lists and small icon badges remain solid for readability; previews never inherit whole-window opacity. Diagnostics uses a matching solid background. Borders are muted except for selection, active state, and keyboard focus.
+
+Windows transparency off, high contrast, energy saver, remote sessions, unavailable backdrop support, or buffered-paint failure use solid backgrounds. Theme/settings notifications update the windows without polling or extra capture sessions. Existing context menus and diagnostic combo boxes retain standard Windows control rendering.
+
+The backdrop uses the documented [DWM system backdrop API](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type) with [buffered alpha painting](https://learn.microsoft.com/en-us/windows/win32/api/uxtheme/nf-uxtheme-bufferedpaintsetalpha). Native visual acceptance is pending; see [manual checks](tests/liveness/NATIVE-VISUAL.md).
+
 ## App tiles and spatial overview
 
 The sidebar starts empty, docked to the left edge above normal windows. It
@@ -40,7 +48,7 @@ until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
   Remove restores/unmanages that source without closing the app.
 
 Minimize remains per-window. Tile labels distinguish partially shown apps. The
-small toolbar contains **Pause/Resume**, **Stop**, and **Diagnostics**. Pause
+small **Menu** contains **Pause/Resume**, **Restore all and stop**, **Diagnostics**, and **Restore all and exit**. Right-click blank sidebar space for the same menu. Pause
 controls minimize enrollment. Stop restores latest layouts, clears the managed
 set, pauses enrollment, and releases reserved space. Close/normal exit restores
 latest layouts too; crash/watchdog recovery uses original journaled placement.
@@ -82,20 +90,16 @@ For recognizable, changing source windows, run this in another terminal:
 It creates four independent test windows with counters/progress bars. Refresh
 the panel's source list and add these windows. Close them when finished.
 
-## Finding the panel during exploration
+## Finding and stopping the shell panel
 
-The panel now uses a normal application window, so it appears in **Alt+Tab** and
-has a taskbar button. Minimize and Show Desktop do not terminate the prototype;
-use either route to bring only the panel back.
+The sidebar is a topmost appbar/tool panel: no title bar, minimize/maximize/close buttons, taskbar button, or Alt+Tab entry. Resize its right edge to change width; the reserved work area follows it. The spatial overview and Diagnostics remain ordinary modeless windows for now.
 
+- **Menu / right-click blank space**: Pause/Resume, Diagnostics, Restore all and stop, or Restore all and exit.
 - **Ctrl+Alt+F11**: show/restore and focus the panel without restoring its sources.
-- **Ctrl+Alt+F12**: restore the windows managed by the prototype.
-- **Close / Alt+F4**: restore managed windows and exit.
+- **Ctrl+Alt+F12**: restore managed windows, stop enrollment, and release the reserved strip.
+- **Menu → Restore all and exit**: preserve latest layouts and exit normally. Watchdog/journal recovery remains unchanged.
 
-If another app owns Ctrl+Alt+F11, the startup notice/console reports it; Alt+Tab
-and the taskbar remain available. Closing is still exit, not hide-to-tray. The
-historical automation-window build feature is retained as a compatibility no-op.
-This exploration UX does not choose the final product's taskbar/tray behavior.
+If Ctrl+Alt+F11 is already registered elsewhere, Diagnostics/console reports the conflict; the always-visible menu and emergency restore shortcut remain the available controls. The historical automation-window feature is a compatibility no-op. No startup registration, tray icon, or background service is added.
 
 ## Working direction
 
@@ -263,6 +267,7 @@ No release publishing, autostart, or installer has been added.
 - `dialogs`: native grouping menus and reviewed workspace selection.
 - `ui/group_actions`: retained custom-group proof-of-concept commands.
 - `ui/apps_ui`: app tiles, app activation, and single-window actions.
+- `appearance`: shared Windows palette, native backdrop, opaque content painting, and fallback policy.
 - `spatial_model`: monitor mapping, overlap selection, spread placement, request identity.
 - `spatial`: modeless native spatial overview and preview lifecycle.
 - `parking`: asynchronous minimize-enrollment readiness and timeout policy.

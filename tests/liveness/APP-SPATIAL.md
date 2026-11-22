@@ -10,8 +10,8 @@ No desktop automation was run. Geometry tests cover multiple/negative-origin
 monitor arrangements; real multiple-monitor hardware is not yet validated.
 
 1. Minimize two or more windows from one app and windows from another. One tile
-   per app shows icon/count and a miniature remembered layout. Main controls are
-   Pause/Resume, Stop, Diagnostics. Custom-group controls are absent.
+   per app shows icon/count and a miniature remembered layout. The sidebar Menu contains
+   Pause/Resume, Restore all/stop, Diagnostics, and Restore all/exit. Custom-group controls are absent.
 2. Click an app tile/header/body: all managed members restore, last-used member
    gets focus, previous shown managed app parks. Unmanaged windows stay alone.
    Minimize one member: only it parks; others remain shown. Check partial counts.

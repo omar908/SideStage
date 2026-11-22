@@ -46,6 +46,7 @@ struct Preview {
 
 struct App {
     window: HWND,
+    visuals: crate::appearance::Style,
     app_mode: bool,
     tiles: Vec<apps_ui::Tile>,
     app_focus: std::collections::HashMap<String, u64>,
@@ -160,6 +161,7 @@ impl App {
                 null(),
             );
             if h.is_null() {return Err(platform::err("Create sidebar control"));}
+            if class == "BUTTON" { crate::appearance::style_button(h); }
             self.controls.push((id, h));
         }
         for label in [
@@ -205,8 +207,8 @@ impl App {
         ) == 0
         {
             self.notice
-                .push_str(" Show shortcut unavailable; use the taskbar.");
-            eprintln!("Ctrl+Alt+F11 is already in use; bring the panel back with Alt+Tab or its taskbar button.");
+                .push_str(" Show shortcut unavailable; use the sidebar menu.");
+            eprintln!("Ctrl+Alt+F11 is already in use; use the visible sidebar menu; this shell panel has no taskbar button.");
         }
         SetTimer(self.window, 1, 1000, None);
         Ok(())
@@ -335,7 +337,7 @@ impl App {
         }
         [
             0,
-            self.px(if self.app_mode { 100 } else { 230 }),
+            self.px(if self.app_mode { 48 } else { 230 }),
             r.right,
             r.bottom,
         ]
@@ -1420,9 +1422,9 @@ impl App {
         } else {
             let strip = RECT {
                 left: 0,
-                top: self.px(if self.app_mode { 42 } else { 178 }),
+                top: self.px(if self.app_mode { 0 } else { 178 }),
                 right: self.px(2000),
-                bottom: self.px(if self.app_mode { 100 } else { 230 }),
+                bottom: self.px(if self.app_mode { 48 } else { 230 }),
             };
             InvalidateRect(self.window, &strip, 0);
         }
@@ -1602,12 +1604,39 @@ impl App {
 }
 
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(result) = crate::appearance::handle(h, msg, w, l) {
+        return result;
+    }
     if msg == WM_NCCREATE {
         let create = &*(l as *const CREATESTRUCTW);
         SetWindowLongPtrW(h, GWLP_USERDATA, create.lpCreateParams as isize);
         (*(create.lpCreateParams as *const RefCell<App>))
             .borrow_mut()
             .window = h;
+    }
+    if msg == WM_NCCALCSIZE {
+        // Keep only the native scroll-bar gutter; the resize frame is invisible.
+        if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_VSCROLL != 0 {
+            let rect = &mut *(l as *mut RECT);
+            rect.right -= GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(h).max(96));
+        }
+        return 0;
+    }
+    if msg == WM_NCHITTEST {
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r);
+        let x = (l as u16) as i16 as i32;
+        let y = ((l >> 16) as u16) as i16 as i32;
+        let edge = (6. * GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
+        return if x >= r.right - edge && x < r.right && y >= r.top && y < r.bottom {
+            HTRIGHT as isize
+        } else if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_VSCROLL != 0
+            && x >= r.right - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(h).max(96))
+        {
+            HTVSCROLL as isize
+        } else {
+            HTCLIENT as isize
+        };
     }
     if msg == WM_GETMINMAXINFO {
         let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
@@ -1682,7 +1711,36 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
     }
+    if msg == WM_COMMAND && w & 0xffff == DIAGNOSTICS && l != 0 {
+        let paused = (*ptr).try_borrow().map(|a| !a.auto_enroll).unwrap_or(true);
+        if (w >> 16) as u32 == BN_CLICKED {
+            panel_menu(h, paused, true);
+        }
+        return 0;
+    }
     if msg == WM_CONTEXTMENU && (*ptr).try_borrow().map(|a| a.app_mode).unwrap_or(false) {
+        let blank = (*ptr)
+            .try_borrow()
+            .map(|a| {
+                if w as HWND == a.control(DIAGNOSTICS) {
+                    return true;
+                }
+                if l == -1 {
+                    return w as HWND == h;
+                }
+                let mut p = POINT {
+                    x: (l as u16) as i16 as i32,
+                    y: ((l >> 16) as u16) as i16 as i32,
+                };
+                ScreenToClient(h, &mut p);
+                w as HWND == h && a.tile_at(p.x, p.y).is_none()
+            })
+            .unwrap_or(false);
+        if blank {
+            let paused = (*ptr).try_borrow().map(|a| !a.auto_enroll).unwrap_or(true);
+            panel_menu(h, paused, l == -1);
+            return 0;
+        }
         if let Ok(mut a) = (*ptr).try_borrow_mut() {
             a.tile_context(w as HWND, l);
         }
@@ -2021,6 +2079,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
     };
     let app = Box::new(RefCell::new(App {
         window: null_mut(),
+        visuals: crate::appearance::Style::new(true),
         app_mode: true,
         tiles: Vec::new(),
         app_focus: std::collections::HashMap::new(),
@@ -2085,10 +2144,10 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
             return Err(platform::err("Register panel"));
         }
         let h = CreateWindowExW(
-            WS_EX_APPWINDOW | WS_EX_TOPMOST,
+            crate::dock::window_styles().0,
             class.as_ptr(),
             wide("Stage Manager").as_ptr(),
-            (WS_OVERLAPPEDWINDOW & !WS_MAXIMIZEBOX) | WS_CLIPCHILDREN | WS_VSCROLL,
+            crate::dock::window_styles().1,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             380,
@@ -2101,6 +2160,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         if h.is_null() {
             return Err(platform::err("Create panel"));
         }
+        app.borrow_mut().visuals.attach(h);
         app.borrow_mut().move_to_monitor();
         app.borrow_mut().update_font();
         if !benchmark {
@@ -2176,4 +2236,47 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         }
     }
     Ok(())
+}
+
+unsafe fn panel_menu(h: HWND, paused: bool, anchor_button: bool) {
+    use crate::dialogs::Item;
+    let items = vec![
+        Item::Action(
+            AUTO as u32,
+            if paused {
+                "Resume enrollment"
+            } else {
+                "Pause enrollment"
+            }
+            .into(),
+            false,
+        ),
+        Item::Action(DIAGNOSTICS as u32, "Diagnostics…".into(), false),
+        Item::Separator,
+        Item::Action(
+            RESTORE_ALL as u32,
+            "Restore all and stop    Ctrl+Alt+F12".into(),
+            false,
+        ),
+        Item::Action(9001, "Restore all and exit".into(), false),
+    ];
+    let mut at = POINT::default();
+    GetCursorPos(&mut at);
+    if anchor_button {
+        let mut r = RECT::default();
+        GetWindowRect(GetDlgItem(h, DIAGNOSTICS as i32), &mut r);
+        at = POINT {
+            x: r.left,
+            y: r.bottom,
+        };
+    }
+    SetForegroundWindow(h);
+    if let Ok(action) = crate::dialogs::popup(h, &items, at) {
+        if action == 9001 {
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        } else if action != 0 {
+            PostMessageW(h, WM_COMMAND, action as usize, 0);
+        }
+    }
+    PostMessageW(h, WM_NULL, 0, 0);
 }

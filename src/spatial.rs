@@ -42,6 +42,7 @@ impl Drop for OwnedIcon {
 }
 struct State {
     owner: HWND,
+    visuals: crate::appearance::Style,
     key: String,
     name: String,
     entries: Vec<Entry>,
@@ -79,6 +80,7 @@ impl Window {
         }
         let state = Box::new(RefCell::new(State {
             owner,
+            visuals: crate::appearance::Style::new(true),
             key: String::new(),
             name: String::new(),
             entries: Vec::new(),
@@ -173,6 +175,7 @@ impl Window {
             }
         }
         let result = Self { handle, state };
+        result.state.borrow_mut().visuals.attach(handle);
         result.state.borrow_mut().dpi = 0;
         result.state.borrow_mut().layout(handle);
         Ok(result)
@@ -552,11 +555,31 @@ impl State {
         InvalidateRect(h, null(), 0);
     }
     unsafe fn paint(&self, h: HWND) {
-        let mut ps = std::mem::zeroed();
-        let dc = BeginPaint(h, &mut ps);
+        let paint = self.visuals.begin();
+        let dc = paint.dc;
         let mut client = RECT::default();
         GetClientRect(h, &mut client);
-        FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
+        let mut opaque = Vec::new();
+        let footer = RECT {
+            left: self.px(6),
+            top: client.bottom - self.px(84),
+            right: client.right - self.px(6),
+            bottom: client.bottom - self.px(4),
+        };
+        paint.opaque(footer, self.visuals.panel());
+        opaque.push(footer);
+        // Keep native child controls on solid islands, including their surrounding padding.
+        for id in [SPREAD, OPEN, ONLY, CLOSE, STATUS, WINDOWS] {
+            let mut r = RECT::default();
+            GetWindowRect(GetDlgItem(h, id as i32), &mut r);
+            let mut origin = POINT { x: 0, y: 0 };
+            ClientToScreen(h, &mut origin);
+            OffsetRect(&mut r, -origin.x, -origin.y);
+            InflateRect(&mut r, self.px(2), self.px(2));
+            paint.opaque(r, self.visuals.panel());
+            opaque.push(r);
+        }
+        SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);
         if let Some(entry) = self
@@ -588,21 +611,20 @@ impl State {
                 right: a[2],
                 bottom: a[3],
             };
-            FillRect(dc, &r, GetSysColorBrush(COLOR_BTNFACE));
-            FrameRect(dc, &r, GetSysColorBrush(COLOR_WINDOWFRAME));
-            let text = wide(&format!("Display {}", i + 1));
-            let mut label = RECT {
+            paint.surface(r, self.visuals.panel());
+            paint.frame(r, self.visuals.border());
+            let text = format!("Display {}", i + 1);
+            let label = RECT {
                 left: a[0] + 4,
                 top: a[1] + 4,
                 right: a[2] - 4,
                 bottom: a[1] + self.px(22),
             };
-            DrawTextW(
-                dc,
-                text.as_ptr(),
-                (text.len() - 1) as i32,
-                &mut label,
+            paint.text(
+                &text,
+                label,
                 DT_SINGLELINE | DT_NOPREFIX,
+                self.visuals.text(),
             );
         }
         for (id, a) in &self.scene.windows {
@@ -613,14 +635,22 @@ impl State {
                 right: a[2],
                 bottom: a[3],
             };
+            paint.opaque(r, self.visuals.panel());
+            let clipped = spatial_model::intersection(*a, canvas);
+            opaque.push(RECT {
+                left: clipped[0],
+                top: clipped[1],
+                right: clipped[2],
+                bottom: clipped[3],
+            });
             FrameRect(
                 dc,
                 &r,
-                GetSysColorBrush(if focused {
-                    COLOR_HIGHLIGHT
+                if focused {
+                    self.visuals.accent()
                 } else {
-                    COLOR_WINDOWFRAME
-                }),
+                    self.visuals.border()
+                },
             );
             if focused {
                 let r = RECT {
@@ -629,7 +659,7 @@ impl State {
                     right: a[2] - 1,
                     bottom: a[3] - 1,
                 };
-                FrameRect(dc, &r, GetSysColorBrush(COLOR_HIGHLIGHT));
+                FrameRect(dc, &r, self.visuals.accent());
             }
             if let Some(renderer) = self
                 .entries
@@ -641,7 +671,7 @@ impl State {
             }
         }
         RestoreDC(dc, saved);
-        EndPaint(h, &ps);
+        paint.finish(&opaque);
     }
 }
 unsafe fn hide(h: HWND, state: &RefCell<State>) {
@@ -673,6 +703,9 @@ unsafe fn send(h: HWND, state: &RefCell<State>, action: usize, handle: u64, toke
     PostMessageW(owner, ACTION, 0, 0);
 }
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(result) = crate::appearance::handle(h, msg, w, l) {
+        return result;
+    }
     if msg == WM_NCCREATE {
         SetWindowLongPtrW(
             h,

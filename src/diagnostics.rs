@@ -14,6 +14,7 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, WindowsAndMessaging::*},
 };
 struct State {
+    visuals: crate::appearance::Style,
     font: HFONT,
     dpi: u32,
 }
@@ -37,6 +38,7 @@ impl Window {
             return Err(platform::err("Register diagnostics"));
         }
         let state = Box::new(RefCell::new(State {
+            visuals: crate::appearance::Style::new(false),
             font: null_mut(),
             dpi: 0,
         }));
@@ -72,6 +74,7 @@ impl Window {
         if handle.is_null() {
             return Err(platform::err("Create diagnostics"));
         }
+        state.borrow_mut().visuals.attach(handle);
         Ok(Self { handle, state })
     }
     pub unsafe fn layout(&self) {
@@ -203,6 +206,9 @@ impl State {
     }
 }
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(result) = crate::appearance::handle(h, msg, w, l) {
+        return result;
+    }
     if msg == WM_NCCREATE {
         SetWindowLongPtrW(
             h,
@@ -236,6 +242,16 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
     if !ptr.is_null() {
         match msg {
+            WM_PAINT => {
+                if let Ok(s) = (*ptr).try_borrow() {
+                    let paint = s.visuals.begin();
+                    let mut r = RECT::default();
+                    GetClientRect(h, &mut r);
+                    paint.opaque(r, s.visuals.panel());
+                    paint.finish(&[r]);
+                }
+                return 0;
+            }
             WM_COMMAND => {
                 let owner = GetWindow(h, GW_OWNER);
                 PostMessageW(owner, WM_COMMAND, w, l);

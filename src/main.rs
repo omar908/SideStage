@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod appearance;
+#[cfg(windows)]
 mod capture;
 #[cfg(windows)]
 mod cards;

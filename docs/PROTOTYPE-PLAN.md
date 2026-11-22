@@ -347,3 +347,17 @@ remains pending.
 ## Overview selection refinement (manual acceptance passed)
 
 Open only is the primary toolbar/default action and preview click behavior. Open app remains explicit. A stable, scrollable title list makes fully overlapped members selectable without changing desktop placement; selection synchronizes the raised preview and selected title/icon. List rows support keyboard selection and the existing per-window context actions. At narrow widths the list moves below the spatial view. Icons are owned copies, reused across updates and released with their entries. The user tested the overview refinements successfully. A subsequent Spread ordering fix assigns grid slots by enrollment identity independently of hover/focus draw order; its regression test passes, with native confirmation pending.
+
+## Native visual polish (manual acceptance pending)
+
+Shared appearance support follows the Windows app color preference and high-contrast colors. The sidebar/overview request the documented DWM transient backdrop; content panels, labels, controls, and previews remain opaque through buffered alpha painting. Borders are quieter; active/selected/focused elements keep clear highlights. Diagnostics follows the palette with a solid surface. No whole-window layering, opacity fade, new capture backend, or additional frame timer is introduced.
+
+Transparency off, energy saver, remote sessions, unsupported compositor attributes, or failed buffered painting fall back to solid surfaces. Theme, accessibility, compositor, system-color, and registered energy-saver notifications refresh the appearance; no preference polling is added. Fallback gating has a unit test; native glass/rendering, live theme changes, and high-contrast acceptance await user testing. See tests/liveness/NATIVE-VISUAL.md.
+
+## Shell-panel presentation (manual acceptance passed)
+
+The sidebar now uses a borderless topmost tool-window/appbar style, with no taskbar/Alt+Tab entry or caption buttons. Right-edge width resizing and the reserved work area remain. The small Menu and blank-space context menu reuse existing Pause/Resume, Diagnostics, Restore all/stop, and safe Restore all/exit commands without holding App borrows during native popup loops. Ctrl+Alt+F11/F12 and journal/watchdog recovery remain available. Overview and Diagnostics retain their modeless window chrome in this iteration.
+
+Tile backgrounds and monitor planes use premultiplied translucent tint rather than opaque cards; titles use documented composited theme text. Source previews retain opaque alpha. Native control/list surfaces and small icon badges stay opaque. Unsupported, high-contrast, transparency-off, and energy-saver paths remain solid. The shell-style invariants have a regression test; native desktop/show-desktop, resizing, scrolling, theme, and capture behavior await manual testing.
+
+Manual acceptance: the user tested the shell panel and reported that everything works. Automated validation passed 31 tests, Clippy with warnings denied, formatting, and the release build. Individual high-contrast, remote-session, and multiple-monitor configurations remain unverified unless separately recorded.

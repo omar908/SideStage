@@ -99,3 +99,27 @@ impl Drop for Dock {
         }
     }
 }
+
+/// Shell panel: no caption/taskbar entry, but retain an invisible resize frame.
+pub fn window_styles() -> (u32, u32) {
+    (
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN | WS_VSCROLL,
+    )
+}
+#[cfg(test)]
+mod shell_tests {
+    use super::*;
+    #[test]
+    fn panel_stays_out_of_app_switching_without_caption_buttons() {
+        let (ex, style) = window_styles();
+        assert_eq!(ex & WS_EX_APPWINDOW, 0);
+        assert_ne!(ex & WS_EX_TOOLWINDOW, 0);
+        assert_ne!(ex & WS_EX_TOPMOST, 0);
+        assert_eq!(
+            style & (WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX),
+            0
+        );
+        assert_ne!(style & WS_THICKFRAME, 0);
+    }
+}

@@ -38,6 +38,7 @@ impl Button {
         if h.is_null() {
             return Err(platform::err("Create group control"));
         }
+        crate::appearance::style_button(h);
         SendMessageW(h, WM_SETFONT, font as usize, 0);
         Ok(Self { handle: h, owner })
     }

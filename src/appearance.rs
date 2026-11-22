@@ -1,0 +1,619 @@
+//! Windows-following palette and compositor backdrop; no whole-window opacity.
+use crate::platform::wide;
+use std::{
+    cell::RefCell,
+    ptr::{null, null_mut},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::{Dwm::*, Gdi::*},
+    System::{Power::*, Registry::*, SystemServices::GUID_POWER_SAVING_STATUS},
+    UI::{
+        Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+        Controls::*,
+        HiDpi::GetDpiForWindow,
+        WindowsAndMessaging::*,
+    },
+};
+const PROPERTY: windows_sys::core::PCWSTR =
+    windows_sys::core::w!("StageManagerPrototype.Appearance");
+fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    r as u32 | (g as u32) << 8 | (b as u32) << 16
+}
+unsafe fn preference(name: &str, default: u32) -> u32 {
+    let mut value = default;
+    let mut size = 4;
+    let result = RegGetValueW(
+        HKEY_CURRENT_USER,
+        wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize").as_ptr(),
+        wide(name).as_ptr(),
+        RRF_RT_REG_DWORD,
+        null_mut(),
+        &mut value as *mut u32 as _,
+        &mut size,
+    );
+    if result == ERROR_SUCCESS {
+        value
+    } else {
+        default
+    }
+}
+fn allow_backdrop(high_contrast: bool, transparency: bool, saving: bool, remote: bool) -> bool {
+    !high_contrast && transparency && !saving && !remote
+}
+struct Surface {
+    background: HBRUSH,
+    pub panel: HBRUSH,
+    pub border: HBRUSH,
+    pub accent: HBRUSH,
+    pub text: COLORREF,
+    muted: COLORREF,
+    selection: COLORREF,
+    pub glass: bool,
+    wants_glass: bool,
+    dark: bool,
+}
+impl Surface {
+    unsafe fn new(wants_glass: bool) -> Self {
+        let mut contrast = HIGHCONTRASTW {
+            cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+            ..Default::default()
+        };
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            &mut contrast as *mut _ as _,
+            0,
+        );
+        let high = contrast.dwFlags & HCF_HIGHCONTRASTON != 0;
+        let dark = !high && preference("AppsUseLightTheme", 1) == 0;
+        let mut power = SYSTEM_POWER_STATUS::default();
+        GetSystemPowerStatus(&mut power);
+        let glass = wants_glass
+            && allow_backdrop(
+                high,
+                preference("EnableTransparency", 1) != 0,
+                power.SystemStatusFlag != 0,
+                GetSystemMetrics(SM_REMOTESESSION) != 0,
+            );
+        let (background, panel, border, text, muted) = if high {
+            (
+                GetSysColor(COLOR_WINDOW),
+                GetSysColor(COLOR_WINDOW),
+                GetSysColor(COLOR_WINDOWTEXT),
+                GetSysColor(COLOR_WINDOWTEXT),
+                GetSysColor(COLOR_GRAYTEXT),
+            )
+        } else if dark {
+            (
+                rgb(30, 30, 30),
+                rgb(40, 40, 40),
+                rgb(64, 64, 64),
+                rgb(244, 244, 244),
+                rgb(185, 185, 185),
+            )
+        } else {
+            (
+                rgb(243, 243, 243),
+                rgb(252, 252, 252),
+                rgb(218, 218, 218),
+                rgb(25, 25, 25),
+                rgb(90, 90, 90),
+            )
+        };
+        Self {
+            background: CreateSolidBrush(background),
+            panel: CreateSolidBrush(panel),
+            border: CreateSolidBrush(border),
+            accent: CreateSolidBrush(GetSysColor(COLOR_HIGHLIGHT)),
+            text,
+            muted,
+            selection: GetSysColor(COLOR_HIGHLIGHTTEXT),
+            glass,
+            wants_glass,
+            dark,
+        }
+    }
+    unsafe fn apply(&mut self, h: HWND) {
+        if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0 {
+            let corners = DWMWCP_DONOTROUND;
+            let border = DWMWA_COLOR_NONE;
+            DwmSetWindowAttribute(
+                h,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &corners as *const _ as _,
+                4,
+            );
+            DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR as u32, &border as *const _ as _, 4);
+        }
+        let dark = self.dark as i32;
+        DwmSetWindowAttribute(
+            h,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            &dark as *const _ as _,
+            4,
+        );
+        let kind = if self.glass {
+            DWMSBT_TRANSIENTWINDOW
+        } else {
+            DWMSBT_NONE
+        };
+        if DwmSetWindowAttribute(
+            h,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            &kind as *const _ as _,
+            4,
+        ) < 0
+        {
+            self.glass = false;
+        }
+        let margins = if self.glass {
+            MARGINS {
+                cxLeftWidth: -1,
+                cxRightWidth: -1,
+                cyTopHeight: -1,
+                cyBottomHeight: -1,
+            }
+        } else {
+            MARGINS::default()
+        };
+        if DwmExtendFrameIntoClientArea(h, &margins) < 0 {
+            self.solid(h);
+        }
+        EnumChildWindows(h, Some(style_child), 0);
+        RedrawWindow(
+            h,
+            null(),
+            null_mut(),
+            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME,
+        );
+    }
+    unsafe fn solid(&mut self, h: HWND) {
+        self.glass = false;
+        let kind = DWMSBT_NONE;
+        DwmSetWindowAttribute(
+            h,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            &kind as *const _ as _,
+            4,
+        );
+        DwmExtendFrameIntoClientArea(h, &MARGINS::default());
+    }
+}
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            for b in [self.background, self.panel, self.border, self.accent] {
+                DeleteObject(b);
+            }
+        }
+    }
+}
+unsafe extern "system" fn style_child(h: HWND, _: LPARAM) -> i32 {
+    style_button(h);
+    1
+}
+pub unsafe fn style_button(h: HWND) {
+    let mut class = [0u16; 32];
+    let len = GetClassNameW(h, class.as_mut_ptr(), 32);
+    if String::from_utf16_lossy(&class[..len.max(0) as usize]).eq_ignore_ascii_case("button") {
+        let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+        SetWindowLongPtrW(
+            h,
+            GWL_STYLE,
+            ((style & !(BS_TYPEMASK as u32)) | BS_OWNERDRAW as u32) as isize,
+        );
+    }
+}
+pub struct Style {
+    h: HWND,
+    power: HPOWERNOTIFY,
+    surface: Box<RefCell<Surface>>,
+}
+impl Style {
+    pub fn new(glass: bool) -> Self {
+        unsafe {
+            BufferedPaintInit();
+            Self {
+                h: null_mut(),
+                power: 0,
+                surface: Box::new(RefCell::new(Surface::new(glass))),
+            }
+        }
+    }
+    pub unsafe fn attach(&mut self, h: HWND) {
+        self.h = h;
+        self.power = RegisterPowerSettingNotification(
+            h,
+            &GUID_POWER_SAVING_STATUS,
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        );
+        SetPropW(h, PROPERTY, &*self.surface as *const RefCell<Surface> as _);
+        self.surface.borrow_mut().apply(h);
+    }
+    pub unsafe fn begin(&self) -> Paint {
+        Paint::new(self.h, &self.surface)
+    }
+    pub unsafe fn panel(&self) -> HBRUSH {
+        self.surface.borrow().panel
+    }
+    pub unsafe fn border(&self) -> HBRUSH {
+        self.surface.borrow().border
+    }
+    pub unsafe fn accent(&self) -> HBRUSH {
+        self.surface.borrow().accent
+    }
+    pub fn text(&self) -> COLORREF {
+        self.surface.borrow().text
+    }
+}
+impl Drop for Style {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.h.is_null()
+                && IsWindow(self.h) != 0
+                && GetPropW(self.h, PROPERTY) == &*self.surface as *const RefCell<Surface> as _
+            {
+                RemovePropW(self.h, PROPERTY);
+            }
+            if self.power != 0 {
+                UnregisterPowerSettingNotification(self.power);
+            }
+            BufferedPaintUnInit();
+        }
+    }
+}
+/// Buffered alpha is zero only in the shell; explicit content panels remain opaque.
+pub struct Paint {
+    pub dc: HDC,
+    h: HWND,
+    ps: PAINTSTRUCT,
+    buffer: isize,
+    glass: bool,
+}
+impl Paint {
+    unsafe fn new(h: HWND, cell: &RefCell<Surface>) -> Self {
+        let mut ps = std::mem::zeroed();
+        let target = BeginPaint(h, &mut ps);
+        let mut client = RECT::default();
+        GetClientRect(h, &mut client);
+        let mut dc = null_mut();
+        let buffer = BeginBufferedPaint(target, &client, BPBF_TOPDOWNDIB, null(), &mut dc);
+        let mut s = cell.borrow_mut();
+        if buffer == 0 {
+            dc = target;
+            s.solid(h);
+        }
+        FillRect(
+            dc,
+            &client,
+            if s.glass {
+                GetStockObject(BLACK_BRUSH) as HBRUSH
+            } else {
+                s.background
+            },
+        );
+        SetBkColor(dc, brush_color(s.panel));
+        if buffer != 0 {
+            BufferedPaintSetAlpha(buffer, null(), if s.glass { 0 } else { 255 });
+        }
+        Self {
+            dc,
+            h,
+            ps,
+            buffer,
+            glass: s.glass,
+        }
+    }
+    pub unsafe fn opaque(&self, rect: RECT, brush: HBRUSH) {
+        FillRect(self.dc, &rect, brush);
+    }
+    /// Tint a glass panel without making its background opaque.
+    pub unsafe fn surface(&self, rect: RECT, brush: HBRUSH) {
+        if !self.glass || self.buffer == 0 {
+            self.opaque(rect, brush);
+            return;
+        }
+        let alpha = 32u8;
+        let color = brush_color(brush);
+        let premul = |v: u32| ((v * alpha as u32 + 127) / 255) as u8;
+        let tint = CreateSolidBrush(rgb(
+            premul(color & 255),
+            premul((color >> 8) & 255),
+            premul((color >> 16) & 255),
+        ));
+        FillRect(self.dc, &rect, tint);
+        DeleteObject(tint);
+        if let Some(rect) = clipped(self.dc, rect) {
+            BufferedPaintSetAlpha(self.buffer, &rect, alpha);
+        }
+    }
+    pub unsafe fn frame(&self, rect: RECT, brush: HBRUSH) {
+        FrameRect(self.dc, &rect, brush);
+        if self.glass && self.buffer != 0 {
+            opaque_frame(self.buffer, self.dc, rect);
+        }
+    }
+    pub unsafe fn text(&self, text: &str, mut rect: RECT, flags: u32, color: COLORREF) {
+        let value = wide(text);
+        if self.glass
+            && self.buffer != 0
+            && composited_text(
+                self.h,
+                self.dc,
+                value.as_ptr(),
+                (value.len() - 1) as i32,
+                &rect,
+                flags,
+                color,
+            )
+        {
+            return;
+        }
+        if self.glass && self.buffer != 0 {
+            // Theme text unavailable: use a local solid label, never invisible GDI text.
+            let bg = CreateSolidBrush(GetBkColor(self.dc));
+            FillRect(self.dc, &rect, bg);
+            DeleteObject(bg);
+        }
+        SetTextColor(self.dc, color);
+        DrawTextW(
+            self.dc,
+            value.as_ptr(),
+            (value.len() - 1) as i32,
+            &mut rect,
+            flags,
+        );
+        if self.glass && self.buffer != 0 {
+            if let Some(rect) = clipped(self.dc, rect) {
+                BufferedPaintSetAlpha(self.buffer, &rect, 255);
+            }
+        }
+    }
+    // Call after drawing: GDI text and bitmaps can clear alpha while painting.
+    pub unsafe fn finish(self, opaque: &[RECT]) {
+        if self.buffer != 0 {
+            if self.glass {
+                for r in opaque {
+                    BufferedPaintSetAlpha(self.buffer, r, 255);
+                }
+            } else {
+                BufferedPaintSetAlpha(self.buffer, null(), 255);
+            }
+            EndBufferedPaint(self.buffer, 1);
+        }
+        EndPaint(self.h, &self.ps);
+    }
+}
+pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+    let ptr = GetPropW(h, PROPERTY) as *const RefCell<Surface>;
+    if ptr.is_null() {
+        return None;
+    }
+    if msg == WM_NCDESTROY {
+        RemovePropW(h, PROPERTY);
+        return None;
+    }
+    if matches!(
+        msg,
+        WM_SETTINGCHANGE
+            | WM_THEMECHANGED
+            | WM_DWMCOMPOSITIONCHANGED
+            | WM_POWERBROADCAST
+            | WM_SYSCOLORCHANGE
+    ) {
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            let wants = s.wants_glass;
+            *s = Surface::new(wants);
+            s.apply(h);
+        }
+        return None;
+    }
+    let Ok(s) = (*ptr).try_borrow() else {
+        return None;
+    };
+    match msg {
+        WM_ERASEBKGND => Some(1),
+        WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
+            let dc = w as HDC;
+            SetBkMode(dc, OPAQUE as i32);
+            SetTextColor(dc, s.text);
+            SetBkColor(dc, brush_color(s.panel));
+            Some(s.panel as isize)
+        }
+        WM_DRAWITEM => {
+            let d = &*(l as *const DRAWITEMSTRUCT);
+            if d.CtlType != ODT_BUTTON {
+                return None;
+            }
+            let mut dc = null_mut();
+            let buffer = BeginBufferedPaint(d.hDC, &d.rcItem, BPBF_TOPDOWNDIB, null(), &mut dc);
+            if buffer == 0 {
+                dc = d.hDC;
+            }
+            let ghost = s.glass
+                && buffer != 0
+                && GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
+                && d.itemState & ODS_SELECTED == 0;
+            FillRect(
+                dc,
+                &d.rcItem,
+                if ghost {
+                    GetStockObject(BLACK_BRUSH) as HBRUSH
+                } else {
+                    s.panel
+                },
+            );
+            if ghost {
+                BufferedPaintSetAlpha(buffer, null(), 0);
+            }
+            let primary = d.CtlID == 303;
+            if (!ghost && d.CtlID != crate::controls::APP_TOGGLE as u32)
+                || d.itemState & ODS_FOCUS != 0
+            {
+                FrameRect(
+                    dc,
+                    &d.rcItem,
+                    if primary || d.itemState & ODS_FOCUS != 0 {
+                        s.accent
+                    } else {
+                        s.border
+                    },
+                );
+            }
+            if d.itemState & ODS_SELECTED != 0 {
+                FillRect(dc, &d.rcItem, s.accent);
+            }
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(
+                dc,
+                if d.itemState & ODS_DISABLED != 0 {
+                    s.muted
+                } else if d.itemState & ODS_SELECTED != 0 {
+                    s.selection
+                } else {
+                    s.text
+                },
+            );
+            let font = SendMessageW(d.hwndItem, WM_GETFONT, 0, 0) as HFONT;
+            let old = if !font.is_null() {
+                SelectObject(dc, font)
+            } else {
+                null_mut()
+            };
+            let mut label = vec![0; GetWindowTextLengthW(d.hwndItem).max(0) as usize + 1];
+            let len = GetWindowTextW(d.hwndItem, label.as_mut_ptr(), label.len() as i32);
+            let mut rect = d.rcItem;
+            let inset = (8. * GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
+            rect.left += inset;
+            rect.right -= inset;
+            let flags = DT_SINGLELINE
+                | DT_VCENTER
+                | DT_END_ELLIPSIS
+                | if d.CtlID == crate::controls::APP_TOGGLE as u32 {
+                    DT_LEFT
+                } else {
+                    DT_CENTER
+                };
+            let composited = ghost
+                && composited_text(h, dc, label.as_ptr(), len, &rect, flags, GetTextColor(dc));
+            if !composited {
+                if ghost {
+                    FillRect(dc, &d.rcItem, s.panel);
+                }
+                DrawTextW(
+                    dc,
+                    label.as_ptr(),
+                    len,
+                    &mut rect,
+                    DT_SINGLELINE
+                        | DT_VCENTER
+                        | DT_END_ELLIPSIS
+                        | if d.CtlID == crate::controls::APP_TOGGLE as u32 {
+                            DT_LEFT
+                        } else {
+                            DT_CENTER
+                        },
+                );
+            }
+            if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
+                InflateRect(&mut rect, -2, -2);
+                DrawFocusRect(dc, &rect);
+            }
+            if !old.is_null() {
+                SelectObject(dc, old);
+            }
+            if buffer != 0 {
+                if !composited {
+                    BufferedPaintSetAlpha(buffer, null(), 255);
+                } else if d.itemState & ODS_FOCUS != 0 {
+                    opaque_frame(buffer, dc, d.rcItem);
+                }
+                EndBufferedPaint(buffer, 1);
+            }
+            Some(1)
+        }
+        _ => None,
+    }
+}
+unsafe fn clipped(dc: HDC, rect: RECT) -> Option<RECT> {
+    let mut clip = RECT::default();
+    GetClipBox(dc, &mut clip);
+    let result = RECT {
+        left: rect.left.max(clip.left),
+        top: rect.top.max(clip.top),
+        right: rect.right.min(clip.right),
+        bottom: rect.bottom.min(clip.bottom),
+    };
+    (result.right > result.left && result.bottom > result.top).then_some(result)
+}
+unsafe fn opaque_frame(buffer: isize, dc: HDC, r: RECT) {
+    for edge in [
+        RECT {
+            bottom: r.top + 1,
+            ..r
+        },
+        RECT {
+            top: r.bottom - 1,
+            ..r
+        },
+        RECT {
+            right: r.left + 1,
+            ..r
+        },
+        RECT {
+            left: r.right - 1,
+            ..r
+        },
+    ] {
+        if let Some(rect) = clipped(dc, edge) {
+            BufferedPaintSetAlpha(buffer, &rect, 255);
+        }
+    }
+}
+unsafe fn composited_text(
+    h: HWND,
+    dc: HDC,
+    text: windows_sys::core::PCWSTR,
+    len: i32,
+    rect: &RECT,
+    flags: u32,
+    color: COLORREF,
+) -> bool {
+    let theme = OpenThemeData(h, windows_sys::core::w!("WINDOW"));
+    if theme == 0 {
+        return false;
+    }
+    let opts = DTTOPTS {
+        dwSize: std::mem::size_of::<DTTOPTS>() as u32,
+        dwFlags: DTT_COMPOSITED | DTT_TEXTCOLOR,
+        crText: color,
+        ..Default::default()
+    };
+    let mut bounds = *rect;
+    let result = DrawThemeTextEx(theme, dc, 0, 0, text, len, flags, &mut bounds, &opts);
+    CloseThemeData(theme);
+    result >= 0
+}
+// Get the solid brush color for native controls without keeping a selected brush.
+unsafe fn brush_color(brush: HBRUSH) -> COLORREF {
+    let mut value = LOGBRUSH::default();
+    GetObjectW(
+        brush,
+        std::mem::size_of::<LOGBRUSH>() as i32,
+        &mut value as *mut _ as _,
+    );
+    value.lbColor
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn backdrop_respects_accessibility_energy_and_remote_preferences() {
+        assert!(allow_backdrop(false, true, false, false));
+        assert!(!allow_backdrop(true, true, false, false));
+        assert!(!allow_backdrop(false, false, false, false));
+        assert!(!allow_backdrop(false, true, true, false));
+        assert!(!allow_backdrop(false, true, false, true));
+    }
+}

@@ -98,7 +98,7 @@ impl App {
         self.scroll = self.scroll.clamp(0, (height - (v[3] - v[1]).max(0)).max(0));
         let info = SCROLLINFO {
             cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
-            fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
+            fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
             nMin: 0,
             nMax: (height - 1).max(0),
             nPage: (v[3] - v[1]).max(0) as u32,
@@ -106,15 +106,18 @@ impl App {
             ..Default::default()
         };
         SetScrollInfo(self.window, SB_VERT, &info, 1);
-        let w = (v[2] - self.px(20)).max(20);
-        let third = (w - self.px(12)) / 3;
-        for (id, x, width) in [
-            (AUTO, self.px(10), third),
-            (RESTORE_ALL, self.px(16) + third, third),
-            (DIAGNOSTICS, self.px(22) + 2 * third, third),
-        ] {
-            MoveWindow(self.control(id), x, self.px(10), width, self.px(28), 1);
+        for id in [AUTO, RESTORE_ALL] {
+            ShowWindow(self.control(id), SW_HIDE);
         }
+        SetWindowTextW(self.control(DIAGNOSTICS), wide("Menu").as_ptr());
+        MoveWindow(
+            self.control(DIAGNOSTICS),
+            v[2] - self.px(70),
+            self.px(10),
+            self.px(60),
+            self.px(28),
+            1,
+        );
         for id in [VIEW, GROUPS] {
             ShowWindow(self.control(id), SW_HIDE);
         }
@@ -230,50 +233,46 @@ impl App {
         InvalidateRect(self.window, null(), 0);
     }
     pub(super) unsafe fn paint_app_tiles(&self) {
-        let mut ps = std::mem::zeroed();
-        let dc = BeginPaint(self.window, &mut ps);
+        let paint = self.visuals.begin();
+        let dc = paint.dc;
+        let mut opaque = Vec::new();
         let mut client = RECT::default();
         GetClientRect(self.window, &mut client);
-        FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
+        let header = RECT {
+            left: self.px(10),
+            top: self.px(4),
+            right: client.right - self.px(10),
+            bottom: self.px(44),
+        };
+        paint.surface(header, self.visuals.panel());
+        SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);
         let draw = |text: &str, a: Rect, flags: u32| {
-            let text = wide(text);
-            let mut r = RECT {
-                left: a[0],
-                top: a[1],
-                right: a[2],
-                bottom: a[3],
-            };
-            DrawTextW(
-                dc,
-                text.as_ptr(),
-                (text.len() - 1) as i32,
-                &mut r,
+            paint.text(
+                text,
+                RECT {
+                    left: a[0],
+                    top: a[1],
+                    right: a[2],
+                    bottom: a[3],
+                },
                 flags | DT_NOPREFIX,
+                self.visuals.text(),
             );
         };
         draw(
-            &self.notice,
-            [
-                self.px(10),
-                self.px(46),
-                client.right - self.px(10),
-                self.px(70),
-            ],
-            DT_SINGLELINE | DT_END_ELLIPSIS,
-        );
-        draw(
             &format!(
-                "{} apps · {} windows · right-click for overview",
+                "{} apps · {} windows{}",
                 self.tiles.len(),
-                self.previews.len()
+                self.previews.len(),
+                if self.auto_enroll { "" } else { " · Paused" }
             ),
             [
-                self.px(10),
-                self.px(72),
-                client.right - self.px(10),
-                self.px(96),
+                self.px(14),
+                self.px(16),
+                client.right - self.px(80),
+                self.px(38),
             ],
             DT_SINGLELINE | DT_END_ELLIPSIS,
         );
@@ -281,6 +280,13 @@ impl App {
         let saved = SaveDC(dc);
         IntersectClipRect(dc, v[0], v[1], v[2], v[3]);
         if self.tiles.is_empty() {
+            let empty = RECT {
+                left: self.px(10),
+                top: v[1],
+                right: v[2] - self.px(10),
+                bottom: v[3],
+            };
+            paint.surface(empty, self.visuals.panel());
             draw("Minimize an app to add it here.\n\nClick a tile to open its windows. Right-click for a spatial overview. Manual Add is in Diagnostics.",[self.px(16),v[1]+self.px(16),v[2]-self.px(16),v[3]],DT_WORDBREAK);
         }
         for t in &self.tiles {
@@ -299,16 +305,28 @@ impl App {
                 right: a[2],
                 bottom: a[3],
             };
-            FrameRect(
-                dc,
-                &r,
-                GetSysColorBrush(if active {
-                    COLOR_HIGHLIGHT
-                } else {
-                    COLOR_WINDOWFRAME
-                }),
-            );
+            paint.surface(r, self.visuals.panel());
+            if active {
+                paint.frame(r, self.visuals.accent());
+            }
             if let Some(p) = self.previews.iter().find(|p| p.chrome.app_key == t.key) {
+                let icon = RECT {
+                    left: a[0] + self.px(7),
+                    top: a[1] + self.px(6),
+                    right: a[0] + self.px(35),
+                    bottom: a[1] + self.px(34),
+                };
+                paint.opaque(icon, self.visuals.panel());
+                let r =
+                    spatial_model::intersection([icon.left, icon.top, icon.right, icon.bottom], v);
+                if r[2] > r[0] && r[3] > r[1] {
+                    opaque.push(RECT {
+                        left: r[0],
+                        top: r[1],
+                        right: r[2],
+                        bottom: r[3],
+                    });
+                }
                 p.chrome
                     .draw_icon(dc, a[0] + self.px(8), a[1] + self.px(7), self.px(26));
             }
@@ -322,8 +340,7 @@ impl App {
                     right: m[2],
                     bottom: m[3],
                 };
-                FillRect(dc, &r, GetSysColorBrush(COLOR_BTNFACE));
-                FrameRect(dc, &r, GetSysColorBrush(COLOR_GRAYTEXT));
+                paint.frame(r, self.visuals.border());
             }
             for (h, r) in &t.scene.windows {
                 let border = RECT {
@@ -332,7 +349,17 @@ impl App {
                     right: r[2],
                     bottom: r[3],
                 };
-                FrameRect(dc, &border, GetSysColorBrush(COLOR_WINDOWFRAME));
+                paint.opaque(border, self.visuals.panel());
+                let a = spatial_model::intersection(*r, clip);
+                if a[2] > a[0] && a[3] > a[1] {
+                    opaque.push(RECT {
+                        left: a[0],
+                        top: a[1],
+                        right: a[2],
+                        bottom: a[3],
+                    });
+                }
+                FrameRect(dc, &border, self.visuals.border());
                 if let Some(p) = self.previews.iter().find(|p| p.source.handle == *h) {
                     if p.parking.is_none() {
                         p.thumbnail
@@ -343,7 +370,7 @@ impl App {
             RestoreDC(dc, local);
         }
         RestoreDC(dc, saved);
-        EndPaint(self.window, &ps);
+        paint.finish(&opaque);
     }
     pub(super) unsafe fn activate_app(
         &mut self,
