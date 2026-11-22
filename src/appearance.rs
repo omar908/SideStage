@@ -936,7 +936,7 @@ mod tests {
             GdiFlush();
             let pixels = std::slice::from_raw_parts(bits as *const u8, 260 * 32 * 4);
             assert!(
-                pixels.chunks_exact(4).any(|p| p[3] == 255
+                pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255
                     && rgb(p[2], p[1], p[0]) != background
                     && p[..3] != [0, 0, 0]),
                 "glass rows must contain opaque text pixels, not just a background"
