@@ -1,98 +1,185 @@
-//! Switching policy, independent of Win32 and rendering.
+//! Transactional stage switching, independent of Win32 and rendering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Park,
-    Activate,
+    Show,
+    Focus,
 }
-
-/// Do not park anything outside the explicitly tracked active window.
-/// Failed activation attempts restore the previous active window when possible.
-pub fn switch(
+pub fn transition(
+    shown: &mut Vec<u64>,
     active: &mut Option<u64>,
-    target: u64,
+    targets: &[u64],
+    focus: Option<u64>,
     mut perform: impl FnMut(Action, u64) -> Result<(), String>,
 ) -> Result<(), String> {
-    let previous = *active;
-    if previous == Some(target) {
-        return perform(Action::Activate, target);
+    if focus.is_some_and(|h| !targets.contains(&h)) {
+        return Err("Focus target is outside the stage".into());
     }
-    if let Some(old) = previous {
-        perform(Action::Park, old)?;
-    }
-    *active = None;
-    match perform(Action::Activate, target) {
-        Ok(()) => {
-            *active = Some(target);
-            Ok(())
+    let previous = shown.clone();
+    let previous_focus = *active;
+    let result = (|| {
+        for h in previous.iter().filter(|h| !targets.contains(h)).copied() {
+            perform(Action::Park, h)?;
+            shown.retain(|w| *w != h);
         }
-        Err(error) => {
-            if let Some(old) = previous {
-                match perform(Action::Activate, old) {
-                    Ok(()) => *active = Some(old),
-                    Err(rollback) => return Err(format!("{error}; previous window could not be reactivated: {rollback}. Use Restore all.")),
+        for h in targets {
+            if !shown.contains(h) {
+                perform(Action::Show, *h)?;
+                shown.push(*h);
+            }
+        }
+        if let Some(h) = focus {
+            perform(Action::Focus, h)?;
+            *active = Some(h);
+        } else if active.is_some_and(|h| !shown.contains(&h)) {
+            *active = None;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let mut errors = vec![error];
+        for h in shown.clone().into_iter().filter(|h| !previous.contains(h)) {
+            match perform(Action::Park, h) {
+                Ok(()) => shown.retain(|w| *w != h),
+                Err(e) => errors.push(format!("Rollback park: {e}")),
+            }
+        }
+        for h in &previous {
+            if !shown.contains(h) {
+                match perform(Action::Show, *h) {
+                    Ok(()) => shown.push(*h),
+                    Err(e) => errors.push(format!("Rollback restore: {e}")),
                 }
             }
-            Err(error)
         }
+        *active = None;
+        if let Some(h) = previous_focus.filter(|h| shown.contains(h)) {
+            match perform(Action::Focus, h) {
+                Ok(()) => *active = Some(h),
+                Err(e) => errors.push(format!("Rollback focus: {e}")),
+            }
+        }
+        return Err(errors.join("; "));
     }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn switches_only_the_managed_pair() {
-        let mut active = Some(1);
-        let mut calls = Vec::new();
-        switch(&mut active, 2, |a, h| {
+    fn group_switch_parks_previous_members_and_focuses_only_once() {
+        let mut shown = vec![1, 2];
+        let mut active = Some(2);
+        let mut calls = vec![];
+        transition(&mut shown, &mut active, &[3, 4], Some(4), |a, h| {
             calls.push((a, h));
             Ok(())
         })
         .unwrap();
-        assert_eq!(calls, vec![(Action::Park, 1), (Action::Activate, 2)]);
-        assert_eq!(active, Some(2));
-        calls.clear();
-        switch(&mut active, 2, |a, h| {
+        assert_eq!(shown, vec![3, 4]);
+        assert_eq!(active, Some(4));
+        assert_eq!(
+            calls,
+            vec![
+                (Action::Park, 1),
+                (Action::Park, 2),
+                (Action::Show, 3),
+                (Action::Show, 4),
+                (Action::Focus, 4)
+            ]
+        );
+    }
+    #[test]
+    fn park_group_leaves_other_shown_windows_alone_and_does_not_focus() {
+        let mut shown = vec![1, 2, 3];
+        let mut active = Some(1);
+        let mut calls = vec![];
+        transition(&mut shown, &mut active, &[3], None, |a, h| {
             calls.push((a, h));
             Ok(())
         })
         .unwrap();
-        assert_eq!(calls, vec![(Action::Activate, 2)]);
+        assert_eq!(shown, vec![3]);
+        assert_eq!(calls, vec![(Action::Park, 1), (Action::Park, 2)]);
+        assert_eq!(active, None);
     }
     #[test]
-    fn park_failure_does_not_touch_target() {
-        let mut active = Some(1);
-        let mut calls = Vec::new();
-        assert!(switch(&mut active, 2, |a, h| {
-            calls.push((a, h));
-            Err("park failed".into())
-        })
-        .is_err());
-        assert_eq!(calls, vec![(Action::Park, 1)]);
-        assert_eq!(active, Some(1));
-    }
-    #[test]
-    fn activation_failure_rolls_back_or_leaves_recovery_available() {
-        for rollback_fails in [false, true] {
-            let mut active = Some(1);
-            let mut calls = Vec::new();
-            assert!(switch(&mut active, 2, |a, h| {
+    fn failed_member_restoration_rolls_back_the_previous_stage() {
+        let mut shown = vec![1, 2];
+        let mut active = Some(2);
+        let mut calls = vec![];
+        assert!(
+            transition(&mut shown, &mut active, &[3, 4], Some(4), |a, h| {
                 calls.push((a, h));
-                if a == Action::Activate && (h == 2 || rollback_fails) {
-                    Err("activation failed".into())
+                if a == Action::Show && h == 4 {
+                    Err("failed".into())
                 } else {
                     Ok(())
                 }
             })
-            .is_err());
-            assert_eq!(
-                calls,
-                vec![
-                    (Action::Park, 1),
-                    (Action::Activate, 2),
-                    (Action::Activate, 1)
-                ]
-            );
-            assert_eq!(active, if rollback_fails { None } else { Some(1) });
-        }
+            .is_err()
+        );
+        assert_eq!(shown, vec![1, 2]);
+        assert_eq!(active, Some(2));
+        assert!(calls.contains(&(Action::Park, 3)));
+    }
+    #[test]
+    fn rollback_failure_keeps_remaining_windows_tracked() {
+        let mut shown = vec![1];
+        let mut active = Some(1);
+        assert!(transition(&mut shown, &mut active, &[2], Some(2), |a, h| {
+            if (a == Action::Focus && h == 2) || (a == Action::Show && h == 1) {
+                Err("failed".into())
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+        assert!(shown.is_empty());
+        assert_eq!(active, None);
+    }
+    #[test]
+    fn already_shown_group_only_changes_focus() {
+        let mut shown = vec![1, 2];
+        let mut active = Some(1);
+        let mut calls = Vec::new();
+        transition(&mut shown, &mut active, &[1, 2], Some(2), |a, h| {
+            calls.push((a, h));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, vec![(Action::Focus, 2)]);
+        assert_eq!(shown, vec![1, 2]);
+    }
+    #[test]
+    fn parking_failure_never_shows_target_members() {
+        let mut shown = vec![1];
+        let mut active = Some(1);
+        let mut calls = Vec::new();
+        assert!(
+            transition(&mut shown, &mut active, &[2, 3], Some(2), |a, h| {
+                calls.push((a, h));
+                if a == Action::Park {
+                    Err("failed".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+        );
+        assert_eq!(shown, vec![1]);
+        assert!(!calls.iter().any(|(_, h)| *h == 2 || *h == 3));
+    }
+    #[test]
+    fn invalid_focus_cannot_move_any_window() {
+        let mut shown = vec![1];
+        let mut active = Some(1);
+        assert!(
+            transition(&mut shown, &mut active, &[2], Some(3), |_, _| panic!(
+                "must not mutate"
+            ))
+            .is_err()
+        );
+        assert_eq!(shown, vec![1]);
     }
 }

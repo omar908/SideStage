@@ -251,3 +251,27 @@ activating and switching the source first. This is qualitative manual acceptance
 for their tested setup, not a universal source-liveness guarantee. Thirteen unit
 tests, formatting, Clippy, and release compilation passed before this feedback.
 App-based organization and custom group behavior remain a design discussion.
+
+## App organization and custom stages (implemented, native validation pending)
+
+App buckets are view-only. Explicit custom groups own exclusive membership and
+use multi-window transitions: park the previous shown set, restore members, then
+focus one remembered member. Failure attempts rollback and tracks partial state.
+Minimize remains per-window; Park group is explicit. Group data is session-only.
+
+Reviewed Group open windows enrolls eligible visible non-minimized desktop
+windows without moving them. Snapshot identities are revalidated. Popup/prompt
+loops hold no App borrow, allowing recovery timers to continue. Original recovery
+records remain independent, and existing restored-size parking is unchanged.
+See [manual checks](../tests/liveness/GROUPING.md). Tests cover membership, app/view
+separation, pruning, stage rollback, existing-layout preservation, and invalid
+focus safety. Native acceptance and full-size maximized parking remain pending.
+
+### Grouping manual acceptance
+
+The user confirmed grouping works in their manual testing. Nineteen non-GUI tests,
+formatting, Clippy, and release compilation passed before this feedback. Custom
+group creation remains tedious and is a proof of concept; app-based organization
+is the recommended next UX refinement. A reported edge-resize/snap layout mismatch
+and full-size parked rendering need separate geometry work. No native snap-state
+preservation or full-size parking guarantee is claimed by this grouping commit.

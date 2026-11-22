@@ -1,3 +1,4 @@
+mod group_actions;
 use crate::controls::*;
 use crate::{
     platform::{self, wide, Candidate, Handle, Monitor},
@@ -35,6 +36,7 @@ struct Preview {
     source: Candidate,
     chrome: crate::cards::Chrome,
     parking: Option<PendingParking>,
+    presented: bool,
     identity: Option<crate::model::SavedWindow>,
     latest_placement: Option<crate::model::SavedWindow>,
     thumbnail: Renderer,
@@ -61,6 +63,12 @@ struct App {
     backend: Backend,
     selected: usize,
     active: Option<u64>,
+    active_group: Option<crate::groups::Id>,
+    groups: crate::groups::Book,
+    view: crate::groups::View,
+    rows: Vec<crate::groups::Row>,
+    group_controls: std::collections::HashMap<crate::groups::Id, crate::sections::Group>,
+    app_controls: std::collections::HashMap<String, crate::sections::Button>,
     session: Session,
     guard_handle: Option<Handle>,
     last_cpu: u64,
@@ -91,6 +99,8 @@ impl App {
         for (id, class, label, style) in [
             (SOURCE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL),
             (ADD, "BUTTON", "Add and park", BS_PUSHBUTTON as u32),
+            (VIEW,"COMBOBOX","",CBS_DROPDOWNLIST as u32),
+            (GROUPS,"BUTTON","Groups…",BS_PUSHBUTTON as u32),
             (DIAGNOSTICS,"BUTTON","Diagnostics…",BS_PUSHBUTTON as u32),
             (DIAG_METRICS,"STATIC","",SS_NOPREFIX),
             (DIAG_STATUS,"STATIC","",SS_NOPREFIX),
@@ -167,6 +177,15 @@ impl App {
             );
         }
         SendMessageW(self.control(BACKEND), CB_SETCURSEL, 0, 0);
+        for label in ["All windows", "By application"] {
+            SendMessageW(
+                self.control(VIEW),
+                CB_ADDSTRING,
+                0,
+                wide(label).as_ptr() as isize,
+            );
+        }
+        SendMessageW(self.control(VIEW), CB_SETCURSEL, 0, 0);
         self.refresh_monitors();
         self.refresh_windows();
         self.update_font();
@@ -216,7 +235,14 @@ impl App {
                 SendMessageW(*h, WM_SETFONT, font as usize, 1);
             }
         }
+        for g in self.group_controls.values() {
+            g.font(font);
+        }
+        for b in self.app_controls.values() {
+            b.font(font);
+        }
         for p in &self.previews {
+            p.chrome.menu.font(font);
             SendMessageW(p.chrome.button, WM_SETFONT, font as usize, 1);
         }
         if !self.font.is_null() {
@@ -308,20 +334,64 @@ impl App {
         unsafe {
             GetClientRect(self.window, &mut r);
         }
-        [0, self.px(196), r.right, r.bottom]
+        [0, self.px(230), r.right, r.bottom]
+    }
+    fn metadata(&self) -> Vec<crate::groups::Window> {
+        self.previews
+            .iter()
+            .map(|p| crate::groups::Window {
+                handle: p.source.handle,
+                app_key: p.chrome.app_key.clone(),
+                app_name: p.chrome.app_name.clone(),
+            })
+            .collect()
+    }
+    fn row_area(&self, row: &crate::groups::Row) -> [i32; 4] {
+        let v = self.viewport();
+        let top = v[1] + self.px(row.top) - self.scroll;
+        [
+            self.px(10),
+            top,
+            v[2] - self.px(10),
+            top + self.px(row.height),
+        ]
     }
     fn card_area(&self, i: usize) -> [i32; 4] {
-        let v = self.viewport();
-        let top = v[1] + i as i32 * self.px(220) - self.scroll;
-        [self.px(10), top, v[2] - self.px(10), top + self.px(214)]
+        let Some(p) = self.previews.get(i) else {
+            return [0, -10000, 0, -9990];
+        };
+        self.rows
+            .iter()
+            .find(|r| r.kind == crate::groups::Kind::Window(p.source.handle))
+            .map(|r| {
+                let mut a = self.row_area(r);
+                a[3] -= self.px(6);
+                a
+            })
+            .unwrap_or([0, -10000, 0, -9990])
+    }
+    fn content_height(&self) -> i32 {
+        self.rows
+            .last()
+            .map(|r| self.px(r.top + r.height))
+            .unwrap_or(0)
     }
     unsafe fn scroll_to(&mut self, value: i32) {
         let v = self.viewport();
-        let max = crate::model::scroll_limit(self.previews.len(), self.px(220), v[3] - v[1]);
+        let max = crate::model::scroll_limit(1, self.content_height(), v[3] - v[1]);
         self.scroll = value.clamp(0, max);
         self.layout();
     }
     unsafe fn reveal_selected(&mut self) {
+        if let Some(p) = self.previews.get(self.selected) {
+            if let Some(id) = self.groups.of(p.source.handle) {
+                if let Ok(g) = self.groups.group_mut(id) {
+                    g.collapsed = false;
+                }
+            }
+            self.groups.collapsed_apps.remove(&p.chrome.app_key);
+        }
+        self.layout();
         let a = self.card_area(self.selected);
         let v = self.viewport();
         if a[1] < v[1] {
@@ -331,6 +401,7 @@ impl App {
         }
     }
     unsafe fn layout(&mut self) {
+        self.rows = self.groups.rows(&self.metadata(), self.view);
         let mut r = RECT::default();
         GetClientRect(self.window, &mut r);
         let v = self.viewport();
@@ -340,7 +411,7 @@ impl App {
             cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
             fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
             nMin: 0,
-            nMax: (self.previews.len() as i32 * self.px(220) - 1).max(0),
+            nMax: (self.content_height() - 1).max(0),
             nPage: (v[3] - v[1]).max(0) as u32,
             nPos: self.scroll,
             ..Default::default()
@@ -358,6 +429,14 @@ impl App {
                 28,
             ),
             (AUTO, self.px(10), 76, w, 28),
+            (VIEW, self.px(10), 144, (w - self.px(6)) / 2, 160),
+            (
+                GROUPS,
+                self.px(16) + (w - self.px(6)) / 2,
+                144,
+                (w - self.px(6)) / 2,
+                28,
+            ),
             (RESTORE_ALL, self.px(10), 110, (w - self.px(6)) / 2, 28),
             (
                 DIAGNOSTICS,
@@ -381,6 +460,15 @@ impl App {
                 ],
                 self.viewport(),
             );
+            p.chrome.menu.layout(
+                [
+                    a[2] - self.px(34),
+                    a[1] + self.px(6),
+                    a[2] - self.px(8),
+                    a[1] + self.px(32),
+                ],
+                self.viewport(),
+            );
             area[1] += self.px(72);
             p.thumbnail.layout(
                 area,
@@ -391,11 +479,162 @@ impl App {
                 },
             );
         }
+        self.layout_sections();
         self.sync_diagnostics();
         InvalidateRect(self.window, null(), 0);
     }
+    unsafe fn layout_sections(&mut self) {
+        self.group_controls
+            .retain(|id, _| self.groups.group(*id).is_ok());
+        let app_keys = self
+            .previews
+            .iter()
+            .map(|p| p.chrome.app_key.clone())
+            .collect::<std::collections::HashSet<_>>();
+        self.app_controls.retain(|key, _| app_keys.contains(key));
+        let headers = self
+            .rows
+            .iter()
+            .filter(|r| !matches!(r.kind, crate::groups::Kind::Window(_)))
+            .map(|r| (r.kind.clone(), self.row_area(r)))
+            .collect::<Vec<_>>();
+        for (id, g) in &self.group_controls {
+            if !headers
+                .iter()
+                .any(|(kind, _)| *kind == crate::groups::Kind::Group(*id))
+            {
+                g.hide();
+            }
+        }
+        for (key, b) in &self.app_controls {
+            if !headers
+                .iter()
+                .any(|(kind, _)| *kind == crate::groups::Kind::Application(key.clone()))
+            {
+                b.hide();
+            }
+        }
+        for (kind, a) in headers {
+            match kind {
+                crate::groups::Kind::Group(id) => {
+                    if !self.group_controls.contains_key(&id) {
+                        match crate::sections::Group::new(self.window, self.font) {
+                            Ok(c) => {
+                                self.group_controls.insert(id, c);
+                            }
+                            Err(e) => {
+                                self.notice = e;
+                                continue;
+                            }
+                        }
+                    }
+                    let Ok(g) = self.groups.group(id) else {
+                        continue;
+                    };
+                    let count = self
+                        .previews
+                        .iter()
+                        .filter(|p| self.groups.of(p.source.handle) == Some(id))
+                        .count();
+                    let c = &self.group_controls[&id];
+                    EnableWindow(c.activate.handle, (count > 0).into());
+                    EnableWindow(c.park.handle, (count > 0).into());
+                    c.toggle.label(&format!(
+                        "{} {} · {}{}",
+                        if g.collapsed { "▸" } else { "▾" },
+                        g.name,
+                        count,
+                        if self.active_group == Some(id) {
+                            " · Active"
+                        } else {
+                            ""
+                        }
+                    ));
+                    let v = self.viewport();
+                    c.toggle
+                        .layout([a[0], a[1] + self.px(4), a[2], a[1] + self.px(32)], v);
+                    c.activate.layout(
+                        [
+                            a[0],
+                            a[1] + self.px(38),
+                            a[0] + self.px(100),
+                            a[1] + self.px(66),
+                        ],
+                        v,
+                    );
+                    c.park.layout(
+                        [
+                            a[0] + self.px(106),
+                            a[1] + self.px(38),
+                            a[0] + self.px(214),
+                            a[1] + self.px(66),
+                        ],
+                        v,
+                    );
+                    c.menu.layout(
+                        [
+                            a[2] - self.px(32),
+                            a[1] + self.px(38),
+                            a[2],
+                            a[1] + self.px(66),
+                        ],
+                        v,
+                    );
+                }
+                crate::groups::Kind::Application(key) => {
+                    if !self.app_controls.contains_key(&key) {
+                        match crate::sections::Button::new(self.window, APP_TOGGLE, "", self.font) {
+                            Ok(b) => {
+                                self.app_controls.insert(key.clone(), b);
+                            }
+                            Err(e) => {
+                                self.notice = e;
+                                continue;
+                            }
+                        }
+                    }
+                    let members = self
+                        .previews
+                        .iter()
+                        .filter(|p| {
+                            p.chrome.app_key == key && self.groups.of(p.source.handle).is_none()
+                        })
+                        .collect::<Vec<_>>();
+                    let name = members
+                        .first()
+                        .map(|p| p.chrome.app_name.as_str())
+                        .unwrap_or("Application");
+                    let c = &self.app_controls[&key];
+                    c.label(&format!(
+                        "{} {} · {}",
+                        if self.groups.collapsed_apps.contains(&key) {
+                            "▸"
+                        } else {
+                            "▾"
+                        },
+                        name,
+                        members.len()
+                    ));
+                    c.layout(
+                        [a[0], a[1] + self.px(4), a[2], a[3] - self.px(6)],
+                        self.viewport(),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
     unsafe fn command(&mut self, id: usize, notification: u32) {
         let result = match id {
+            VIEW if notification == CBN_SELCHANGE => {
+                self.view = if SendMessageW(self.control(VIEW), CB_GETCURSEL, 0, 0) == 1 {
+                    crate::groups::View::Applications
+                } else {
+                    crate::groups::View::Flat
+                };
+                self.scroll = 0;
+                Ok(())
+            }
             DIAGNOSTICS => {
                 self.sync_diagnostics();
                 if let Some(d) = &self.diagnostics {
@@ -438,6 +677,7 @@ impl App {
                 }
                 if let Some(p) = self.previews.get_mut(self.selected) {
                     p.parking = None;
+                    p.presented = mode == 0;
                     if self.active == Some(p.source.handle) {
                         self.active = None;
                     }
@@ -476,6 +716,8 @@ impl App {
                 if r.is_ok() {
                     self.active = None;
                     self.previews.clear();
+                    self.groups.clear();
+                    self.active_group = None;
                     self.selected = 0;
                     self.scroll = 0;
                     self.dock.take();
@@ -495,13 +737,14 @@ impl App {
         if index >= self.previews.len() {
             return Err("Select a window first".into());
         }
-        self.remember_active()?;
+        self.remember_presented()?;
         self.selected = index;
         let removed = self.previews[index].source.handle;
         let session = &self.session;
         crate::model::remove_preview(&mut self.previews, &mut self.selected, |p| {
             session.finish(p.source.handle, p.latest_placement.as_ref())
         })?;
+        self.groups.unassign(removed);
         if self.active == Some(removed) {
             self.active = None;
         }
@@ -597,6 +840,7 @@ impl App {
                     source: c.clone(),
                     chrome,
                     parking: None,
+                    presented: false,
                     identity: self.session.managed(c.handle).ok(),
                     latest_placement: None,
                     thumbnail,
@@ -611,6 +855,7 @@ impl App {
             source: c,
             chrome,
             parking: from_minimize.then(PendingParking::new),
+            presented: false,
             latest_placement: Some(identity.clone()),
             identity: Some(identity),
             thumbnail,
@@ -729,7 +974,7 @@ impl App {
                     match self.session.managed(handle) {
                         Err(e) => Err(e),
                         Ok(original) => {
-                            if self.active == Some(handle) {
+                            if self.previews[index].presented {
                                 match platform::snapshot(h, &original.property) {
                                     Ok(mut latest) => {
                                         crate::model::before_minimize(&mut latest);
@@ -743,6 +988,7 @@ impl App {
                             }
                             let result = self.session.begin_minimized_parking(h);
                             if result.is_ok() {
+                                self.previews[index].presented = false;
                                 self.previews[index].parking = Some(PendingParking::new());
                                 self.previews[index].state = "Preparing preview".into();
                                 if self.active == Some(handle) {
@@ -825,23 +1071,21 @@ impl App {
             }
         }
     }
-    unsafe fn remember_active(&mut self) -> Result<(), String> {
-        if let Some(handle) = self.active {
-            if let Some(p) = self.previews.iter_mut().find(|p| p.source.handle == handle) {
-                if let Some(identity) = &p.identity {
-                    if platform::same_window(identity) {
-                        p.latest_placement = Some(platform::snapshot(
-                            platform::hwnd(handle),
-                            &identity.property,
-                        )?);
-                    }
+    unsafe fn remember_presented(&mut self) -> Result<(), String> {
+        for p in self.previews.iter_mut().filter(|p| p.presented) {
+            if let Some(identity) = &p.identity {
+                if platform::same_window(identity) {
+                    p.latest_placement = Some(platform::snapshot(
+                        platform::hwnd(p.source.handle),
+                        &identity.property,
+                    )?);
                 }
             }
         }
         Ok(())
     }
     unsafe fn finish_all(&mut self) -> Result<(), String> {
-        self.remember_active()?;
+        self.remember_presented()?;
         let mut errors = Vec::new();
         for p in &self.previews {
             if let Err(error) = self
@@ -868,57 +1112,120 @@ impl App {
             .ok_or("Add a window first")?
             .source
             .handle;
-        self.session.managed(target)?;
-        // Explicit activation cancels any pending off-screen work for this source.
-        if let Some(p) = self.previews.get_mut(self.selected) {
-            p.parking = None;
+        if let Some(id) = self.groups.of(target) {
+            self.activate_group(id, Some(target))
+        } else {
+            self.activate_stage(&[target], Some(target), None)
         }
-        if self.active == Some(target) {
-            let h = platform::hwnd(target);
-            if IsIconic(h) != 0 {
-                ShowWindowAsync(h, SW_RESTORE);
-            }
-            return if SetForegroundWindow(h) != 0 {
-                Ok(())
-            } else {
-                Err("Windows denied foreground focus".into())
-            };
+    }
+    unsafe fn members(&self, id: crate::groups::Id) -> Vec<u64> {
+        self.previews
+            .iter()
+            .filter(|p| self.groups.of(p.source.handle) == Some(id))
+            .map(|p| p.source.handle)
+            .collect()
+    }
+    unsafe fn activate_group(
+        &mut self,
+        id: crate::groups::Id,
+        requested: Option<u64>,
+    ) -> Result<(), String> {
+        let members = self.members(id);
+        if members.is_empty() {
+            return Err("This group has no windows yet; use a card's menu to add one".into());
         }
+        let focus = requested
+            .filter(|h| members.contains(h))
+            .or(self
+                .groups
+                .group(id)?
+                .last_focus
+                .filter(|h| members.contains(h)))
+            .unwrap_or(members[0]);
+        self.activate_stage(&members, Some(focus), Some(id))
+    }
+    unsafe fn activate_stage(
+        &mut self,
+        targets: &[u64],
+        focus: Option<u64>,
+        group: Option<crate::groups::Id>,
+    ) -> Result<(), String> {
         if !self.hotkey {
             return Err("Emergency hotkey unavailable; switching disabled".into());
         }
+        for h in targets {
+            self.session.managed(*h)?;
+        }
+        for p in &mut self.previews {
+            if targets.contains(&p.source.handle) {
+                p.parking = None;
+            }
+        }
+        let mut shown = self
+            .previews
+            .iter()
+            .filter(|p| p.presented)
+            .map(|p| p.source.handle)
+            .collect::<Vec<_>>();
         let session = &mut self.session;
         let previews = &mut self.previews;
-        crate::sidebar::switch(&mut self.active, target, |action, handle| {
-            let original = session.managed(handle)?;
-            let preview = previews
-                .iter_mut()
-                .find(|p| p.source.handle == handle)
-                .ok_or("Managed card no longer exists")?;
-            let result = match action {
-                crate::sidebar::Action::Park => {
-                    let latest = platform::snapshot(platform::hwnd(handle), &original.property)?;
-                    // Save before attempting a move so rollback also has the latest geometry.
-                    preview.latest_placement = Some(latest);
-                    session.apply(platform::hwnd(handle), 1)
-                }
-                crate::sidebar::Action::Activate => {
-                    session.activate(handle, preview.latest_placement.as_ref())
-                }
-            };
-            if let Some(p) = previews.iter_mut().find(|p| p.source.handle == handle) {
-                p.state = if result.is_ok() {
-                    match action {
-                        crate::sidebar::Action::Park => "Parked",
-                        crate::sidebar::Action::Activate => "Active",
+        let result = crate::sidebar::transition(
+            &mut shown,
+            &mut self.active,
+            targets,
+            focus,
+            |action, handle| {
+                let original = session.managed(handle)?;
+                let p = previews
+                    .iter_mut()
+                    .find(|p| p.source.handle == handle)
+                    .ok_or("Managed card no longer exists")?;
+                match action {
+                    crate::sidebar::Action::Park => {
+                        let mut latest =
+                            platform::snapshot(platform::hwnd(handle), &original.property)?;
+                        crate::model::before_minimize(&mut latest);
+                        p.latest_placement = Some(latest);
+                        p.parking = None;
+                        session.apply(platform::hwnd(handle), 1)?;
+                        p.state = "Parked".into();
                     }
-                } else {
-                    "Check window / retry"
+                    crate::sidebar::Action::Show => {
+                        session.show(handle, p.latest_placement.as_ref())?;
+                        p.state = "Shown".into();
+                    }
+                    crate::sidebar::Action::Focus => {
+                        session.focus(handle)?;
+                        p.state = "Active".into();
+                    }
                 }
-                .into();
+                Ok(())
+            },
+        );
+        for p in &mut self.previews {
+            p.presented = shown.contains(&p.source.handle);
+            if p.presented && Some(p.source.handle) != self.active {
+                p.state = "Shown".into();
             }
-            result
-        })
+        }
+        if result.is_ok() {
+            self.active_group = group;
+            if let (Some(id), Some(h)) = (group, focus) {
+                self.groups.group_mut(id)?.last_focus = Some(h);
+            }
+        }
+        result
+    }
+    unsafe fn park_group(&mut self, id: crate::groups::Id) -> Result<(), String> {
+        self.groups.group(id)?;
+        let keep = self
+            .previews
+            .iter()
+            .filter(|p| p.presented && self.groups.of(p.source.handle) != Some(id))
+            .map(|p| p.source.handle)
+            .collect::<Vec<_>>();
+        let active_group = self.active_group.filter(|g| *g != id);
+        self.activate_stage(&keep, None, active_group)
     }
     unsafe fn tick(&mut self) {
         self.ignore_minimize
@@ -945,6 +1252,34 @@ impl App {
             .is_some_and(|h| !self.previews.iter().any(|p| p.source.handle == h))
         {
             self.active = None;
+        }
+        self.groups
+            .prune(&self.previews.iter().map(|p| p.source.handle).collect());
+        if self.active_group.is_some_and(|g| {
+            !self
+                .previews
+                .iter()
+                .any(|p| p.presented && self.groups.of(p.source.handle) == Some(g))
+        }) {
+            self.active_group = None;
+            self.layout();
+        }
+        let foreground = GetForegroundWindow() as usize as u64;
+        if self
+            .previews
+            .iter()
+            .any(|p| p.source.handle == foreground && p.presented)
+        {
+            if self.active != Some(foreground) {
+                self.active = Some(foreground);
+                self.active_group = self.groups.of(foreground);
+                self.layout();
+            }
+            if let Some(id) = self.groups.of(foreground) {
+                if let Ok(g) = self.groups.group_mut(id) {
+                    g.last_focus = Some(foreground);
+                }
+            }
         }
         self.selected = self.selected.min(self.previews.len().saturating_sub(1));
         let own = GetCurrentProcess();
@@ -1000,9 +1335,9 @@ impl App {
         } else {
             let strip = RECT {
                 left: 0,
-                top: self.px(144),
+                top: self.px(178),
                 right: self.px(2000),
-                bottom: self.px(196),
+                bottom: self.px(230),
             };
             InvalidateRect(self.window, &strip, 0);
         }
@@ -1036,9 +1371,9 @@ impl App {
             &self.notice,
             [
                 self.px(10),
-                self.px(146),
+                self.px(180),
                 r.right - self.px(10),
-                self.px(170),
+                self.px(204),
             ],
             DT_SINGLELINE | DT_END_ELLIPSIS,
         );
@@ -1050,14 +1385,14 @@ impl App {
             ),
             [
                 self.px(10),
-                self.px(171),
+                self.px(205),
                 r.right - self.px(10),
-                self.px(195),
+                self.px(229),
             ],
             DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        if self.previews.is_empty() {
-            draw("Minimize an app to add it here, or use Add and park.\n\nClick a card to switch windows. Remove returns a window to your desktop without closing it.",[self.px(15),self.px(212),r.right-self.px(15),r.bottom],DT_WORDBREAK);
+        if self.rows.is_empty() {
+            draw("Minimize an app to add it here, or use Add and park.\n\nClick a card to switch windows. Remove returns a window to your desktop without closing it.",[self.px(15),self.px(246),r.right-self.px(15),r.bottom],DT_WORDBREAK);
         }
         let saved_dc = SaveDC(dc);
         let clip = self.viewport();
@@ -1111,7 +1446,7 @@ impl App {
                 [
                     a[0] + self.px(46),
                     a[1] + self.px(6),
-                    a[2] - self.px(8),
+                    a[2] - self.px(40),
                     a[1] + self.px(32),
                 ],
                 DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
@@ -1220,6 +1555,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_LBUTTONDBLCLK
             | WM_PAINT
             | WM_CLOSE
+            | WM_CONTEXTMENU
             | WM_VSCROLL
             | WM_MOUSEWHEEL
             | WM_EXITSIZEMOVE
@@ -1231,6 +1567,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
+    }
+    if group_actions::handle(ptr, h, msg, w, l) {
+        return 0;
     }
     // Win32 may synchronously reenter this procedure during a native call.
     let Ok(mut borrowed) = (*ptr).try_borrow_mut() else {
@@ -1349,6 +1688,49 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_COMMAND => {
+            let id = w & 0xffff;
+            let source = l as HWND;
+            if matches!(id, GROUP_TOGGLE | GROUP_ACTIVATE | GROUP_PARK) {
+                let group = app
+                    .group_controls
+                    .iter()
+                    .find(|(_, c)| {
+                        c.toggle.handle == source
+                            || c.activate.handle == source
+                            || c.park.handle == source
+                    })
+                    .map(|(id, _)| *id);
+                if let Some(group) = group {
+                    let result = match id {
+                        GROUP_TOGGLE => app
+                            .groups
+                            .group_mut(group)
+                            .map(|g| g.collapsed = !g.collapsed),
+                        GROUP_ACTIVATE => app.activate_group(group, None),
+                        _ => app.park_group(group),
+                    };
+                    app.notice = match result {
+                        Ok(()) => "Group updated.".into(),
+                        Err(e) => e,
+                    };
+                    app.layout();
+                }
+                return 0;
+            }
+            if id == APP_TOGGLE {
+                if let Some(key) = app
+                    .app_controls
+                    .iter()
+                    .find(|(_, b)| b.handle == source)
+                    .map(|(key, _)| key.clone())
+                {
+                    if !app.groups.collapsed_apps.remove(&key) {
+                        app.groups.collapsed_apps.insert(key);
+                    }
+                    app.layout();
+                }
+                return 0;
+            }
             if w & 0xffff == CARD_REMOVE {
                 if let Some(index) = app
                     .previews
@@ -1469,6 +1851,12 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         backend: Backend::Dwm,
         selected: 0,
         active: None,
+        active_group:None,
+        groups:crate::groups::Book::default(),
+        view:crate::groups::View::Flat,
+        rows:Vec::new(),
+        group_controls:std::collections::HashMap::new(),
+        app_controls:std::collections::HashMap::new(),
         session,
         guard_handle: if guard_handle.is_null() {
             None
@@ -1539,6 +1927,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                     source: c,
                     chrome,
                     parking: None,
+                    presented: false,
                     identity: None,
                     latest_placement: None,
                     thumbnail,

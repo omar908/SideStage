@@ -75,6 +75,37 @@ See [the sidebar checklist](tests/liveness/SIDEBAR-FLOW.md) and
 [the docking/enrollment checklist](tests/liveness/DOCKED-SIDEBAR.md).
 For the cleaner sidebar UI, see [diagnostics and card checks](tests/liveness/CARDS-DIAGNOSTICS.md).
 
+## App organization and custom groups
+
+Use **All windows / By application** to organize ungrouped windows into collapsible
+app sections. This view does not create shared activation/minimize behavior.
+Custom groups appear as separate named sections, without duplicate app cards.
+Groups/view choices are session-only; Stop and exit clear them.
+
+A card's **…** or right-click menu offers New group, Move to group, and Ungroup.
+Membership changes do not move windows. Each window belongs to at most one custom
+group. Group headers have **Activate** and **Park group**. Activation restores
+members at remembered layouts and focuses the last-used member. Clicking a member
+focuses that member; already-shown members keep their current geometry. Switching
+to another stage parks the previous shown managed set, with rollback on failure.
+
+Minimize stays per-window and retains membership. Park group explicitly parks the
+whole set. Per-card Remove restores/unmanages only that source. Group **…** offers
+Rename, Ungroup all (keep managed), and Restore windows and remove group. Apps are
+never closed. Empty named groups remain available for assignment or removal.
+
+**Groups… → Group open windows…** reviews eligible non-minimized windows currently
+on the desktop. Selected rows default to all; click/Space to include or exclude,
+name and confirm. It tracks the selected workspace without rearranging it.
+Existing membership of selected windows is reassigned. Parked, minimized, hidden,
+system and unsupported windows are not silently collected. Source identity/state
+is rechecked after review; partial enrollment errors are reported.
+
+Menus/prompts keep recovery timers running. Crash records stay per-window;
+normal removal/stop/exit remembers every shown member's latest layout. Maximized
+sources still use restored dimensions while parked; full-size parking is deferred.
+See [manual grouping checks](tests/liveness/GROUPING.md).
+
 For recognizable, changing source windows, run this in another terminal:
 
 ```powershell
@@ -258,7 +289,11 @@ No release publishing, autostart, or installer has been added.
 - `model`: serializable recovery records and thumbnail geometry.
 - `platform`: Win32 identity, placement, monitor enumeration, and DWM wrappers.
 - `recovery`: journal, watchdog, startup recovery, and single-instance lifecycle.
-- `sidebar`: managed switching policy and failure rollback.
+- `sidebar`: transactional stage switching and rollback.
+- `groups`: membership, application organization, and row geometry.
+- `sections`: native section controls.
+- `dialogs`: native grouping menus and reviewed workspace selection.
+- `ui/group_actions`: group commands and validated workspace enrollment.
 - `parking`: asynchronous minimize-enrollment readiness and timeout policy.
 - `dock`: Shell appbar work-area reservation and cleanup.
 - `minimize`: out-of-context minimize-event notifications.

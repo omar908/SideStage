@@ -9,7 +9,10 @@ mod demo;
 #[cfg(windows)]
 mod diagnostics;
 #[cfg(windows)]
+mod dialogs;
+#[cfg(windows)]
 mod dock;
+mod groups;
 #[cfg(windows)]
 mod minimize;
 mod model;
@@ -20,6 +23,8 @@ mod platform;
 mod preview;
 #[cfg(windows)]
 mod recovery;
+#[cfg(windows)]
+mod sections;
 mod sidebar;
 #[cfg(windows)]
 mod smoke;

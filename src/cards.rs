@@ -1,6 +1,6 @@
 //! Native card chrome: owned icon copies and per-source removal controls.
 use crate::{
-    controls::CARD_REMOVE,
+    controls::{CARD_MENU, CARD_REMOVE},
     platform::{self, wide},
 };
 use std::ptr::{null, null_mut};
@@ -15,9 +15,12 @@ pub struct Chrome {
     owner: HWND,
     icon: HICON,
     pub app_name: String,
+    pub app_key: String,
+    pub menu: crate::sections::Button,
 }
 impl Chrome {
     pub unsafe fn new(owner: HWND, source: HWND, font: HFONT) -> Result<Self, String> {
+        let menu = crate::sections::Button::new(owner, CARD_MENU, "…", font)?;
         let button = CreateWindowExW(
             0,
             wide("BUTTON").as_ptr(),
@@ -63,7 +66,7 @@ impl Chrome {
             shared = LoadIconW(null_mut(), IDI_APPLICATION);
         }
         let icon = CopyIcon(shared);
-        let app_name = platform::process(platform::pid(source))
+        let (app_name, app_key) = platform::process(platform::pid(source))
             .ok()
             .and_then(|p| {
                 let mut text = vec![0u16; 32768];
@@ -74,14 +77,21 @@ impl Chrome {
                 let name = String::from_utf16_lossy(&text[..count as usize]);
                 std::path::Path::new(&name)
                     .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
+                    .map(|s| (s.to_string_lossy().into_owned(), name.to_lowercase()))
             })
-            .unwrap_or_else(|| "Application".into());
+            .unwrap_or_else(|| {
+                (
+                    "Application".into(),
+                    format!("pid:{}", platform::pid(source)),
+                )
+            });
         Ok(Self {
             button,
             owner,
             icon,
             app_name,
+            app_key,
+            menu,
         })
     }
     pub unsafe fn layout(&self, area: [i32; 4], viewport: [i32; 4]) {

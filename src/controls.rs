@@ -15,3 +15,12 @@ pub const DIAG_METRICS: usize = 201;
 pub const DIAG_STATUS: usize = 202;
 pub const DIAG_SELECTED: usize = 203;
 pub const DIAG_HELP: usize = 204;
+
+pub const VIEW: usize = 113;
+pub const GROUPS: usize = 114;
+pub const CARD_MENU: usize = 1001;
+pub const GROUP_TOGGLE: usize = 1002;
+pub const GROUP_ACTIVATE: usize = 1003;
+pub const GROUP_PARK: usize = 1004;
+pub const GROUP_MENU: usize = 1005;
+pub const APP_TOGGLE: usize = 1006;

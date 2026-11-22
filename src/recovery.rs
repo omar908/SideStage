@@ -184,6 +184,9 @@ impl Session {
         (unsafe { WaitForSingleObject(self.recovered.0, 0) != WAIT_OBJECT_0 })
             && matches!(self.guard.try_wait(), Ok(None))
     }
+    pub fn track(&mut self, h: HWND) -> Result<(), String> {
+        self.apply_with_baseline(h, 0, false)
+    }
     pub fn apply(&mut self, h: HWND, mode: usize) -> Result<(), String> {
         self.apply_with_baseline(h, mode, false)
     }
@@ -233,6 +236,9 @@ impl Session {
             return Err("Guard intervened during journal write; no placement applied".into());
         }
         self.pulse();
+        if mode == 0 {
+            return Ok(());
+        }
         if from_minimize {
             platform::normalize_for_parking(h)
         } else {
@@ -250,7 +256,7 @@ impl Session {
         }
         Ok(saved)
     }
-    pub fn activate(
+    pub fn show(
         &mut self,
         target: u64,
         latest: Option<&crate::model::SavedWindow>,
@@ -265,6 +271,22 @@ impl Session {
         crate::model::before_minimize(&mut saved);
         self.pulse();
         platform::reveal(&saved)?;
+        Ok(())
+    }
+    pub fn focus(&mut self, target: u64) -> Result<(), String> {
+        if !self.healthy() {
+            return Err("Recovery guard unavailable".into());
+        }
+        self.managed(target)?;
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::*;
+            let h = platform::hwnd(target);
+            if IsIconic(h) != 0 {
+                ShowWindowAsync(h, SW_RESTORE);
+            } else if IsWindowVisible(h) == 0 {
+                ShowWindowAsync(h, SW_SHOWNA);
+            }
+        }
         // Windows can deny foreground activation; report it rather than claiming success.
         if unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(platform::hwnd(target))
