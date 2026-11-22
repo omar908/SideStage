@@ -312,3 +312,56 @@ mod sidebar_tests {
         );
     }
 }
+
+/// Physical-pixel flyout placement. Prefer beside the tile; shrink to the available side.
+pub fn flyout_bounds(anchor: Rect, work: Rect, preferred: (i32, i32), gap: i32) -> Rect {
+    let width = (work[2] - work[0]).max(1);
+    let height = (work[3] - work[1]).max(1);
+    let gap = gap.max(0);
+    let right_start = (anchor[2] + gap).max(work[0]).min(work[2]);
+    let left_end = (anchor[0] - gap).max(work[0]).min(work[2]);
+    let right = (work[2] - right_start).max(0);
+    let left = (left_end - work[0]).max(0);
+    let wanted = preferred.0.max(1).min(width);
+    let (x, w) = if right >= wanted || (right >= left && right > 0) {
+        (right_start, wanted.min(right))
+    } else if left > 0 {
+        let w = wanted.min(left);
+        (left_end - w, w)
+    } else {
+        (work[0], wanted)
+    };
+    let h = preferred.1.max(1).min(height);
+    let y = anchor[1].clamp(work[1], work[3] - h);
+    [x, y, x + w, y + h]
+}
+#[cfg(test)]
+mod flyout_tests {
+    use super::*;
+    #[test]
+    fn opens_beside_the_tile_and_clamps_near_the_bottom() {
+        let r = flyout_bounds([0, 700, 360, 850], [360, 0, 1920, 1040], (900, 640), 8);
+        assert_eq!(r, [368, 400, 1268, 1040]);
+    }
+    #[test]
+    fn chooses_left_when_right_is_full_and_handles_negative_monitor_origins() {
+        let r = flyout_bounds([-350, 0, 0, 150], [-1920, -200, 0, 880], (900, 640), 8);
+        assert_eq!(r, [-1258, 0, -358, 640]);
+    }
+    #[test]
+    fn shrinks_to_scaled_work_area_instead_of_running_off_screen() {
+        let r = flyout_bounds([0, 1100, 810, 1450], [810, 0, 2560, 1512], (2025, 1440), 18);
+        assert_eq!(r, [828, 72, 2560, 1512]);
+        assert_eq!(
+            flyout_bounds([-260, 60, -100, 160], [-100, 40, 300, 340], (900, 640), 8),
+            [-92, 40, 300, 340]
+        );
+    }
+    #[test]
+    fn remains_inside_work_area_when_no_side_has_room() {
+        assert_eq!(
+            flyout_bounds([0, 0, 300, 400], [0, 0, 300, 400], (900, 640), 8),
+            [0, 0, 300, 400]
+        );
+    }
+}

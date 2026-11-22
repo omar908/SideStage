@@ -423,6 +423,10 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
         }
         WM_DRAWITEM => {
             let d = &*(l as *const DRAWITEMSTRUCT);
+            if d.CtlType == ODT_LISTBOX {
+                paint_list_item(&s, d);
+                return Some(1);
+            }
             if d.CtlType != ODT_BUTTON {
                 return None;
             }
@@ -605,6 +609,63 @@ unsafe fn brush_color(brush: HBRUSH) -> COLORREF {
     );
     value.lbColor
 }
+/// Solid, alpha-correct rows for the native list on a compositor-backed flyout.
+unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
+    let mut dc = null_mut();
+    let buffer = BeginBufferedPaint(item.hDC, &item.rcItem, BPBF_TOPDOWNDIB, null(), &mut dc);
+    if buffer == 0 {
+        dc = item.hDC;
+    }
+    let selected = item.itemState & ODS_SELECTED != 0;
+    FillRect(dc, &item.rcItem, if selected { s.accent } else { s.panel });
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, if selected { s.selection } else { s.text });
+    let font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HFONT;
+    let previous = if font.is_null() {
+        null_mut()
+    } else {
+        SelectObject(dc, font)
+    };
+    if item.itemID != u32::MAX {
+        let count = SendMessageW(item.hwndItem, LB_GETTEXTLEN, item.itemID as usize, 0);
+        if (0..32768).contains(&count) {
+            let mut title = vec![0u16; count as usize + 1];
+            let len = SendMessageW(
+                item.hwndItem,
+                LB_GETTEXT,
+                item.itemID as usize,
+                title.as_mut_ptr() as isize,
+            );
+            if len >= 0 {
+                let inset =
+                    (8. * GetDpiForWindow(item.hwndItem).max(96) as f64 / 96.).round() as i32;
+                let mut rect = item.rcItem;
+                rect.left += inset;
+                rect.right -= inset;
+                DrawTextW(
+                    dc,
+                    title.as_ptr(),
+                    len as i32,
+                    &mut rect,
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+            }
+        }
+    }
+    if item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0 {
+        let mut rect = item.rcItem;
+        InflateRect(&mut rect, -2, -2);
+        DrawFocusRect(dc, &rect);
+    }
+    if !previous.is_null() {
+        SelectObject(dc, previous);
+    }
+    if buffer != 0 {
+        BufferedPaintSetAlpha(buffer, null(), 255);
+        EndBufferedPaint(buffer, 1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -587,6 +587,20 @@ impl App {
         }
         Ok(())
     }
+    unsafe fn overview_anchor(&self, key: &str) -> Option<Rect> {
+        let tile = self.tiles.iter().find(|t| t.key == key)?;
+        let v = self.viewport();
+        let top = tile.area[1].max(v[1]);
+        let bottom = tile.area[3].min(v[3]);
+        if bottom <= top {
+            return None;
+        }
+        let mut origin = POINT { x: 0, y: 0 };
+        ClientToScreen(self.window, &mut origin);
+        let mut panel = RECT::default();
+        GetWindowRect(self.window, &mut panel);
+        Some([panel.left, origin.y + top, panel.right, origin.y + bottom])
+    }
     pub(super) unsafe fn open_overview(&mut self, key: String) -> Result<(), String> {
         self.set_sidebar_hover(None);
         let name = self
@@ -597,21 +611,27 @@ impl App {
             .ok_or("App no longer exists")?;
         let members = self.app_members(&key);
         let monitors = self.app_monitors();
+        let anchor = self
+            .overview_anchor(&key)
+            .ok_or("Scroll the app tile into view before opening its overview")?;
         if self.overview.is_none() {
             self.overview = Some(crate::spatial::Window::new(self.window)?);
         }
         self.overview
             .as_ref()
             .unwrap()
-            .show(key, name, members, monitors, self.backend);
-        Ok(())
+            .show(key, name, members, monitors, self.backend, anchor)
     }
     pub(super) unsafe fn sync_overview(&self) {
         if let Some(w) = &self.overview {
             if w.visible() {
                 let key = w.key();
                 let members = self.app_members(&key);
-                w.update(members, self.app_monitors(), self.backend);
+                if let Some(anchor) = self.overview_anchor(&key) {
+                    w.update(members, self.app_monitors(), self.backend, anchor);
+                } else {
+                    w.hide();
+                }
             }
         }
     }

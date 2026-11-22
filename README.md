@@ -33,7 +33,7 @@ until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
 
 - **Click an app header/icon or empty tile space:** restore all its managed windows and focus its last-used member. Switching apps parks the previous shown managed set.
 - **Click an individual sidebar preview:** open only that window, leaving other shown windows alone and siblings parked. Hover outlines the visible preview and shows its title in the small top header; it does not raise/reorder previews or activate sources. Overlapping previews target the visible frontmost member; use the overview/list for fully covered windows.
-- **Right-click a tile:** open a larger modeless spatial overview of that app.
+- **Right-click a tile:** open a borderless spatial flyout beside that app tile. It fits the monitor work area, uses the other side when needed, and dismisses with Escape or a click outside. The window list, Spread, Open only, and Open app remain available.
 - **Hover a preview:** highlight/select it and bring that preview forward inside
   the overview only. The real window stays in place and does not gain focus.
 - **Click a preview / Open only:** restore just that window. **Open app** restores all app members and focuses the selected window.
@@ -62,7 +62,7 @@ code is retained as proof of concept, but those controls are hidden in this
 app-only iteration. The earlier view-only app sections are superseded by explicit
 click-to-restore-app behavior.
 
-The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Selecting a list row raises/highlights its preview without activating the source; arrow keys select rows, Enter opens only the selected window. The selected window icon and title appear below the overview. Right-click list rows for the same per-window actions as previews.
+The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Selecting a list row raises/highlights its preview without activating the source; arrow keys select rows, Enter opens only the selected window. The selected window title appears below the overview. The scrollable list is retained for fully overlapping or similar-looking windows; its rows use opaque rendering on the translucent flyout. Right-click list rows for the same per-window actions as previews.
 
 The spatial map uses saved on-screen bounds, never parked coordinates. Multiple
 monitor outlines and negative origins are supported by the geometry model;
@@ -92,7 +92,7 @@ the panel's source list and add these windows. Close them when finished.
 
 ## Finding and stopping the shell panel
 
-The sidebar is a topmost appbar/tool panel: no title bar, minimize/maximize/close buttons, taskbar button, or Alt+Tab entry. Resize its right edge to change width; the reserved work area follows it. The spatial overview and Diagnostics remain ordinary modeless windows for now.
+The sidebar is a topmost appbar/tool panel: no title bar, minimize/maximize/close buttons, taskbar button, or Alt+Tab entry. Resize its right edge to change width; the reserved work area follows it. The spatial overview is an anchored borderless flyout without a taskbar/Alt+Tab entry; Diagnostics remains an ordinary modeless window. The flyout follows a visible tile during layout changes and dismisses if its tile scrolls out of view.
 
 - **Menu / right-click blank space**: Pause/Resume, Diagnostics, Restore all and stop, or Restore all and exit.
 - **Ctrl+Alt+F11**: show/restore and focus the panel without restoring its sources.

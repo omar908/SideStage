@@ -28,17 +28,6 @@ const WINDOWS: usize = 306;
 struct Entry {
     data: Member,
     renderer: Option<Renderer>,
-    icon: OwnedIcon,
-}
-struct OwnedIcon(HICON);
-impl Drop for OwnedIcon {
-    fn drop(&mut self) {
-        unsafe {
-            if !self.0.is_null() {
-                DestroyIcon(self.0);
-            }
-        }
-    }
 }
 struct State {
     owner: HWND,
@@ -58,6 +47,7 @@ struct State {
     font: HFONT,
     dpi: u32,
     list_members: Vec<(u64, u64, String)>,
+    menu_open: bool,
 }
 pub struct Window {
     pub handle: HWND,
@@ -99,6 +89,7 @@ impl Window {
             font: null_mut(),
             dpi: 0,
             list_members: Vec::new(),
+            menu_open: false,
         }));
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -116,10 +107,10 @@ impl Window {
             .min(info.rcWork.bottom - info.rcWork.top - 24)
             .max(250);
         let handle = CreateWindowExW(
-            0,
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             class.as_ptr(),
             wide("App overview").as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            WS_POPUP | WS_CLIPCHILDREN,
             info.rcWork.left + 12,
             info.rcWork.top + 12,
             width,
@@ -141,7 +132,12 @@ impl Window {
             (
                 WINDOWS,
                 "",
-                LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32 | WS_VSCROLL | WS_BORDER,
+                LBS_NOTIFY as u32
+                    | LBS_NOINTEGRALHEIGHT as u32
+                    | LBS_OWNERDRAWFIXED as u32
+                    | LBS_HASSTRINGS as u32
+                    | WS_VSCROLL
+                    | WS_BORDER,
             ),
         ] {
             let class = match id {
@@ -199,7 +195,9 @@ impl Window {
         members: Vec<Member>,
         monitors: Vec<Rect>,
         backend: Backend,
-    ) {
+        anchor: Rect,
+    ) -> Result<(), String> {
+        self.place(anchor)?;
         {
             let mut s = self.state.borrow_mut();
             s.key = key;
@@ -208,6 +206,7 @@ impl Window {
             s.visible = true;
             s.hover = None;
             s.top = None;
+            s.menu_open = false;
             SetWindowTextW(
                 self.handle,
                 wide(&format!("{} — window overview", s.name)).as_ptr(),
@@ -231,11 +230,66 @@ impl Window {
             self.handle,
             WINDOWS as i32,
         ));
+        Ok(())
     }
-    pub unsafe fn update(&self, members: Vec<Member>, monitors: Vec<Rect>, backend: Backend) {
+    pub unsafe fn update(
+        &self,
+        members: Vec<Member>,
+        monitors: Vec<Rect>,
+        backend: Backend,
+        anchor: Rect,
+    ) {
+        if self.place(anchor).is_err() {
+            self.hide();
+            return;
+        }
         if let Ok(mut s) = self.state.try_borrow_mut() {
             s.update(self.handle, members, monitors, backend);
         }
+    }
+    unsafe fn place(&self, anchor: Rect) -> Result<(), String> {
+        let owner = self.state.borrow().owner;
+        let r = RECT {
+            left: anchor[0],
+            top: anchor[1],
+            right: anchor[2],
+            bottom: anchor[3],
+        };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+            return Err(platform::err("Read flyout monitor"));
+        }
+        let scale = GetDpiForWindow(owner).max(96) as f64 / 96.;
+        let bounds = spatial_model::flyout_bounds(
+            anchor,
+            [
+                info.rcWork.left,
+                info.rcWork.top,
+                info.rcWork.right,
+                info.rcWork.bottom,
+            ],
+            ((900. * scale).round() as i32, (640. * scale).round() as i32),
+            (8. * scale).round() as i32,
+        );
+        let mut current = RECT::default();
+        GetWindowRect(self.handle, &mut current);
+        if [current.left, current.top, current.right, current.bottom] != bounds
+            && SetWindowPos(
+                self.handle,
+                HWND_TOPMOST,
+                bounds[0],
+                bounds[1],
+                bounds[2] - bounds[0],
+                bounds[3] - bounds[1],
+                SWP_NOACTIVATE,
+            ) == 0
+        {
+            return Err(platform::err("Position app flyout"));
+        }
+        Ok(())
     }
     pub unsafe fn hide(&self) {
         hide(self.handle, &self.state);
@@ -299,14 +353,10 @@ impl State {
                     .iter()
                     .position(|e| e.data.handle == data.handle && e.data.token == data.token)
                     .map(|i| old.remove(i));
-                let (icon, renderer) = match previous {
-                    Some(Entry { icon, renderer, .. }) => {
-                        (icon, if changed_backend { None } else { renderer })
-                    }
-                    None => (
-                        OwnedIcon(crate::cards::copy_window_icon(platform::hwnd(data.handle))),
-                        None,
-                    ),
+                let renderer = if changed_backend {
+                    None
+                } else {
+                    previous.and_then(|e| e.renderer)
                 };
                 let renderer = if !data.ready {
                     None
@@ -319,11 +369,7 @@ impl State {
                         }
                     })
                 };
-                Entry {
-                    data,
-                    renderer,
-                    icon,
-                }
+                Entry { data, renderer }
             })
             .collect();
         if self
@@ -459,9 +505,9 @@ impl State {
         }
         MoveWindow(
             GetDlgItem(h, STATUS as i32),
-            self.px(52),
+            self.px(10),
             r.bottom - self.px(78),
-            (r.right - self.px(62)).max(20),
+            (r.right - self.px(20)).max(20),
             self.px(70),
             1,
         );
@@ -498,7 +544,9 @@ impl State {
             .collect::<Vec<_>>();
         rows.sort_by_key(|r| r.1);
         let list = GetDlgItem(h, WINDOWS as i32);
-        if rows != self.list_members {
+        SendMessageW(list, LB_SETITEMHEIGHT, 0, self.px(30) as isize);
+        if rows != self.list_members || SendMessageW(list, LB_GETCOUNT, 0, 0) != rows.len() as isize
+        {
             let scroll = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
             SendMessageW(list, WM_SETREDRAW, 0, 0);
             SendMessageW(list, LB_RESETCONTENT, 0, 0);
@@ -582,25 +630,6 @@ impl State {
         SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);
-        if let Some(entry) = self
-            .entries
-            .iter()
-            .find(|e| Some(e.data.handle) == self.selected)
-        {
-            if !entry.icon.0.is_null() {
-                DrawIconEx(
-                    dc,
-                    self.px(10),
-                    client.bottom - self.px(74),
-                    entry.icon.0,
-                    self.px(32),
-                    self.px(32),
-                    0,
-                    null_mut(),
-                    DI_NORMAL,
-                );
-            }
-        }
         let canvas = self.canvas(h);
         let saved = SaveDC(dc);
         IntersectClipRect(dc, canvas[0], canvas[1], canvas[2], canvas[3]);
@@ -672,6 +701,12 @@ impl State {
         }
         RestoreDC(dc, saved);
         paint.finish(&opaque);
+        RedrawWindow(
+            GetDlgItem(h, WINDOWS as i32),
+            null(),
+            null_mut(),
+            RDW_INVALIDATE | RDW_UPDATENOW,
+        );
     }
 }
 unsafe fn hide(h: HWND, state: &RefCell<State>) {
@@ -721,6 +756,16 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
     }
+    if msg == WM_ACTIVATE && w & 0xffff == WA_INACTIVE as usize {
+        let dismiss = (*ptr)
+            .try_borrow()
+            .map(|s| s.visible && !s.menu_open)
+            .unwrap_or(false);
+        if dismiss {
+            hide(h, &*ptr);
+        }
+        return 0;
+    }
     if msg == WM_CLOSE
         || (msg == WM_KEYDOWN && w == 27)
         || (msg == WM_COMMAND && matches!(w & 0xffff, CLOSE | 2))
@@ -744,16 +789,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         return 0;
     }
     if msg == WM_DPICHANGED {
-        let r = *(l as *const RECT);
-        SetWindowPos(
-            h,
-            null_mut(),
-            r.left,
-            r.top,
-            r.right - r.left,
-            r.bottom - r.top,
-            SWP_NOACTIVATE | SWP_NOZORDER,
-        );
+        // Geometry is owned by the tile anchor; refresh scaled controls here.
         if let Ok(mut s) = (*ptr).try_borrow_mut() {
             s.layout(h);
         }
@@ -829,10 +865,21 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     false,
                 ),
             ];
-            if let Ok(action) = crate::dialogs::popup(h, &items, point) {
+            if let Ok(mut s) = (*ptr).try_borrow_mut() {
+                s.menu_open = true;
+            }
+            let result = crate::dialogs::popup(h, &items, point);
+            if let Ok(mut s) = (*ptr).try_borrow_mut() {
+                s.menu_open = false;
+            }
+            if let Ok(action) = result {
                 if action != 0 {
                     send(h, &*ptr, action as usize, handle, token);
                 }
+            }
+            let foreground = GetForegroundWindow();
+            if foreground != h && IsChild(h, foreground) == 0 {
+                hide(h, &*ptr);
             }
         }
         return 0;
@@ -946,4 +993,95 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         return 0;
     }
     DefWindowProcW(h, msg, w, l)
+}
+
+/// Dismiss same-thread outside clicks even if the target does not take activation.
+/// Other applications dismiss through WM_ACTIVATE. Native member menus are exempt.
+pub unsafe fn dismiss_outside(h: HWND, message: &MSG) {
+    if h.is_null()
+        || !matches!(
+            message.message,
+            WM_LBUTTONDOWN
+                | WM_RBUTTONDOWN
+                | WM_MBUTTONDOWN
+                | WM_XBUTTONDOWN
+                | WM_NCLBUTTONDOWN
+                | WM_NCRBUTTONDOWN
+                | WM_NCMBUTTONDOWN
+                | WM_NCXBUTTONDOWN
+        )
+    {
+        return;
+    }
+    if message.hwnd == h || IsChild(h, message.hwnd) != 0 {
+        return;
+    }
+    let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
+    if !ptr.is_null() {
+        let dismiss = (*ptr)
+            .try_borrow()
+            .map(|s| s.visible && !s.menu_open)
+            .unwrap_or(false);
+        if dismiss {
+            hide(h, &*ptr);
+        }
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+    #[test]
+    fn hidden_flyout_keeps_titles_through_repeated_updates_and_rename() {
+        // Hidden window only: no activation, preview capture, or source window movement.
+        unsafe {
+            let window = Window::new(null_mut()).expect("create hidden flyout");
+            let members = vec![
+                Member {
+                    handle: 1,
+                    token: 1,
+                    title: "First window".into(),
+                    frame: [0, 0, 800, 600],
+                    focused: false,
+                    ready: true,
+                },
+                Member {
+                    handle: 2,
+                    token: 2,
+                    title: "Second window".into(),
+                    frame: [20, 20, 820, 620],
+                    focused: true,
+                    ready: true,
+                },
+            ];
+            let update = |rows: Vec<Member>| {
+                window.update(
+                    rows,
+                    vec![[0, 0, 1920, 1080]],
+                    Backend::Dwm,
+                    [0, 100, 360, 250],
+                )
+            };
+            update(members.clone());
+            let list = GetDlgItem(window.handle, WINDOWS as i32);
+            assert_eq!(SendMessageW(list, LB_GETCOUNT, 0, 0), 2);
+            let mut title = [0u16; 64];
+            let len = SendMessageW(list, LB_GETTEXT, 0, title.as_mut_ptr() as isize);
+            assert_eq!(
+                String::from_utf16_lossy(&title[..len as usize]),
+                "First window"
+            );
+            update(members.clone());
+            assert_eq!(SendMessageW(list, LB_GETCOUNT, 0, 0), 2);
+            let mut renamed = members;
+            renamed[0].title = "Renamed window".into();
+            update(renamed);
+            let len = SendMessageW(list, LB_GETTEXT, 0, title.as_mut_ptr() as isize);
+            assert_eq!(
+                String::from_utf16_lossy(&title[..len as usize]),
+                "Renamed window"
+            );
+            assert_eq!(IsWindowVisible(window.handle), 0);
+        }
+    }
 }

@@ -15,9 +15,8 @@ monitor arrangements; real multiple-monitor hardware is not yet validated.
 2. Click an app header/icon/empty tile background: all managed members restore, last-used member
    gets focus, previous shown managed app parks. Unmanaged windows stay alone.
    Minimize one member: only it parks; others remain shown. Check partial counts.
-3. Right-click a tile/header: larger spatial overview opens. Verify remembered
-   on-screen placement, not current off-screen parking coordinates. Open/close,
-   moving, or resizing the overview must not move/focus source windows.
+3. Right-click a tile/header: borderless spatial flyout opens beside the app tile. Verify remembered
+   on-screen placement, not current off-screen parking coordinates. Open/close or anchored repositioning must not move/focus source windows.
 4. Hover an exposed window: its preview comes forward/highlights and its title
    appears below. Fully covered members are reachable with Spread windows.
    Switching Spread/Actual layout changes only previews. Click a window: open only
@@ -50,7 +49,7 @@ is included in this iteration.
 
 ## Overview refinement checks
 
-- Select fully overlapping windows from the title list. Each selection highlights/raises only its preview; no real window activates. Titles and icons match the selection.
+- Select fully overlapping windows from the title list. Each selection highlights/raises only its preview; no real window activates. The selected title matches the selection.
 - Use arrow keys in the list, then Enter or Open only. Only the selected window opens; Open app restores all app members.
 - Right-click a list row and verify Open only, Park, and Remove target that row, including an unselected row.
 - Resize below 700 logical pixels: the list moves below the desktop. Test high DPI, long titles, scrolling many members, closing members while open, and switching backend.

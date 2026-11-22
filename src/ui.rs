@@ -2263,6 +2263,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 .as_ref()
                 .map(|w| w.handle)
                 .unwrap_or(null_mut());
+            crate::spatial::dismiss_outside(overview, &msg);
             if (overview.is_null()
                 || IsWindowVisible(overview) == 0
                 || IsDialogMessageW(overview, &msg) == 0)
