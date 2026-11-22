@@ -14,6 +14,8 @@ pub struct SavedWindow {
     pub normal: [i32; 4],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal_screen: Option<[i32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<[i32; 4]>,
 }
 
 #[derive(Default, Debug, Serialize, Deserialize)]
@@ -87,6 +89,7 @@ mod tests {
             max: [0; 2],
             normal: [0, 0, 800, 600],
             normal_screen: None,
+            frame: None,
         };
         let mut journal = Journal::fresh();
         journal.windows.push(entry);
@@ -171,6 +174,7 @@ mod working_placement_tests {
             max: [0; 2],
             normal: [10, 20, 810, 620],
             normal_screen: None,
+            frame: None,
         };
         let mut latest = original.clone();
         latest.normal = [100, 200, 1100, 900];
@@ -217,6 +221,7 @@ mod list_tests {
             max: [0; 2],
             normal: [0, 0, 800, 600],
             normal_screen: None,
+            frame: None,
         };
         let mut journal = Journal::fresh();
         journal.windows = vec![entry; MAX_MANAGED];
@@ -249,6 +254,7 @@ mod minimize_tests {
             max: [0; 2],
             normal: [10, 20, 810, 620],
             normal_screen: Some([370, 20, 1170, 620]),
+            frame: None,
         };
         before_minimize(&mut saved);
         assert_eq!(saved.show, 3);
@@ -260,5 +266,39 @@ mod minimize_tests {
         saved.show = 3;
         before_minimize(&mut saved);
         assert_eq!(saved.show, 3);
+    }
+}
+
+/// Normal/snap geometry comes from the displayed frame, while maximization keeps
+/// its separate restore rectangle so unmaximizing later still works normally.
+pub fn restoration_screen(saved: &SavedWindow) -> Option<[i32; 4]> {
+    if saved.show == 3 {
+        saved.normal_screen
+    } else {
+        saved.frame.or(saved.normal_screen)
+    }
+}
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    #[test]
+    fn snap_frame_and_maximized_restore_rectangle_are_independent() {
+        let mut saved = SavedWindow {
+            hwnd: 1,
+            pid: 2,
+            process_created: 3,
+            property: "StageManagerPrototype.test".into(),
+            flags: 0,
+            show: 1,
+            min: [0; 2],
+            max: [0; 2],
+            normal: [50, 50, 850, 650],
+            normal_screen: Some([50, 50, 850, 650]),
+            frame: Some([960, 0, 1920, 1080]),
+        };
+        assert_eq!(restoration_screen(&saved), saved.frame);
+        saved.show = 3;
+        assert_eq!(restoration_screen(&saved), saved.normal_screen);
+        assert_eq!(saved.frame, Some([960, 0, 1920, 1080]));
     }
 }

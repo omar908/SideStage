@@ -27,4 +27,4 @@ No desktop automation has been run. Use disposable windows first.
 9. Check WGC/collapse/scroll: only visible previews capture, as before. Test group
    failure rollback using disposable unresponsive sources when convenient.
 
-Parking dimensions are unchanged: maximized sources use normal restored size.
+Full-size parking now requests displayed outer dimensions; see FULL-SIZE-PARKING.md.

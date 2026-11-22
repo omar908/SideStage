@@ -102,9 +102,12 @@ system and unsupported windows are not silently collected. Source identity/state
 is rechecked after review; partial enrollment errors are reported.
 
 Menus/prompts keep recovery timers running. Crash records stay per-window;
-normal removal/stop/exit remembers every shown member's latest layout. Maximized
-sources still use restored dimensions while parked; full-size parking is deferred.
-See [manual grouping checks](tests/liveness/GROUPING.md).
+normal removal/stop/exit remembers every shown member's latest layout. Parking now requests the saved displayed outer dimensions, including maximized
+and edge-snapped/stretched frames. Native maximized restore rectangles remain
+separate, and normal/snap restoration uses saved on-screen bounds. Windows snap
+layout/group metadata is not recreated.
+See [manual grouping checks](tests/liveness/GROUPING.md) and
+[full-size parking checks](tests/liveness/FULL-SIZE-PARKING.md).
 
 For recognizable, changing source windows, run this in another terminal:
 
@@ -296,7 +299,8 @@ No release publishing, autostart, or installer has been added.
 - `ui/group_actions`: group commands and validated workspace enrollment.
 - `parking`: asynchronous minimize-enrollment readiness and timeout policy.
 - `dock`: Shell appbar work-area reservation and cleanup.
-- `minimize`: out-of-context minimize-event notifications.
+- `minimize`: out-of-context minimize/geometry notifications.
+- `geometry`: bounded pre-minimize outer bounds, matched by process identity.
 - `capture`: worker-owned WinRT/D3D11 capture and bounded frame cache.
 - `preview`: selectable DWM/WGC rendering.
 - `ui`: native sidebar orchestration and preview panel, replaceable later.
@@ -308,3 +312,24 @@ No release publishing, autostart, or installer has been added.
 
 MIT licensed. A separate project from Clippy-board; no code or settings in that
 application are changed by this prototype.
+
+## Full-size parking
+
+Displayed outer bounds are saved separately from Windows normal restore bounds.
+Parking unmaximizes the source as needed but requests its full saved width/height
+off-screen; activation can re-maximize it. Normal and snapped/stretched sources
+return to their displayed rectangle rather than an older unsnapped restore size.
+This preserves geometry, not Windows snap-layout membership or snap-assist state.
+
+While minimize enrollment is enabled, native foreground, move/size, and top-level
+location events retain up to 512 recent eligible on-screen frames. This captures
+pre-minimize dimensions that are no longer available from minimized icon bounds.
+History contains positions/state and process identity only, no titles or pixels.
+Create/destroy notifications clear reused handles; observations are checked against
+the journaled process identity before use. Missing history falls back to available
+restore geometry. Existing journals without the new frame field remain readable.
+
+Diagnostics shows actual versus saved outer size for the selected source. These
+are outer pixels; restored versus maximized chrome/client space can differ. App
+constraints or DPI transitions can adjust requested dimensions, so native results
+need manual validation. Group behavior is unchanged by this sizing change.

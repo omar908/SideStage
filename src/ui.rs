@@ -767,7 +767,32 @@ impl App {
                 .get(self.selected)
                 .map(|p| format!("{}\n{}", self.notice, p.thumbnail.status()))
                 .unwrap_or_else(|| self.notice.clone());
-            d.update(&self.metrics, &status, &selected);
+            let geometry = self
+                .previews
+                .get(self.selected)
+                .and_then(|p| {
+                    let mut r = RECT::default();
+                    if GetWindowRect(platform::hwnd(p.source.handle), &mut r) == 0 {
+                        return None;
+                    }
+                    let saved = p.latest_placement.as_ref().and_then(|w| w.frame);
+                    Some(match saved {
+                        Some(s) => format!(
+                            "\nOuter size: {}×{}; saved: {}×{}",
+                            r.right - r.left,
+                            r.bottom - r.top,
+                            s[2] - s[0],
+                            s[3] - s[1]
+                        ),
+                        None => format!(
+                            "\nOuter size: {}×{}; saved: unavailable",
+                            r.right - r.left,
+                            r.bottom - r.top
+                        ),
+                    })
+                })
+                .unwrap_or_default();
+            d.update(&format!("{}{geometry}", self.metrics), &status, &selected);
         }
     }
     unsafe fn place_dock(&mut self) -> Result<(), String> {
@@ -828,9 +853,13 @@ impl App {
             self.dock = Some(crate::dock::Dock::new(self.window)?);
             self.place_dock()?;
         }
+        let observed = self
+            .watch
+            .as_ref()
+            .and_then(|w| w.geometry(platform::hwnd(c.handle)));
         let moved = if from_minimize {
             self.session
-                .begin_minimized_parking(platform::hwnd(c.handle))
+                .begin_minimized_parking(platform::hwnd(c.handle), observed.as_ref())
         } else {
             self.session.apply(platform::hwnd(c.handle), 1)
         };
@@ -912,7 +941,9 @@ impl App {
                 match step {
                     crate::parking::Step::Wait => {}
                     crate::parking::Step::Park => {
-                        self.session.apply(platform::hwnd(handle), 1)?;
+                        let latest = self.previews[i].latest_placement.clone();
+                        self.session
+                            .park_with_layout(platform::hwnd(handle), latest.as_ref())?;
                         self.previews[i].state = "Parking".into();
                         refresh = true;
                     }
@@ -974,9 +1005,19 @@ impl App {
                     match self.session.managed(handle) {
                         Err(e) => Err(e),
                         Ok(original) => {
+                            let observed = self.watch.as_ref().and_then(|w| w.geometry(h));
                             if self.previews[index].presented {
                                 match platform::snapshot(h, &original.property) {
                                     Ok(mut latest) => {
+                                        if let Some(o) = &observed {
+                                            o.apply_to(&mut latest);
+                                        }
+                                        if latest.frame.is_none() {
+                                            latest.frame = self.previews[index]
+                                                .latest_placement
+                                                .as_ref()
+                                                .and_then(|w| w.frame);
+                                        }
                                         crate::model::before_minimize(&mut latest);
                                         self.previews[index].latest_placement = Some(latest);
                                     }
@@ -986,7 +1027,7 @@ impl App {
                                     }
                                 }
                             }
-                            let result = self.session.begin_minimized_parking(h);
+                            let result = self.session.begin_minimized_parking(h, observed.as_ref());
                             if result.is_ok() {
                                 self.previews[index].presented = false;
                                 self.previews[index].parking = Some(PendingParking::new());
@@ -1187,7 +1228,10 @@ impl App {
                         crate::model::before_minimize(&mut latest);
                         p.latest_placement = Some(latest);
                         p.parking = None;
-                        session.apply(platform::hwnd(handle), 1)?;
+                        session.park_with_layout(
+                            platform::hwnd(handle),
+                            p.latest_placement.as_ref(),
+                        )?;
                         p.state = "Parked".into();
                     }
                     crate::sidebar::Action::Show => {

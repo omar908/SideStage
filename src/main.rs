@@ -12,6 +12,8 @@ mod diagnostics;
 mod dialogs;
 #[cfg(windows)]
 mod dock;
+#[cfg(windows)]
+mod geometry;
 mod groups;
 #[cfg(windows)]
 mod minimize;

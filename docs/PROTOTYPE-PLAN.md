@@ -275,3 +275,18 @@ group creation remains tedious and is a proof of concept; app-based organization
 is the recommended next UX refinement. A reported edge-resize/snap layout mismatch
 and full-size parked rendering need separate geometry work. No native snap-state
 preservation or full-size parking guarantee is claimed by this grouping commit.
+
+## Full-size parking and displayed-frame restoration (manual validation pending)
+
+After grouping acceptance, geometry work separates displayed outer frames from
+Windows normal restore rectangles. Normal/snap restoration uses displayed bounds;
+maximization retains its native normal rectangle. Parking requests displayed width
+and height, including pre-minimize geometry cached from native window events.
+History is bounded to 512 entries, excludes off-screen/icon bounds, and checks
+process identity. Create/destroy events retire old observations. Missing history
+fallback and app/DPI constraints remain limitations. Native snap-layout membership
+is not restored. See [manual checks](../tests/liveness/FULL-SIZE-PARKING.md).
+
+Twenty-one unit tests, including displayed-vs-normal frame selection and cached
+identity matching, passed before manual testing. App-based organization remains
+the recommended next UX refinement; custom group creation stays proof-of-concept.

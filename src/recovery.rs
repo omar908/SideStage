@@ -185,19 +185,24 @@ impl Session {
             && matches!(self.guard.try_wait(), Ok(None))
     }
     pub fn track(&mut self, h: HWND) -> Result<(), String> {
-        self.apply_with_baseline(h, 0, false)
+        self.apply_with_baseline(h, 0, false, None)
     }
     pub fn apply(&mut self, h: HWND, mode: usize) -> Result<(), String> {
-        self.apply_with_baseline(h, mode, false)
+        self.apply_with_baseline(h, mode, false, None)
     }
-    pub fn begin_minimized_parking(&mut self, h: HWND) -> Result<(), String> {
-        self.apply_with_baseline(h, 1, true)
+    pub fn begin_minimized_parking(
+        &mut self,
+        h: HWND,
+        observed: Option<&crate::geometry::Observation>,
+    ) -> Result<(), String> {
+        self.apply_with_baseline(h, 1, true, observed)
     }
     fn apply_with_baseline(
         &mut self,
         h: HWND,
         mode: usize,
         from_minimize: bool,
+        observed: Option<&crate::geometry::Observation>,
     ) -> Result<(), String> {
         if !self.healthy() {
             return Err("Recovery guard intervened or stopped. Restart the prototype before moving windows.".into());
@@ -219,6 +224,9 @@ impl Session {
             }
             let mut saved = platform::snapshot(h, &self.property)?;
             if from_minimize {
+                if let Some(o) = observed {
+                    o.apply_to(&mut saved);
+                }
                 crate::model::before_minimize(&mut saved);
             }
             journal.windows.push(saved.clone());
@@ -244,6 +252,17 @@ impl Session {
         } else {
             platform::change(h, mode)
         }
+    }
+    pub fn park_with_layout(
+        &mut self,
+        h: HWND,
+        latest: Option<&crate::model::SavedWindow>,
+    ) -> Result<(), String> {
+        self.apply_with_baseline(h, 0, false, None)?;
+        let original = self.managed(h as usize as u64)?;
+        let desired = crate::model::working_placement(&original, latest)?;
+        self.pulse();
+        platform::park_at_size(h, desired.frame)
     }
     pub fn managed(&self, target: u64) -> Result<crate::model::SavedWindow, String> {
         let saved = load(&self.path)?

@@ -135,9 +135,9 @@ impl State {
             (RESTORE, px(16) + half, 134, half, 28),
             (REMOVE, px(10), 170, w, 28),
             (MONITOR, px(10), 206, w, 180),
-            (DIAG_METRICS, px(10), 244, w, 48),
-            (DIAG_STATUS, px(10), 300, w, 58),
-            (DIAG_HELP, px(10), 370, w, 62),
+            (DIAG_METRICS, px(10), 244, w, 60),
+            (DIAG_STATUS, px(10), 312, w, 58),
+            (DIAG_HELP, px(10), 382, w, 62),
         ] {
             MoveWindow(GetDlgItem(h, id as i32), x, px(y), width, px(height), 1);
         }

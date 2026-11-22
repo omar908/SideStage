@@ -192,6 +192,16 @@ pub fn snapshot(h: HWND, property: &str) -> Result<SavedWindow, String> {
             "Cannot mark window (elevated/protected apps are unsupported)",
         ));
     }
+    let frame = if unsafe { IsIconic(h) } == 0 {
+        let mut bounds = RECT::default();
+        if unsafe { GetWindowRect(h, &mut bounds) } != 0 {
+            Some([bounds.left, bounds.top, bounds.right, bounds.bottom])
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let r = placement.rcNormalPosition;
     Ok(SavedWindow {
         hwnd: h as u64,
@@ -203,6 +213,7 @@ pub fn snapshot(h: HWND, property: &str) -> Result<SavedWindow, String> {
         min: [placement.ptMinPosition.x, placement.ptMinPosition.y],
         max: [placement.ptMaxPosition.x, placement.ptMaxPosition.y],
         normal: [r.left, r.top, r.right, r.bottom],
+        frame,
         normal_screen: Some([
             r.left + offset[0],
             r.top + offset[1],
@@ -245,7 +256,7 @@ pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
         return Err("Managed source closed or changed identity".into());
     }
     let h = hwnd(saved.hwnd);
-    let r = if let Some(screen) = saved.normal_screen {
+    let r = if let Some(screen) = crate::model::restoration_screen(saved) {
         let rect = RECT {
             left: screen[0],
             top: screen[1],
@@ -320,52 +331,61 @@ pub fn parking_observation(h: HWND) -> Result<(bool, bool, [i32; 4]), String> {
         Ok((normal, offscreen, [r.left, r.top, r.right, r.bottom]))
     }
 }
+/// Preserve the requested displayed outer size, including maximized/snap frames.
+pub fn park_at_size(h: HWND, desired: Option<[i32; 4]>) -> Result<(), String> {
+    unsafe {
+        let mut current = RECT::default();
+        if GetWindowRect(h, &mut current) == 0 {
+            return Err(err("Read parking bounds"));
+        }
+        let mut frame =
+            desired.unwrap_or([current.left, current.top, current.right, current.bottom]);
+        if IsIconic(h) != 0 && desired.is_none() {
+            let mut p = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            if GetWindowPlacement(h, &mut p) == 0 {
+                return Err(err("Read restored parking bounds"));
+            }
+            let offset = work_offset(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST))?;
+            frame = [
+                p.rcNormalPosition.left + offset[0],
+                p.rcNormalPosition.top + offset[1],
+                p.rcNormalPosition.right + offset[0],
+                p.rcNormalPosition.bottom + offset[1],
+            ];
+        }
+        if IsZoomed(h) != 0 || IsIconic(h) != 0 || IsWindowVisible(h) == 0 {
+            normalize_for_parking(h)?;
+        }
+        let width = frame[2].saturating_sub(frame[0]);
+        let height = frame[3].saturating_sub(frame[1]);
+        if width <= 0 || height <= 0 {
+            return Err("Cannot park invalid window dimensions".into());
+        }
+        let x = GetSystemMetrics(SM_XVIRTUALSCREEN)
+            .saturating_sub(width)
+            .saturating_sub(100);
+        if SetWindowPos(
+            h,
+            null_mut(),
+            x,
+            frame[1],
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
+        ) == 0
+        {
+            return Err(err("Park at displayed size"));
+        }
+    }
+    Ok(())
+}
 pub fn change(h: HWND, mode: usize) -> Result<(), String> {
     unsafe {
         match mode {
-            1 => {
-                let mut r = RECT::default();
-                if GetWindowRect(h, &mut r) == 0 {
-                    return Err(err("Read window bounds"));
-                }
-                if IsZoomed(h) != 0 || IsIconic(h) != 0 || IsWindowVisible(h) == 0 {
-                    let mut placement = WINDOWPLACEMENT {
-                        length: size_of::<WINDOWPLACEMENT>() as u32,
-                        ..Default::default()
-                    };
-                    if GetWindowPlacement(h, &mut placement) == 0 {
-                        return Err(err("Read normal placement"));
-                    }
-                    placement.showCmd = SW_SHOWNOACTIVATE as u32;
-                    placement.flags = WPF_ASYNCWINDOWPLACEMENT;
-                    if SetWindowPlacement(h, &placement) == 0 {
-                        return Err(err("Restore before parking"));
-                    }
-                    // Queued placement and move target the same window thread. Use normal
-                    // dimensions because an asynchronous restore may not have completed yet.
-                    r.right = r.left
-                        + (placement.rcNormalPosition.right - placement.rcNormalPosition.left)
-                            .max(1);
-                    r.bottom = r.top
-                        + (placement.rcNormalPosition.bottom - placement.rcNormalPosition.top)
-                            .max(1);
-                }
-                let x = GetSystemMetrics(SM_XVIRTUALSCREEN)
-                    .saturating_sub(r.right - r.left)
-                    .saturating_sub(100);
-                if SetWindowPos(
-                    h,
-                    null_mut(),
-                    x,
-                    r.top,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
-                ) == 0
-                {
-                    return Err(err("Move aside"));
-                }
-            }
+            1 => return park_at_size(h, None),
             2 => {
                 if ShowWindowAsync(h, SW_MINIMIZE) == 0 {
                     return Err(err("Minimize"));
