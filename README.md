@@ -62,7 +62,7 @@ code is retained as proof of concept, but those controls are hidden in this
 app-only iteration. The earlier view-only app sections are superseded by explicit
 click-to-restore-app behavior.
 
-The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Selecting a list row raises/highlights its preview without activating the source; arrow keys select rows, Enter opens only the selected window. The selected window title appears below the overview. The scrollable list is retained for fully overlapping or similar-looking windows; its rows use opaque rendering on the translucent flyout. Right-click list rows for the same per-window actions as previews.
+The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Click a name to open only that window, matching a preview click. Arrow keys select/highlight without activation; Enter opens only the selected window. **Hide list / Show list** replaces the redundant Close button; Escape and click-outside still dismiss. Hiding the list expands the preview into its space, and this choice is remembered for the current run. The selected window title appears below the overview. The scrollable list is retained for fully overlapping or similar-looking windows; its rows use opaque rendering on the translucent flyout. Right-click list rows for the same per-window actions as previews.
 
 The spatial map uses saved on-screen bounds, never parked coordinates. Multiple
 monitor outlines and negative origins are supported by the geometry model;

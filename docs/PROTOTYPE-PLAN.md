@@ -370,10 +370,20 @@ Hit-testing respects tile/canvas/viewport clipping and front-to-back draw order.
 
 Manual acceptance: the user tested individual sidebar preview clicks and hover behavior and reported that everything works. All 34 automated tests, Clippy with warnings denied, formatting, and the release build passed.
 
-## Anchored spatial flyout (core flow manually accepted; list paint fix pending confirmation)
+## Anchored spatial flyout (manual acceptance passed)
 
 The app overview is now a borderless, owned topmost tool window positioned beside the app tile. Physical-pixel placement prefers the right side, uses the left when that fits better, reduces its dimensions to available space, and clamps to the selected monitor work area. Existing narrow-width layout/list/action behavior remains. It follows visible tile geometry on sidebar updates and hides when its anchor leaves the viewport. Four placement tests cover screen edges, negative origins, 225%-style sizes, constrained work areas, and the no-side-space fallback.
 
 Escape/Close hide the flyout. Native deactivation handles clicks into other applications; message routing also dismisses clicks outside within this process without consuming the click. Child controls/list clicks are exempt. Per-window native context menus suppress deactivation dismissal while tracking and recheck foreground after closing, preserving token-checked actions. Hiding releases preview renderers; no source movement/restoration or global mouse hook is added. Diagnostics retains its normal window. Native acceptance is pending; see tests/liveness/OVERVIEW-FLYOUT.md.
 
 The user tested the flyout flow successfully, but reported that the window-title list appeared blank and the bottom icon was unclear. The list is retained for overlapping/similar windows; its data population and rename lifecycle pass a hidden-window regression test. Rows now paint explicitly with opaque alpha and redraw after parent buffering. The redundant footer icon and its cached icon resources are removed; the selected title/actions remain. Core flyout manual acceptance is recorded; the new visual list fix awaits confirmation.
+
+The user confirmed the window-list rendering fix works.
+
+## Collapsible list and direct row activation (manual acceptance passed)
+
+Hide list / Show list replaces the redundant Close button; Escape and outside-click dismissal remain. Hiding the list returns the side column (wide layout) or lower list region (narrow layout) to the spatial canvas. List visibility persists during the process lifetime, with no new disk settings. Native WM_SETREDRAW can restore child visibility, so collapse is reapplied after title updates; hidden list surfaces are also excluded from background painting. Keyboard focus uses Open only when the list is hidden.
+
+Clicking a name opens only that member through the existing token-checked action path. A native list subclass snapshots handle/token at press and checks the same actual row at release, after native capture/selection handling. Blank space, scroll-bar interaction, canceled/dragged presses, and right-click menus do not trigger opening. Keyboard arrows still select without activation, preserving Open app/Enter workflows. Hidden-window regressions cover reclaimed canvas space, collapsed rename updates, and real row bounds. Native click/keyboard/visual acceptance remains pending.
+
+Manual acceptance: the user tested the collapsible list and single-click window names and reported that everything works. All 41 tests, Clippy with warnings denied, formatting, and the release build passed. Hover-to-highlight names and further background transparency are the next proposed UX refinements, not included in this commit.

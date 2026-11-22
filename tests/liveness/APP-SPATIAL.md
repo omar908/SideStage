@@ -49,7 +49,7 @@ is included in this iteration.
 
 ## Overview refinement checks
 
-- Select fully overlapping windows from the title list. Each selection highlights/raises only its preview; no real window activates. The selected title matches the selection.
+- Use arrow keys to select fully overlapping windows from the title list. Each selection highlights/raises only its preview; no real window activates. The selected title matches the selection.
 - Use arrow keys in the list, then Enter or Open only. Only the selected window opens; Open app restores all app members.
 - Right-click a list row and verify Open only, Park, and Remove target that row, including an unselected row.
 - Resize below 700 logical pixels: the list moves below the desktop. Test high DPI, long titles, scrolling many members, closing members while open, and switching backend.

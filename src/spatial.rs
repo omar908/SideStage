@@ -12,7 +12,12 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::{LibraryLoader::GetModuleHandleW, SystemServices::SS_NOPREFIX},
-    UI::{HiDpi::*, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
+    UI::{
+        HiDpi::*,
+        Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::*,
+    },
 };
 pub const ACTION: u32 = WM_APP + 5;
 pub const OPEN_APP: usize = 1;
@@ -25,6 +30,7 @@ const ONLY: usize = 303;
 const CLOSE: usize = 304;
 const STATUS: usize = 305;
 const WINDOWS: usize = 306;
+const LIST_TOGGLE: usize = 307;
 struct Entry {
     data: Member,
     renderer: Option<Renderer>,
@@ -48,6 +54,8 @@ struct State {
     dpi: u32,
     list_members: Vec<(u64, u64, String)>,
     menu_open: bool,
+    list_visible: bool,
+    list_press: Option<(u64, u64)>,
 }
 pub struct Window {
     pub handle: HWND,
@@ -90,6 +98,8 @@ impl Window {
             dpi: 0,
             list_members: Vec::new(),
             menu_open: false,
+            list_visible: true,
+            list_press: None,
         }));
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -127,7 +137,7 @@ impl Window {
             (SPREAD, "Spread windows", BS_PUSHBUTTON as u32),
             (ONLY, "Open only this window", BS_DEFPUSHBUTTON as u32),
             (OPEN, "Open app", BS_PUSHBUTTON as u32),
-            (CLOSE, "Close", BS_PUSHBUTTON as u32),
+            (LIST_TOGGLE, "Hide list", BS_PUSHBUTTON as u32),
             (STATUS, "", SS_NOPREFIX),
             (
                 WINDOWS,
@@ -169,6 +179,16 @@ impl Window {
                 DestroyWindow(handle);
                 return Err(platform::err("Create overview control"));
             }
+        }
+        if SetWindowSubclass(
+            GetDlgItem(handle, WINDOWS as i32),
+            Some(list_procedure),
+            WINDOWS,
+            handle as usize,
+        ) == 0
+        {
+            DestroyWindow(handle);
+            return Err(platform::err("Bind overview list clicks"));
         }
         let result = Self { handle, state };
         result.state.borrow_mut().visuals.attach(handle);
@@ -226,10 +246,12 @@ impl Window {
             },
         );
         SetForegroundWindow(self.handle);
-        windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(GetDlgItem(
-            self.handle,
-            WINDOWS as i32,
-        ));
+        let focus = if self.state.borrow().list_visible {
+            WINDOWS
+        } else {
+            ONLY
+        };
+        SetFocus(GetDlgItem(self.handle, focus as i32));
         Ok(())
     }
     pub unsafe fn update(
@@ -317,12 +339,17 @@ impl State {
         [
             self.px(10),
             self.px(if r.right < self.px(560) { 88 } else { 52 }),
-            if r.right >= self.px(700) {
+            if self.list_visible && r.right >= self.px(700) {
                 r.right - self.px(270)
             } else {
                 r.right - self.px(10)
             },
-            r.bottom - self.px(if r.right >= self.px(700) { 90 } else { 210 }),
+            r.bottom
+                - self.px(if !self.list_visible || r.right >= self.px(700) {
+                    90
+                } else {
+                    210
+                }),
         ]
     }
     unsafe fn update(
@@ -440,7 +467,7 @@ impl State {
                 0,
                 wide("Segoe UI").as_ptr(),
             );
-            for id in [SPREAD, OPEN, ONLY, CLOSE, STATUS, WINDOWS] {
+            for id in [SPREAD, OPEN, ONLY, LIST_TOGGLE, STATUS, WINDOWS] {
                 SendMessageW(GetDlgItem(h, id as i32), WM_SETFONT, font as usize, 1);
             }
             if !self.font.is_null() {
@@ -452,7 +479,7 @@ impl State {
             let width = ((r.right - self.px(26)) / 2).max(20);
             for (id, x, y) in [
                 (SPREAD, self.px(10), 10),
-                (CLOSE, self.px(16) + width, 10),
+                (LIST_TOGGLE, self.px(16) + width, 10),
                 (ONLY, self.px(10), 48),
                 (OPEN, self.px(16) + width, 48),
             ] {
@@ -482,10 +509,10 @@ impl State {
                 );
             }
             MoveWindow(
-                GetDlgItem(h, CLOSE as i32),
-                r.right - self.px(90),
+                GetDlgItem(h, LIST_TOGGLE as i32),
+                r.right - self.px(120),
                 self.px(10),
-                self.px(80),
+                self.px(110),
                 self.px(28),
                 1,
             );
@@ -567,6 +594,21 @@ impl State {
         if SendMessageW(list, LB_GETCURSEL, 0, 0) != row {
             SendMessageW(list, LB_SETCURSEL, row as usize, 0);
         }
+        // WM_SETREDRAW(TRUE) can restore WS_VISIBLE; reapply collapse after data updates.
+        let wants_visible = self.list_visible;
+        let is_visible = GetWindowLongPtrW(list, GWL_STYLE) as u32 & WS_VISIBLE != 0;
+        if wants_visible != is_visible {
+            ShowWindow(list, if wants_visible { SW_SHOWNA } else { SW_HIDE });
+        }
+        SetWindowTextW(
+            GetDlgItem(h, LIST_TOGGLE as i32),
+            wide(if wants_visible {
+                "Hide list"
+            } else {
+                "Show list"
+            })
+            .as_ptr(),
+        );
         let members = self
             .entries
             .iter()
@@ -594,7 +636,7 @@ impl State {
             .find(|e| Some(e.data.handle) == self.selected)
             .map(|e| e.data.title.as_str())
             .unwrap_or("No managed windows in this app");
-        SetWindowTextW(GetDlgItem(h,STATUS as i32),wide(&format!("{title}\n{} — selected window\nOpen only opens this window. Open app restores all.", self.name)).as_ptr());
+        SetWindowTextW(GetDlgItem(h,STATUS as i32),wide(&format!("{title}\n{} — selected window\nClick a name or preview to open only. Open app restores all.", self.name)).as_ptr());
         if self.backend == Backend::Wgc && self.visible {
             SetTimer(h, 1, 100, None);
         } else {
@@ -617,7 +659,10 @@ impl State {
         paint.opaque(footer, self.visuals.panel());
         opaque.push(footer);
         // Keep native child controls on solid islands, including their surrounding padding.
-        for id in [SPREAD, OPEN, ONLY, CLOSE, STATUS, WINDOWS] {
+        for id in [SPREAD, OPEN, ONLY, LIST_TOGGLE, STATUS, WINDOWS] {
+            if id == WINDOWS && !self.list_visible {
+                continue;
+            }
             let mut r = RECT::default();
             GetWindowRect(GetDlgItem(h, id as i32), &mut r);
             let mut origin = POINT { x: 0, y: 0 };
@@ -701,17 +746,20 @@ impl State {
         }
         RestoreDC(dc, saved);
         paint.finish(&opaque);
-        RedrawWindow(
-            GetDlgItem(h, WINDOWS as i32),
-            null(),
-            null_mut(),
-            RDW_INVALIDATE | RDW_UPDATENOW,
-        );
+        if self.list_visible {
+            RedrawWindow(
+                GetDlgItem(h, WINDOWS as i32),
+                null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_UPDATENOW,
+            );
+        }
     }
 }
 unsafe fn hide(h: HWND, state: &RefCell<State>) {
     if let Ok(mut s) = state.try_borrow_mut() {
         s.visible = false;
+        s.list_press = None;
         for e in &mut s.entries {
             e.renderer = None;
         }
@@ -954,6 +1002,21 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                         action = Some((OPEN_ONLY, e.data.handle, e.data.token));
                     }
                 }
+                LIST_TOGGLE => {
+                    if (w >> 16) as u32 == BN_CLICKED {
+                        s.list_visible = !s.list_visible;
+                        s.list_press = None;
+                        let list = GetDlgItem(h, WINDOWS as i32);
+                        if !s.list_visible && GetFocus() == list {
+                            SetFocus(GetDlgItem(h, LIST_TOGGLE as i32));
+                        }
+                        s.layout(h);
+                        if s.list_visible {
+                            SetFocus(list);
+                        }
+                    }
+                    return 0;
+                }
                 SPREAD => {
                     s.spread = !s.spread;
                     SetWindowTextW(
@@ -1028,9 +1091,171 @@ pub unsafe fn dismiss_outside(h: HWND, message: &MSG) {
     }
 }
 
+/// Find an actual row, excluding empty client space and scroll bars.
+unsafe fn list_target_at(list: HWND, parent: HWND, l: LPARAM) -> Option<(u64, u64)> {
+    let x = (l as u16) as i16 as i32;
+    let y = ((l >> 16) as u16) as i16 as i32;
+    let hit = SendMessageW(list, LB_ITEMFROMPOINT, 0, l) as u32;
+    if hit >> 16 != 0 {
+        return None;
+    }
+    let row = (hit & 0xffff) as usize;
+    let mut rect = RECT::default();
+    if SendMessageW(list, LB_GETITEMRECT, row, &mut rect as *mut _ as isize) == LB_ERR as isize
+        || x < rect.left
+        || x >= rect.right
+        || y < rect.top
+        || y >= rect.bottom
+    {
+        return None;
+    }
+    let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *const RefCell<State>;
+    if ptr.is_null() {
+        return None;
+    }
+    let s = (*ptr).try_borrow().ok()?;
+    if !s.list_visible {
+        return None;
+    }
+    s.list_members.get(row).map(|r| (r.0, r.1))
+}
+unsafe extern "system" fn list_procedure(
+    list: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    parent: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(list, Some(list_procedure), id);
+        return DefSubclassProc(list, msg, w, l);
+    }
+    let parent = parent as HWND;
+    let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *const RefCell<State>;
+    if ptr.is_null() {
+        return DefSubclassProc(list, msg, w, l);
+    }
+    if msg == WM_LBUTTONDOWN {
+        let target = list_target_at(list, parent, l);
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.list_press = target;
+        }
+    } else if matches!(msg, WM_CANCELMODE | WM_CAPTURECHANGED | WM_RBUTTONDOWN) {
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.list_press = None;
+        }
+    } else if msg == WM_LBUTTONUP {
+        let release = list_target_at(list, parent, l);
+        let pressed = (*ptr)
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut s| s.list_press.take());
+        let target = pressed.filter(|p| Some(*p) == release);
+        // Let the list release capture and finish native selection before hiding the flyout.
+        let result = DefSubclassProc(list, msg, w, l);
+        if let Some((handle, token)) = target {
+            send(parent, &*ptr, OPEN_ONLY, handle, token);
+        }
+        return result;
+    }
+    DefSubclassProc(list, msg, w, l)
+}
+
 #[cfg(test)]
 mod list_tests {
     use super::*;
+    fn fixture_members() -> Vec<Member> {
+        vec![
+            Member {
+                handle: 1,
+                token: 10,
+                title: "One".into(),
+                frame: [0, 0, 800, 600],
+                focused: false,
+                ready: true,
+            },
+            Member {
+                handle: 2,
+                token: 20,
+                title: "Two".into(),
+                frame: [0, 0, 800, 600],
+                focused: true,
+                ready: true,
+            },
+        ]
+    }
+    #[test]
+    fn collapsed_list_reclaims_space_and_stays_hidden_when_titles_update() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            let mut members = fixture_members();
+            window.update(
+                members.clone(),
+                vec![[0, 0, 1920, 1080]],
+                Backend::Dwm,
+                [0, 100, 360, 250],
+            );
+            let list = GetDlgItem(window.handle, WINDOWS as i32);
+            let shown = window.state.borrow().canvas(window.handle);
+            {
+                let mut s = window.state.borrow_mut();
+                s.list_visible = false;
+                s.layout(window.handle);
+            }
+            let hidden = window.state.borrow().canvas(window.handle);
+            assert!(hidden[2] >= shown[2] && hidden[3] >= shown[3]);
+            assert!(hidden[2] > shown[2] || hidden[3] > shown[3]);
+            assert_eq!(GetWindowLongPtrW(list, GWL_STYLE) as u32 & WS_VISIBLE, 0);
+            members[0].title = "Renamed while collapsed".into();
+            window.update(
+                members,
+                vec![[0, 0, 1920, 1080]],
+                Backend::Dwm,
+                [0, 100, 360, 250],
+            );
+            assert_eq!(SendMessageW(list, LB_GETCOUNT, 0, 0), 2);
+            assert_eq!(GetWindowLongPtrW(list, GWL_STYLE) as u32 & WS_VISIBLE, 0);
+            {
+                let mut s = window.state.borrow_mut();
+                s.list_visible = true;
+                s.layout(window.handle);
+            }
+            assert_ne!(GetWindowLongPtrW(list, GWL_STYLE) as u32 & WS_VISIBLE, 0);
+            assert_eq!(window.state.borrow().canvas(window.handle), shown);
+            assert_eq!(IsWindowVisible(window.handle), 0);
+        }
+    }
+    #[test]
+    fn list_click_target_uses_real_row_bounds_not_nearest_row_in_blank_space() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            window.update(
+                fixture_members(),
+                vec![[0, 0, 1920, 1080]],
+                Backend::Dwm,
+                [0, 100, 360, 250],
+            );
+            let list = GetDlgItem(window.handle, WINDOWS as i32);
+            let mut first = RECT::default();
+            let mut last = RECT::default();
+            SendMessageW(list, LB_GETITEMRECT, 0, &mut first as *mut _ as isize);
+            SendMessageW(list, LB_GETITEMRECT, 1, &mut last as *mut _ as isize);
+            let packed = |x: i32, y: i32| (((y as u16 as u32) << 16) | x as u16 as u32) as isize;
+            assert_eq!(
+                list_target_at(list, window.handle, packed(first.left + 4, first.top + 4)),
+                Some((1, 10))
+            );
+            assert_eq!(
+                list_target_at(list, window.handle, packed(first.left + 4, last.bottom + 4)),
+                None
+            );
+            assert_eq!(
+                list_target_at(list, window.handle, packed(-1, first.top + 4)),
+                None
+            );
+        }
+    }
     #[test]
     fn hidden_flyout_keeps_titles_through_repeated_updates_and_rename() {
         // Hidden window only: no activation, preview capture, or source window movement.

@@ -3,7 +3,7 @@
 Close the previous prototype normally (Menu → Restore all and exit), then run:
 
 ```powershell
-.\target\overview-list-fix\release\stage-manager-prototype.exe
+.\target\collapsible-list\release\stage-manager-prototype.exe
 ```
 
 No desktop automation was run. Geometry tests cover multiple work-area/scaling configurations; native multi-monitor validation remains pending.
@@ -22,3 +22,14 @@ Record display resolution/scaling, preview backend, app name, and whether a plac
 The core flyout flow was manually accepted. Retest the list fix: titles should be visible on initial opening and after reopening, selecting, hovering previews, switching apps, and renaming/closing a source. Try light/dark, transparency on/off, and enough windows to scroll. Arrow keys, Enter/Open only, Open app, and list-row context menus must still target the selected member. The bottom icon is removed; the selected window title has the full footer width.
 
 An automated hidden-window test verifies list titles and rename updates without opening an interactive window or capturing/moving sources. Visual acceptance of opaque row rendering still needs manual confirmation.
+
+## Collapsible list and single-click names
+
+The prior blank-list rendering fix has been manually accepted. New behavior to test:
+
+- Hide list / Show list appears in the toolbar in place of Close. At wide width, hiding it frees horizontal preview space; at narrow width it frees the lower list area. Escape and outside clicks still dismiss.
+- Hide the list, close/reopen the flyout, open another app flyout, and rename/close an app window. The list stays collapsed until shown again during this run, and titles/selection return correctly when shown. Check both Actual layout and Spread.
+- Click a name, including the already-selected row: it opens only that window and dismisses, like a preview click. Other shown windows remain shown; parked siblings stay parked.
+- Use arrow keys without Enter: selection/highlight changes without activation. Enter/Open only opens one; Open app restores the app. Reopening while collapsed should have usable keyboard focus.
+- Click blank space below the rows, scroll the list, drag a press outside the original row, and use right-click row menus. These should not accidentally open a window. Confirm context-menu actions still target the intended row.
+- Test long titles, 225% scaling, light/dark, transparency off, and DWM/WGC. Look for old list backgrounds obscuring the expanded preview or title updates revealing a collapsed list.
