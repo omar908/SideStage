@@ -1,0 +1,766 @@
+//! Modeless app overview. It posts identity-checked actions to the sidebar.
+use crate::{
+    platform::{self, wide},
+    preview::{Backend, Renderer},
+    spatial_model::{self, Member, Rect, Scene},
+};
+use std::{
+    cell::RefCell,
+    ptr::{null, null_mut},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::{LibraryLoader::GetModuleHandleW, SystemServices::SS_NOPREFIX},
+    UI::{HiDpi::*, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
+};
+pub const ACTION: u32 = WM_APP + 5;
+pub const OPEN_APP: usize = 1;
+pub const OPEN_ONLY: usize = 2;
+pub const PARK_ONE: usize = 3;
+pub const REMOVE_ONE: usize = 4;
+const SPREAD: usize = 301;
+const OPEN: usize = 302;
+const ONLY: usize = 303;
+const CLOSE: usize = 304;
+const STATUS: usize = 305;
+struct Entry {
+    data: Member,
+    renderer: Option<Renderer>,
+}
+struct State {
+    owner: HWND,
+    key: String,
+    name: String,
+    entries: Vec<Entry>,
+    actions: Vec<spatial_model::Request>,
+    monitors: Vec<Rect>,
+    scene: Scene,
+    backend: Backend,
+    hover: Option<u64>,
+    selected: Option<u64>,
+    top: Option<u64>,
+    spread: bool,
+    visible: bool,
+    font: HFONT,
+    dpi: u32,
+}
+pub struct Window {
+    pub handle: HWND,
+    state: Box<RefCell<State>>,
+}
+impl Window {
+    pub unsafe fn new(owner: HWND) -> Result<Self, String> {
+        let instance = GetModuleHandleW(null());
+        let class = wide("StageManagerPrototype.AppOverview");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: instance,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            hbrBackground: GetSysColorBrush(COLOR_WINDOW),
+            lpszClassName: class.as_ptr(),
+            ..Default::default()
+        };
+        if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+            return Err(platform::err("Register app overview"));
+        }
+        let state = Box::new(RefCell::new(State {
+            owner,
+            key: String::new(),
+            name: String::new(),
+            entries: Vec::new(),
+            actions: Vec::new(),
+            monitors: Vec::new(),
+            scene: Scene {
+                monitors: Vec::new(),
+                windows: Vec::new(),
+            },
+            backend: Backend::Dwm,
+            hover: None,
+            selected: None,
+            top: None,
+            spread: false,
+            visible: false,
+            font: null_mut(),
+            dpi: 0,
+        }));
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(
+            MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        );
+        let scale = GetDpiForWindow(owner).max(96) as f64 / 96.;
+        let width = ((900. * scale) as i32)
+            .min(info.rcWork.right - info.rcWork.left - 24)
+            .max(300);
+        let height = ((640. * scale) as i32)
+            .min(info.rcWork.bottom - info.rcWork.top - 24)
+            .max(250);
+        let handle = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            wide("App overview").as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            info.rcWork.left + 12,
+            info.rcWork.top + 12,
+            width,
+            height,
+            owner,
+            null_mut(),
+            instance,
+            &*state as *const RefCell<State> as _,
+        );
+        if handle.is_null() {
+            return Err(platform::err("Create app overview"));
+        }
+        for (id, label, style) in [
+            (SPREAD, "Spread windows", BS_PUSHBUTTON as u32),
+            (OPEN, "Open app", BS_PUSHBUTTON as u32),
+            (ONLY, "Open only this window", BS_PUSHBUTTON as u32),
+            (CLOSE, "Close", BS_PUSHBUTTON as u32),
+            (STATUS, "", SS_NOPREFIX),
+        ] {
+            let class = if id == STATUS { "STATIC" } else { "BUTTON" };
+            let child = CreateWindowExW(
+                0,
+                wide(class).as_ptr(),
+                wide(label).as_ptr(),
+                WS_CHILD
+                    | WS_VISIBLE
+                    | if id == STATUS {
+                        style
+                    } else {
+                        style | WS_TABSTOP
+                    },
+                0,
+                0,
+                0,
+                0,
+                handle,
+                id as HMENU,
+                instance,
+                null(),
+            );
+            if child.is_null() {
+                DestroyWindow(handle);
+                return Err(platform::err("Create overview control"));
+            }
+        }
+        let result = Self { handle, state };
+        result.state.borrow_mut().dpi = 0;
+        result.state.borrow_mut().layout(handle);
+        Ok(result)
+    }
+    pub fn take_actions(&self) -> Vec<spatial_model::Request> {
+        self.state
+            .try_borrow_mut()
+            .map(|mut s| std::mem::take(&mut s.actions))
+            .unwrap_or_default()
+    }
+    pub fn key(&self) -> String {
+        self.state.borrow().key.clone()
+    }
+    pub unsafe fn visible(&self) -> bool {
+        IsWindowVisible(self.handle) != 0
+    }
+    pub unsafe fn show(
+        &self,
+        key: String,
+        name: String,
+        members: Vec<Member>,
+        monitors: Vec<Rect>,
+        backend: Backend,
+    ) {
+        {
+            let mut s = self.state.borrow_mut();
+            s.key = key;
+            s.name = name;
+            s.spread = false;
+            s.visible = true;
+            s.hover = None;
+            s.top = None;
+            SetWindowTextW(
+                self.handle,
+                wide(&format!("{} — window overview", s.name)).as_ptr(),
+            );
+            SetWindowTextW(
+                GetDlgItem(self.handle, SPREAD as i32),
+                wide("Spread windows").as_ptr(),
+            );
+            s.update(self.handle, members, monitors, backend);
+        }
+        ShowWindow(
+            self.handle,
+            if IsIconic(self.handle) != 0 {
+                SW_RESTORE
+            } else {
+                SW_SHOW
+            },
+        );
+        SetForegroundWindow(self.handle);
+    }
+    pub unsafe fn update(&self, members: Vec<Member>, monitors: Vec<Rect>, backend: Backend) {
+        if let Ok(mut s) = self.state.try_borrow_mut() {
+            s.update(self.handle, members, monitors, backend);
+        }
+    }
+    pub unsafe fn hide(&self) {
+        hide(self.handle, &self.state);
+    }
+}
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe {
+            if IsWindow(self.handle) != 0 {
+                DestroyWindow(self.handle);
+            }
+            if !self.state.borrow().font.is_null() {
+                DeleteObject(self.state.borrow().font);
+            }
+        }
+    }
+}
+impl State {
+    fn px(&self, v: i32) -> i32 {
+        (v as f64 * self.dpi.max(96) as f64 / 96.).round() as i32
+    }
+    unsafe fn canvas(&self, h: HWND) -> Rect {
+        let mut r = RECT::default();
+        GetClientRect(h, &mut r);
+        [
+            self.px(10),
+            self.px(if r.right < self.px(560) { 88 } else { 52 }),
+            r.right - self.px(10),
+            r.bottom - self.px(72),
+        ]
+    }
+    unsafe fn update(
+        &mut self,
+        h: HWND,
+        mut members: Vec<Member>,
+        monitors: Vec<Rect>,
+        backend: Backend,
+    ) {
+        members.sort_by_key(|m| m.focused);
+        let mut old = std::mem::take(&mut self.entries);
+        let changed_backend = self.backend != backend;
+        if changed_backend
+            || members.iter().any(|m| {
+                !old.iter().any(|e| {
+                    e.data.handle == m.handle && e.data.token == m.token && e.data.ready == m.ready
+                })
+            })
+        {
+            self.top = None;
+        }
+        self.backend = backend;
+        self.monitors = monitors;
+        self.entries = members
+            .into_iter()
+            .map(|data| {
+                let renderer = if !changed_backend {
+                    old.iter()
+                        .position(|e| e.data.handle == data.handle && e.data.token == data.token)
+                        .and_then(|i| old.remove(i).renderer)
+                } else {
+                    None
+                };
+                let renderer = if !data.ready {
+                    None
+                } else {
+                    renderer.or_else(|| {
+                        if self.visible {
+                            Renderer::create(backend, h, platform::hwnd(data.handle)).ok()
+                        } else {
+                            None
+                        }
+                    })
+                };
+                Entry { data, renderer }
+            })
+            .collect();
+        if self
+            .selected
+            .is_none_or(|selected| !self.entries.iter().any(|e| e.data.handle == selected))
+        {
+            self.selected = self
+                .entries
+                .iter()
+                .rev()
+                .find(|e| e.data.focused)
+                .or(self.entries.first())
+                .map(|e| e.data.handle);
+        }
+        if self
+            .hover
+            .is_some_and(|hover| !self.entries.iter().any(|e| e.data.handle == hover))
+        {
+            self.hover = None;
+        }
+        let top = self.hover.or_else(|| {
+            self.entries
+                .iter()
+                .rev()
+                .find(|e| e.data.focused)
+                .map(|e| e.data.handle)
+        });
+        if let Some(top) = top {
+            self.raise_preview(h, top);
+        }
+        self.layout(h);
+    }
+    unsafe fn raise_preview(&mut self, h: HWND, handle: u64) {
+        if let Some(i) = self.entries.iter().position(|e| e.data.handle == handle) {
+            let mut entry = self.entries.remove(i);
+            if self.top != Some(handle)
+                && self.backend == Backend::Dwm
+                && self.visible
+                && entry.data.ready
+            {
+                if let Ok(renderer) = Renderer::create(self.backend, h, platform::hwnd(handle)) {
+                    entry.renderer = Some(renderer);
+                }
+            }
+            self.entries.push(entry);
+            self.top = Some(handle);
+        }
+    }
+    unsafe fn layout(&mut self, h: HWND) {
+        let dpi = GetDpiForWindow(h).max(96);
+        let mut r = RECT::default();
+        GetClientRect(h, &mut r);
+        if dpi != self.dpi || self.font.is_null() {
+            self.dpi = dpi;
+            let font = CreateFontW(
+                -self.px(14),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide("Segoe UI").as_ptr(),
+            );
+            for id in [SPREAD, OPEN, ONLY, CLOSE, STATUS] {
+                SendMessageW(GetDlgItem(h, id as i32), WM_SETFONT, font as usize, 1);
+            }
+            if !self.font.is_null() {
+                DeleteObject(self.font);
+            }
+            self.font = font;
+        }
+        if r.right < self.px(560) {
+            let width = ((r.right - self.px(26)) / 2).max(20);
+            for (id, x, y) in [
+                (SPREAD, self.px(10), 10),
+                (CLOSE, self.px(16) + width, 10),
+                (OPEN, self.px(10), 48),
+                (ONLY, self.px(16) + width, 48),
+            ] {
+                MoveWindow(
+                    GetDlgItem(h, id as i32),
+                    x,
+                    self.px(y),
+                    width,
+                    self.px(28),
+                    1,
+                );
+            }
+            SetWindowTextW(
+                GetDlgItem(h, SPREAD as i32),
+                wide(if self.spread { "Layout" } else { "Spread" }).as_ptr(),
+            );
+            SetWindowTextW(GetDlgItem(h, ONLY as i32), wide("Open only").as_ptr());
+        } else {
+            for (id, x, width) in [(SPREAD, 10, 124), (OPEN, 140, 96), (ONLY, 242, 190)] {
+                MoveWindow(
+                    GetDlgItem(h, id as i32),
+                    self.px(x),
+                    self.px(10),
+                    self.px(width),
+                    self.px(28),
+                    1,
+                );
+            }
+            MoveWindow(
+                GetDlgItem(h, CLOSE as i32),
+                r.right - self.px(90),
+                self.px(10),
+                self.px(80),
+                self.px(28),
+                1,
+            );
+            SetWindowTextW(
+                GetDlgItem(h, SPREAD as i32),
+                wide(if self.spread {
+                    "Actual layout"
+                } else {
+                    "Spread windows"
+                })
+                .as_ptr(),
+            );
+            SetWindowTextW(
+                GetDlgItem(h, ONLY as i32),
+                wide("Open only this window").as_ptr(),
+            );
+        }
+        MoveWindow(
+            GetDlgItem(h, STATUS as i32),
+            self.px(10),
+            r.bottom - self.px(62),
+            (r.right - self.px(20)).max(20),
+            self.px(54),
+            1,
+        );
+        let members = self
+            .entries
+            .iter()
+            .map(|e| e.data.clone())
+            .collect::<Vec<_>>();
+        let canvas = self.canvas(h);
+        self.scene = spatial_model::arrange(&self.monitors, &members, canvas, self.spread);
+        for e in &self.entries {
+            if let Some(renderer) = &e.renderer {
+                let a = self
+                    .scene
+                    .windows
+                    .iter()
+                    .find(|(id, _)| *id == e.data.handle)
+                    .map(|(_, r)| [r[0] + 3, r[1] + 3, r[2] - 3, r[3] - 3])
+                    .unwrap_or([0; 4]);
+                renderer.layout(a, if self.visible { canvas } else { [0; 4] });
+            }
+        }
+        EnableWindow(GetDlgItem(h, OPEN as i32), self.selected.is_some().into());
+        EnableWindow(GetDlgItem(h, ONLY as i32), self.selected.is_some().into());
+        let title = self
+            .entries
+            .iter()
+            .find(|e| Some(e.data.handle) == self.selected)
+            .map(|e| e.data.title.as_str())
+            .unwrap_or("No managed windows in this app");
+        SetWindowTextW(GetDlgItem(h,STATUS as i32),wide(&format!("{title}\nClick a preview to open the app. Right-click, or use Open only, for a single window.")).as_ptr());
+        if self.backend == Backend::Wgc && self.visible {
+            SetTimer(h, 1, 100, None);
+        } else {
+            KillTimer(h, 1);
+        }
+        InvalidateRect(h, null(), 0);
+    }
+    unsafe fn paint(&self, h: HWND) {
+        let mut ps = std::mem::zeroed();
+        let dc = BeginPaint(h, &mut ps);
+        let mut client = RECT::default();
+        GetClientRect(h, &mut client);
+        FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
+        SelectObject(dc, self.font);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let canvas = self.canvas(h);
+        let saved = SaveDC(dc);
+        IntersectClipRect(dc, canvas[0], canvas[1], canvas[2], canvas[3]);
+        for (i, a) in self.scene.monitors.iter().enumerate() {
+            let r = RECT {
+                left: a[0],
+                top: a[1],
+                right: a[2],
+                bottom: a[3],
+            };
+            FillRect(dc, &r, GetSysColorBrush(COLOR_BTNFACE));
+            FrameRect(dc, &r, GetSysColorBrush(COLOR_WINDOWFRAME));
+            let text = wide(&format!("Display {}", i + 1));
+            let mut label = RECT {
+                left: a[0] + 4,
+                top: a[1] + 4,
+                right: a[2] - 4,
+                bottom: a[1] + self.px(22),
+            };
+            DrawTextW(
+                dc,
+                text.as_ptr(),
+                (text.len() - 1) as i32,
+                &mut label,
+                DT_SINGLELINE | DT_NOPREFIX,
+            );
+        }
+        for (id, a) in &self.scene.windows {
+            let focused = Some(*id) == self.hover || Some(*id) == self.selected;
+            let r = RECT {
+                left: a[0],
+                top: a[1],
+                right: a[2],
+                bottom: a[3],
+            };
+            FrameRect(
+                dc,
+                &r,
+                GetSysColorBrush(if focused {
+                    COLOR_HIGHLIGHT
+                } else {
+                    COLOR_WINDOWFRAME
+                }),
+            );
+            if focused {
+                let r = RECT {
+                    left: a[0] + 1,
+                    top: a[1] + 1,
+                    right: a[2] - 1,
+                    bottom: a[3] - 1,
+                };
+                FrameRect(dc, &r, GetSysColorBrush(COLOR_HIGHLIGHT));
+            }
+            if let Some(renderer) = self
+                .entries
+                .iter()
+                .find(|e| e.data.handle == *id)
+                .and_then(|e| e.renderer.as_ref())
+            {
+                renderer.paint(dc, [a[0] + 3, a[1] + 3, a[2] - 3, a[3] - 3]);
+            }
+        }
+        RestoreDC(dc, saved);
+        EndPaint(h, &ps);
+    }
+}
+unsafe fn hide(h: HWND, state: &RefCell<State>) {
+    if let Ok(mut s) = state.try_borrow_mut() {
+        s.visible = false;
+        for e in &mut s.entries {
+            e.renderer = None;
+        }
+        KillTimer(h, 1);
+    }
+    ShowWindow(h, SW_HIDE);
+}
+unsafe fn send(h: HWND, state: &RefCell<State>, action: usize, handle: u64, token: u64) {
+    let owner = {
+        let mut s = state.borrow_mut();
+        if s.actions.len() >= 32 {
+            return;
+        }
+        s.actions.push(spatial_model::Request {
+            action,
+            handle,
+            token,
+        });
+        s.owner
+    };
+    if matches!(action, OPEN_APP | OPEN_ONLY) {
+        hide(h, state);
+    }
+    PostMessageW(owner, ACTION, 0, 0);
+}
+unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_NCCREATE {
+        SetWindowLongPtrW(
+            h,
+            GWLP_USERDATA,
+            (*(l as *const CREATESTRUCTW)).lpCreateParams as isize,
+        );
+    }
+    if msg == WM_NCDESTROY {
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        return DefWindowProcW(h, msg, w, l);
+    }
+    let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
+    if ptr.is_null() {
+        return DefWindowProcW(h, msg, w, l);
+    }
+    if msg == WM_CLOSE
+        || (msg == WM_KEYDOWN && w == 27)
+        || (msg == WM_COMMAND && matches!(w & 0xffff, CLOSE | 2))
+    {
+        hide(h, &*ptr);
+        return 0;
+    }
+    if msg == WM_GETMINMAXINFO {
+        let dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info);
+        let limits = &mut *(l as *mut MINMAXINFO);
+        limits.ptMinTrackSize.x = ((320. * dpi) as i32).min(info.rcWork.right - info.rcWork.left);
+        limits.ptMinTrackSize.y = ((330. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
+        return 0;
+    }
+    if msg == WM_DPICHANGED {
+        let r = *(l as *const RECT);
+        SetWindowPos(
+            h,
+            null_mut(),
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.layout(h);
+        }
+        return 0;
+    }
+    if msg == WM_CONTEXTMENU {
+        let (target, point) = {
+            let Ok(s) = (*ptr).try_borrow() else {
+                return 0;
+            };
+            if l == -1 {
+                let mut r = RECT::default();
+                GetWindowRect(h, &mut r);
+                (
+                    s.selected.and_then(|id| {
+                        s.entries
+                            .iter()
+                            .find(|e| e.data.handle == id)
+                            .map(|e| (id, e.data.token))
+                    }),
+                    POINT {
+                        x: r.left + 40,
+                        y: r.top + 60,
+                    },
+                )
+            } else {
+                let p = POINT {
+                    x: (l as u16) as i16 as i32,
+                    y: ((l >> 16) as u16) as i16 as i32,
+                };
+                let mut local = p;
+                ScreenToClient(h, &mut local);
+                (
+                    if spatial_model::contains(s.canvas(h), local.x, local.y) {
+                        spatial_model::hit(&s.scene.windows, local.x, local.y).and_then(|id| {
+                            s.entries
+                                .iter()
+                                .find(|e| e.data.handle == id)
+                                .map(|e| (id, e.data.token))
+                        })
+                    } else {
+                        None
+                    },
+                    p,
+                )
+            }
+        };
+        if let Some((handle, token)) = target {
+            let items = vec![
+                crate::dialogs::Item::Action(
+                    OPEN_ONLY as u32,
+                    "Open only this window".into(),
+                    false,
+                ),
+                crate::dialogs::Item::Action(PARK_ONE as u32, "Park this window".into(), false),
+                crate::dialogs::Item::Separator,
+                crate::dialogs::Item::Action(
+                    REMOVE_ONE as u32,
+                    "Remove from sidebar".into(),
+                    false,
+                ),
+            ];
+            if let Ok(action) = crate::dialogs::popup(h, &items, point) {
+                if action != 0 {
+                    send(h, &*ptr, action as usize, handle, token);
+                }
+            }
+        }
+        return 0;
+    }
+    let mut action = None;
+    {
+        let Ok(mut s) = (*ptr).try_borrow_mut() else {
+            return DefWindowProcW(h, msg, w, l);
+        };
+        match msg {
+            WM_SIZE => {
+                s.layout(h);
+                return 0;
+            }
+            WM_PAINT => {
+                s.paint(h);
+                return 0;
+            }
+            WM_TIMER => {
+                if s.visible {
+                    InvalidateRect(h, null(), 0);
+                }
+                return 0;
+            }
+            WM_MOUSEMOVE => {
+                let x = (l as u16) as i16 as i32;
+                let y = ((l >> 16) as u16) as i16 as i32;
+                let hovered = if spatial_model::contains(s.canvas(h), x, y) {
+                    spatial_model::hit(&s.scene.windows, x, y)
+                } else {
+                    None
+                };
+                if s.hover != hovered {
+                    s.hover = hovered;
+                    if let Some(id) = hovered {
+                        s.selected = Some(id);
+                        s.raise_preview(h, id);
+                    }
+                    s.layout(h);
+                }
+                return 0;
+            }
+            WM_LBUTTONUP => {
+                let x = (l as u16) as i16 as i32;
+                let y = ((l >> 16) as u16) as i16 as i32;
+                if spatial_model::contains(s.canvas(h), x, y) {
+                    if let Some(id) = spatial_model::hit(&s.scene.windows, x, y) {
+                        if let Some(e) = s.entries.iter().find(|e| e.data.handle == id) {
+                            action = Some((OPEN_APP, id, e.data.token));
+                        }
+                    }
+                }
+            }
+            WM_COMMAND => match w & 0xffff {
+                SPREAD => {
+                    s.spread = !s.spread;
+                    SetWindowTextW(
+                        GetDlgItem(h, SPREAD as i32),
+                        wide(if s.spread {
+                            "Actual layout"
+                        } else {
+                            "Spread windows"
+                        })
+                        .as_ptr(),
+                    );
+                    s.layout(h);
+                    return 0;
+                }
+                OPEN | ONLY => {
+                    if let Some(id) = s.selected {
+                        if let Some(e) = s.entries.iter().find(|e| e.data.handle == id) {
+                            action = Some((
+                                if w & 0xffff == ONLY {
+                                    OPEN_ONLY
+                                } else {
+                                    OPEN_APP
+                                },
+                                id,
+                                e.data.token,
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    if let Some((kind, id, token)) = action {
+        send(h, &*ptr, kind, id, token);
+        return 0;
+    }
+    DefWindowProcW(h, msg, w, l)
+}

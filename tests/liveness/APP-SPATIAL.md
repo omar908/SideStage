@@ -1,0 +1,49 @@
+# App tiles and spatial overview: manual usage checks
+
+Close the previous prototype normally. Run:
+
+```powershell
+.\target\app-spatial\release\stage-manager-prototype.exe
+```
+
+No desktop automation was run. Geometry tests cover multiple/negative-origin
+monitor arrangements; real multiple-monitor hardware is not yet validated.
+
+1. Minimize two or more windows from one app and windows from another. One tile
+   per app shows icon/count and a miniature remembered layout. Main controls are
+   Pause/Resume, Stop, Diagnostics. Custom-group controls are absent.
+2. Click an app tile/header/body: all managed members restore, last-used member
+   gets focus, previous shown managed app parks. Unmanaged windows stay alone.
+   Minimize one member: only it parks; others remain shown. Check partial counts.
+3. Right-click a tile/header: larger spatial overview opens. Verify remembered
+   on-screen placement, not current off-screen parking coordinates. Open/close,
+   moving, or resizing the overview must not move/focus source windows.
+4. Hover an exposed window: its preview comes forward/highlights and its title
+   appears below. Fully covered members are reachable with Spread windows.
+   Switching Spread/Actual layout changes only previews. Click a window: open the
+   app and focus that member; overview dismisses. No accidental hover activation.
+5. Keep app A shown and app B parked. In B's overview, hover B2 and use Open only
+   (also test right-click window → Open only this window). Only B2 restores/focuses;
+   A stays shown, B1/B3 remain parked. B2 stays in B's tile; partial counts agree.
+   Then click B's tile: all B restores and A parks normally.
+6. Right-click a preview → Park this window / Remove from sidebar. Verify only
+   that source is affected, app stays open on removal, counts and selection update.
+   Close a source externally while the overview/menu is open: stale selection must
+   not affect a different or newly enrolled window. Empty overview is harmless.
+7. Close overview with X, Close, Escape; sidebar keeps running. Reopen repeatedly
+   without ghost windows/extra captures. Pause enrollment and minimize a managed
+   member normally; app restore-all should still show it when requested.
+8. Try narrow overview widths/normal display scale: toolbar wraps and canvas stays
+   usable. Scroll partially visible sidebar tiles: previews cannot overlap the
+   fixed toolbar or neighboring tiles. Tab/Space work for native app header buttons.
+9. Diagnostics still supports manual Add/Refresh, backend switching, placement,
+   metrics and monitor selection. Compare WGC if useful; opening an overview adds
+   its own visible preview sessions. Closing it releases those sessions. Source
+   liveness remains application-dependent; no power benchmark is claimed.
+10. Test first-minimize readiness, full-size parking, latest-layout removal/Stop/
+    normal exit again through app actions. Original crash/watchdog and display
+    topology recovery remain separate validation work.
+
+Record whether app tiles feel lean, how easy overlap selection is, and whether
+Open only feels natural. No permanent standalone extraction or custom-group UX
+is included in this iteration.

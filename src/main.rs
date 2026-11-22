@@ -31,6 +31,9 @@ mod sidebar;
 #[cfg(windows)]
 mod smoke;
 #[cfg(windows)]
+mod spatial;
+mod spatial_model;
+#[cfg(windows)]
 mod ui;
 
 fn main() {

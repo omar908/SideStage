@@ -18,7 +18,14 @@ impl Button {
             0,
             wide("BUTTON").as_ptr(),
             wide(label).as_ptr(),
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
+            WS_CHILD
+                | WS_TABSTOP
+                | BS_PUSHBUTTON as u32
+                | if id == APP_TOGGLE {
+                    (BS_FLAT | BS_LEFT) as u32
+                } else {
+                    0
+                },
             0,
             0,
             0,

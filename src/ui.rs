@@ -1,3 +1,4 @@
+mod apps_ui;
 mod group_actions;
 use crate::controls::*;
 use crate::{
@@ -45,6 +46,12 @@ struct Preview {
 
 struct App {
     window: HWND,
+    app_mode: bool,
+    tiles: Vec<apps_ui::Tile>,
+    app_focus: std::collections::HashMap<String, u64>,
+    mini_top: std::collections::HashMap<String, u64>,
+    active_app: Option<String>,
+    overview: Option<crate::spatial::Window>,
     dock: Option<crate::dock::Dock>,
     watch: Option<crate::minimize::Watch>,
     auto_enroll: bool,
@@ -106,11 +113,11 @@ impl App {
             (DIAG_METRICS,"STATIC","",SS_NOPREFIX),
             (DIAG_STATUS,"STATIC","",SS_NOPREFIX),
             (DIAG_SELECTED,"STATIC","No window selected",SS_NOPREFIX),
-            (DIAG_HELP,"STATIC","Select a sidebar card before applying experiments. Closing this window keeps Stage Manager running. WGC is an experimental comparison backend.",SS_NOPREFIX),
+            (DIAG_HELP,"STATIC","Manual add and experiments. App tiles open all windows; use the overview for individual actions. Closing Diagnostics keeps the sidebar running.",SS_NOPREFIX),
             (
                 AUTO,
                 "BUTTON",
-                "Pause minimize → sidebar",
+                "Pause",
                 BS_PUSHBUTTON as u32,
             ),
             (REFRESH, "BUTTON", "Refresh windows", BS_PUSHBUTTON as u32),
@@ -133,16 +140,16 @@ impl App {
             (
                 RESTORE_ALL,
                 "BUTTON",
-                "Restore all / stop",
+                "Stop",
                 BS_PUSHBUTTON as u32,
             ),
         ] {
-            let parent=if matches!(id,BACKEND|MODE|APPLY|RESTORE|REMOVE|MONITOR|DIAG_METRICS|DIAG_STATUS|DIAG_SELECTED|DIAG_HELP) {self.diagnostics.as_ref().unwrap().handle} else {self.window};
+            let parent=if matches!(id,SOURCE|ADD|REFRESH|BACKEND|MODE|APPLY|RESTORE|REMOVE|MONITOR|DIAG_METRICS|DIAG_STATUS|DIAG_SELECTED|DIAG_HELP) {self.diagnostics.as_ref().unwrap().handle} else {self.window};
             let h = CreateWindowExW(
                 0,
                 wide(class).as_ptr(),
                 wide(label).as_ptr(),
-                WS_CHILD | WS_VISIBLE | (if class=="STATIC" {0}else{WS_TABSTOP}) | style,
+                WS_CHILD | (if matches!(id,VIEW|GROUPS) {0}else{WS_VISIBLE}) | (if class=="STATIC" {0}else{WS_TABSTOP}) | style,
                 0,
                 0,
                 0,
@@ -326,7 +333,12 @@ impl App {
         unsafe {
             GetClientRect(self.window, &mut r);
         }
-        [0, self.px(230), r.right, r.bottom]
+        [
+            0,
+            self.px(if self.app_mode { 100 } else { 230 }),
+            r.right,
+            r.bottom,
+        ]
     }
     fn metadata(&self) -> Vec<crate::groups::Window> {
         self.previews
@@ -349,6 +361,9 @@ impl App {
         ]
     }
     fn card_area(&self, i: usize) -> [i32; 4] {
+        if self.app_mode {
+            return self.tile_for_preview(i);
+        }
         let Some(p) = self.previews.get(i) else {
             return [0, -10000, 0, -9990];
         };
@@ -363,6 +378,9 @@ impl App {
             .unwrap_or([0, -10000, 0, -9990])
     }
     fn content_height(&self) -> i32 {
+        if self.app_mode {
+            return self.px(self.tiles.len() as i32 * apps_ui::TILE_HEIGHT);
+        }
         self.rows
             .last()
             .map(|r| self.px(r.top + r.height))
@@ -393,6 +411,10 @@ impl App {
         }
     }
     unsafe fn layout(&mut self) {
+        if self.app_mode {
+            self.layout_app_tiles();
+            return;
+        }
         self.rows = self.groups.rows(&self.metadata(), self.view, self.density);
         let mut r = RECT::default();
         GetClientRect(self.window, &mut r);
@@ -712,6 +734,11 @@ impl App {
                     self.active = None;
                     self.previews.clear();
                     self.groups.clear();
+                    if let Some(w) = &self.overview {
+                        w.hide();
+                    }
+                    self.app_focus.clear();
+                    self.active_app = None;
                     self.active_group = None;
                     self.selected = 0;
                     self.scroll = 0;
@@ -723,7 +750,7 @@ impl App {
         };
         self.update_font();
         self.notice = match result {
-            Ok(()) => "Ready. Click a card to activate; the previous managed window parks.".into(),
+            Ok(()) => "Ready. Click an app tile to open its windows.".into(),
             Err(e) => e,
         };
         self.layout();
@@ -824,10 +851,7 @@ impl App {
         self.place_dock()?;
         self.enabled_since = windows_sys::Win32::System::SystemInformation::GetTickCount();
         self.auto_enroll = true;
-        SetWindowTextW(
-            self.control(AUTO),
-            wide("Pause minimize → sidebar").as_ptr(),
-        );
+        SetWindowTextW(self.control(AUTO), wide("Pause").as_ptr());
         Ok(())
     }
     unsafe fn pause_enrollment(&mut self) {
@@ -837,10 +861,7 @@ impl App {
         if !self.previews.iter().any(|p| p.parking.is_some()) {
             KillTimer(self.window, 3);
         }
-        SetWindowTextW(
-            self.control(AUTO),
-            wide("Resume minimize → sidebar").as_ptr(),
-        );
+        SetWindowTextW(self.control(AUTO), wide("Resume").as_ptr());
     }
     unsafe fn add_source(&mut self, c: Candidate, from_minimize: bool) -> Result<(), String> {
         if self.previews.len() >= crate::model::MAX_MANAGED {
@@ -1081,6 +1102,7 @@ impl App {
                     p.thumbnail = renderer;
                 }
                 self.backend = next;
+                self.mini_top.clear();
                 if next == Backend::Wgc && self.density.has_preview() {
                     SetTimer(self.window, 2, 100, None);
                 } else {
@@ -1159,6 +1181,10 @@ impl App {
             .ok_or("Add a window first")?
             .source
             .handle;
+        if self.app_mode {
+            let key = self.previews[self.selected].chrome.app_key.clone();
+            return self.activate_app(&key, Some(target));
+        }
         if let Some(id) = self.groups.of(target) {
             self.activate_group(id, Some(target))
         } else {
@@ -1315,6 +1341,15 @@ impl App {
             self.layout();
         }
         let foreground = GetForegroundWindow() as usize as u64;
+        if let Some(p) = self
+            .previews
+            .iter()
+            .find(|p| p.presented && p.source.handle == foreground)
+        {
+            let key = p.chrome.app_key.clone();
+            self.app_focus.insert(key.clone(), foreground);
+            self.active_app = Some(key);
+        }
         if self
             .previews
             .iter()
@@ -1385,15 +1420,20 @@ impl App {
         } else {
             let strip = RECT {
                 left: 0,
-                top: self.px(178),
+                top: self.px(if self.app_mode { 42 } else { 178 }),
                 right: self.px(2000),
-                bottom: self.px(230),
+                bottom: self.px(if self.app_mode { 100 } else { 230 }),
             };
             InvalidateRect(self.window, &strip, 0);
         }
         self.sync_diagnostics();
+        self.sync_overview();
     }
     unsafe fn paint(&self) {
+        if self.app_mode {
+            self.paint_app_tiles();
+            return;
+        }
         let mut ps = std::mem::zeroed();
         let dc = BeginPaint(self.window, &mut ps);
         let mut r = RECT::default();
@@ -1634,6 +1674,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_EXITSIZEMOVE
             | crate::dock::MESSAGE
             | crate::minimize::MESSAGE
+            | crate::spatial::ACTION
     ) {
         return DefWindowProcW(h, msg, w, l);
     }
@@ -1641,12 +1682,18 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
     }
+    if msg == WM_CONTEXTMENU && (*ptr).try_borrow().map(|a| a.app_mode).unwrap_or(false) {
+        if let Ok(mut a) = (*ptr).try_borrow_mut() {
+            a.tile_context(w as HWND, l);
+        }
+        return 0;
+    }
     if group_actions::handle(ptr, h, msg, w, l) {
         return 0;
     }
     // Win32 may synchronously reenter this procedure during a native call.
     let Ok(mut borrowed) = (*ptr).try_borrow_mut() else {
-        if msg == crate::dock::MESSAGE {
+        if msg == crate::dock::MESSAGE || msg == crate::spatial::ACTION {
             PostMessageW(h, msg, w, l);
             return 0;
         }
@@ -1712,6 +1759,43 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
             }
+            0
+        }
+        crate::spatial::ACTION => {
+            let requests = app
+                .overview
+                .as_ref()
+                .map(|w| w.take_actions())
+                .unwrap_or_default();
+            for request in requests {
+                if let Some(index) = app
+                    .previews
+                    .iter()
+                    .position(|p| request.matches(p.source.handle, p.chrome.token))
+                {
+                    let handle = request.handle;
+                    app.selected = index;
+                    let key = app.previews[index].chrome.app_key.clone();
+                    let result = match request.action {
+                        crate::spatial::OPEN_APP => app.activate_app(&key, Some(handle)),
+                        crate::spatial::OPEN_ONLY => app.open_only(handle),
+                        crate::spatial::PARK_ONE => app.park_member(handle),
+                        crate::spatial::REMOVE_ONE => app.remove_card(index),
+                        _ => continue,
+                    };
+                    app.notice = match result {
+                        Ok(()) => match request.action {
+                            crate::spatial::OPEN_APP => "App windows restored.",
+                            crate::spatial::OPEN_ONLY => "Opened one window; others unchanged.",
+                            crate::spatial::PARK_ONE => "Window parked.",
+                            _ => "Window restored and removed from sidebar.",
+                        }
+                        .into(),
+                        Err(e) => e,
+                    };
+                }
+            }
+            app.layout();
             0
         }
         crate::minimize::MESSAGE => {
@@ -1797,7 +1881,16 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     .find(|(_, b)| b.handle == source)
                     .map(|(key, _)| key.clone())
                 {
-                    app.toggle_app_section(key);
+                    if app.app_mode {
+                        let result = app.activate_app(&key, None);
+                        app.notice = match result {
+                            Ok(()) => "App windows restored.".into(),
+                            Err(e) => e,
+                        };
+                        app.layout();
+                    } else {
+                        app.toggle_app_section(key);
+                    }
                 }
                 return 0;
             }
@@ -1850,6 +1943,17 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         WM_LBUTTONDOWN => {
             let x = (l as u16) as i16 as i32;
             let y = ((l >> 16) as u16) as i16 as i32;
+            if app.app_mode {
+                if let Some(key) = app.tile_at(x, y) {
+                    let result = app.activate_app(&key, None);
+                    app.notice = match result {
+                        Ok(()) => "App windows restored.".into(),
+                        Err(e) => e,
+                    };
+                    app.layout();
+                }
+                return 0;
+            }
             if y < app.viewport()[1] {
                 return 0;
             }
@@ -1893,6 +1997,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     app.dock.take();
                     app.watch.take();
                     app.diagnostics.take();
+                    app.overview.take();
                     DestroyWindow(h);
                 }
                 Err(error) => {
@@ -1916,6 +2021,12 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
     };
     let app = Box::new(RefCell::new(App {
         window: null_mut(),
+        app_mode: true,
+        tiles: Vec::new(),
+        app_focus: std::collections::HashMap::new(),
+        mini_top: std::collections::HashMap::new(),
+        active_app: None,
+        overview: None,
         dock: None,
         watch: None,
         auto_enroll: false,
@@ -1934,13 +2045,13 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         backend: Backend::Dwm,
         selected: 0,
         active: None,
-        active_group:None,
-        groups:crate::groups::Book::default(),
-        view:crate::groups::View::Applications,
-        density:crate::groups::Density::Preview,
-        rows:Vec::new(),
-        group_controls:std::collections::HashMap::new(),
-        app_controls:std::collections::HashMap::new(),
+        active_group: None,
+        groups: crate::groups::Book::default(),
+        view: crate::groups::View::Applications,
+        density: crate::groups::Density::Preview,
+        rows: Vec::new(),
+        group_controls: std::collections::HashMap::new(),
+        app_controls: std::collections::HashMap::new(),
         session,
         guard_handle: if guard_handle.is_null() {
             None
@@ -1954,7 +2065,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         benchmark_sample: None,
         peak_memory: 0,
         metrics: "Measuring app + guard...".into(),
-        notice: "Minimize an app to park it here, or use Add and park. Pause stops automatic enrollment.".into(),
+        notice: "Minimize a window to add it here.".into(),
         hotkey: false,
         scale: 1.,
     }));
@@ -2036,9 +2147,18 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 .as_ref()
                 .map(|d| d.handle)
                 .unwrap_or(null_mut());
-            if (diagnostics.is_null()
-                || IsWindowVisible(diagnostics) == 0
-                || IsDialogMessageW(diagnostics, &msg) == 0)
+            let overview = app
+                .borrow()
+                .overview
+                .as_ref()
+                .map(|w| w.handle)
+                .unwrap_or(null_mut());
+            if (overview.is_null()
+                || IsWindowVisible(overview) == 0
+                || IsDialogMessageW(overview, &msg) == 0)
+                && (diagnostics.is_null()
+                    || IsWindowVisible(diagnostics) == 0
+                    || IsDialogMessageW(diagnostics, &msg) == 0)
                 && IsDialogMessageW(h, &msg) == 0
             {
                 TranslateMessage(&msg);
@@ -2047,6 +2167,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         }
         app.borrow_mut().previews.clear();
         app.borrow_mut().diagnostics.take();
+        app.borrow_mut().overview.take();
         if !app.borrow().font.is_null() {
             DeleteObject(app.borrow().font);
         }

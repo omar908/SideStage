@@ -14,114 +14,62 @@ cargo build --release --locked
 .\target\release\stage-manager-prototype.exe
 ```
 
-The sidebar starts empty, **docked to the left edge and above normal windows**.
-It reserves screen space through the Windows appbar API so maximized apps fit
-beside it. Choose another display with the monitor dropdown in **Diagnostics**. Resize its width;
-it reanchors to the edge when you finish moving/resizing. Full-screen apps are
-allowed above it when the Shell reports full-screen mode.
+## App tiles and spatial overview
 
-**Minimize an eligible app** to enroll it and park its restored window off-screen.
-Automatic enrollment starts enabled. It watches new minimize events, not every
-foreground change, and does not collect windows already minimized at startup.
-Normal titled top-level app windows are eligible; the prototype itself, desktop,
-taskbars, owned/tool/no-activate windows and cloaked windows are excluded.
-Elevated/protected apps may reject enrollment. The source is briefly restored
-without activation before parking; a transition may be visible. Minimize enrollment
-now confirms restored geometry and then off-screen placement on timer ticks before
-rebuilding its preview. The card says Preparing preview during setup. Failure to
-complete within three seconds attempts to restore/unmanage the source and reports
-an error. Explicit activation/removal/stop takes precedence over pending parking. Windows Minimize
-All/Show Desktop can generate eligible minimize events too. **Pause minimize →
-sidebar** disables automatic enrollment while keeping existing cards usable.
-**Resume** re-enables it. No code is injected into other processes.
+The sidebar starts empty, docked to the left edge above normal windows. It
+reserves work area so maximized apps fit beside it. **Minimize a window** to
+enroll and park it off-screen. Each application gets one compact tile containing
+its icon, window count, and miniature remembered desktop layout. Tiles group
+**managed windows only**, by executable identity; other app windows stay untouched
+until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
 
-You can also select a window and click **Add and park**. The sidebar supports up
-to **128 managed windows**, with fixed-size cards and a mouse-wheel/native
-scrollbar. Cards stay in the list while active. **Single-click a card** to activate
-its source and park the previous active managed source. Merely clicking an
-unmanaged app does not park it; minimizing it explicitly enrolls it. The Shell
-may resize other maximized windows to fit the newly reserved work area.
+- **Click an app tile:** restore all its managed windows and focus its last-used
+  member. Switching apps parks the previous shown managed set.
+- **Right-click a tile:** open a larger modeless spatial overview of that app.
+- **Hover a preview:** highlight/select it and bring that preview forward inside
+  the overview only. The real window stays in place and does not gain focus.
+- **Click a preview / Open app:** restore the app's windows and focus that member.
+- **Spread windows:** temporarily separate overlapping previews so every member
+  can be selected. Actual layout returns to remembered placement. Neither changes
+  real positions, sizes, or membership.
+- **Open only this window:** restore/focus just the selected member, leaving other
+  currently visible windows alone and other parked members parked. It stays part
+  of the app tile; this is not permanent detachment. Hover to select then use the
+  button, or right-click a window preview for the same action.
+- **Right-click a window preview:** also Park this window or Remove from sidebar.
+  Remove restores/unmanages that source without closing the app.
 
-Cards show an app icon, a readable window title, and a separate app/state line.
-The active managed card has a highlighted header and an explicit **Active** label.
-Visible titles refresh once per second. Apps without a window/class icon use a
-generic application icon. Icons are copied and cached in memory, not persisted.
-Each card has its own native **Remove** button: it restores that source to its
-latest working layout and unmanages it without first activating it or closing it.
-**Restore all / stop**, including Ctrl+Alt+F12, restores sources, clears cards,
-pauses enrollment, and releases reserved space. Resume or manual Add can reserve
-it again; manual Add alone leaves enrollment paused. Close restores sources,
-releases the reservation, and exits. Restore failures keep recovery available.
+Minimize remains per-window. Tile labels distinguish partially shown apps. The
+small toolbar contains **Pause/Resume**, **Stop**, and **Diagnostics**. Pause
+controls minimize enrollment. Stop restores latest layouts, clears the managed
+set, pauses enrollment, and releases reserved space. Close/normal exit restores
+latest layouts too; crash/watchdog recovery uses original journaled placement.
+Ctrl+Alt+F11 raises the sidebar; Ctrl+Alt+F12 follows Stop. Closing/Escape in the
+overview hides it and releases its preview renderers without stopping management.
 
-Working position/size/show state is remembered when parking and immediately
-before removal/stop/exit. The original placement remains journaled for crash/
-watchdog recovery. Newly enrolled minimized windows use their pre-minimize normal
-or maximized show state, inferred from Windows placement flags, as the baseline.
-Screen-coordinate normal rectangles accompany new records so appbar work-area
-changes can be accounted for; old journal records remain readable.
+Manual Add and park, Refresh windows, backend/placement experiments, metrics, and
+monitor selection are now in **Diagnostics**. Both sidebar and overview use the
+selected backend; WGC remains experimental. Custom-group and layout-comparison
+code is retained as proof of concept, but those controls are hidden in this
+app-only iteration. The earlier view-only app sections are superseded by explicit
+click-to-restore-app behavior.
 
-The panel still appears in Alt+Tab and the taskbar. If you minimize the panel
-itself, enrollment pauses and reserved space is released; use Resume after
-bringing it back. Ctrl+Alt+F11 raises only the panel. There is no focus on hover.
-Use the sidebar **Diagnostics…** button for backend selection, placement
-experiments, monitor selection, app/guard CPU and memory, and selected-source
-capture counters/errors. It opens a separate resizable, modeless window; closing
-it or pressing Escape hides diagnostics without stopping the sidebar. Reopening
-keeps its control selections. Tab works within both windows. **Activate selected**
-and **Remove from sidebar** remain available there and reuse sidebar actions.
-Applying the Minimize experiment is excluded from automatic re-parking.
+The spatial map uses saved on-screen bounds, never parked coordinates. Multiple
+monitor outlines and negative origins are supported by the geometry model;
+physical multi-monitor/DPI validation is pending. Last-used/hovered previews are
+shown in front; this is not an exact Windows z-order reconstruction. Preview
+liveness stays source-dependent. Missing/protected or stale images must not be
+interpreted as source-window loss. Opening the overview does not force rendering.
 
-See [the sidebar checklist](tests/liveness/SIDEBAR-FLOW.md) and
-[the docking/enrollment checklist](tests/liveness/DOCKED-SIDEBAR.md).
-For the cleaner sidebar UI, see [diagnostics and card checks](tests/liveness/CARDS-DIAGNOSTICS.md).
+Only eligible normal titled top-level windows enroll; desktop, taskbars, owned,
+tool, no-activate, cloaked, and this prototype's own windows are excluded. New
+minimize events enroll; existing minimized windows are not collected at startup.
+Minimize All/Show Desktop can generate eligible events. If the sidebar itself is
+minimized, enrollment pauses and the reserved strip is released; Resume docks it
+again. Source restoration can briefly show a window without activation while its
+geometry settles. First-minimize readiness and full-size parking remain in use.
 
-## App organization and custom groups
-
-The default is **By application**. Use **View… → All windows / By application**
-to organize ungrouped windows into collapsible app sections with app icons and
-window counts. This view does not create shared activation/minimize behavior.
-Custom groups appear as separate named sections, without duplicate app cards.
-Groups/view choices are session-only; Stop and exit clear them.
-
-**View…** also provides three layouts for manual comparison:
-
-- **Preview cards:** larger thumbnails and familiar window cards (default).
-- **Compact previews:** shorter rows with smaller thumbnails.
-- **Titles only:** icons, titles, state, and actions; thumbnails are hidden and
-  WGC sessions stop until previews are enabled again.
-
-Expand all / Collapse all applications creates a quick overview of app sections.
-The next newly enrolled window expands its own app section. Layout changes affect
-presentation only: app sections do not activate/park as a group, and custom group
-membership/behavior is unchanged. Choices remain session-only. See
-[the layout comparison checklist](tests/liveness/APP-UX-COMPARISON.md).
-
-A card's **…** or right-click menu offers New group, Move to group, and Ungroup.
-Membership changes do not move windows. Each window belongs to at most one custom
-group. Group headers have **Activate** and **Park group**. Activation restores
-members at remembered layouts and focuses the last-used member. Clicking a member
-focuses that member; already-shown members keep their current geometry. Switching
-to another stage parks the previous shown managed set, with rollback on failure.
-
-Minimize stays per-window and retains membership. Park group explicitly parks the
-whole set. Per-card Remove restores/unmanages only that source. Group **…** offers
-Rename, Ungroup all (keep managed), and Restore windows and remove group. Apps are
-never closed. Empty named groups remain available for assignment or removal.
-
-**Groups… → Group open windows…** reviews eligible non-minimized windows currently
-on the desktop. Selected rows default to all; click/Space to include or exclude,
-name and confirm. It tracks the selected workspace without rearranging it.
-Existing membership of selected windows is reassigned. Parked, minimized, hidden,
-system and unsupported windows are not silently collected. Source identity/state
-is rechecked after review; partial enrollment errors are reported.
-
-Menus/prompts keep recovery timers running. Crash records stay per-window;
-normal removal/stop/exit remembers every shown member's latest layout. Parking now requests the saved displayed outer dimensions, including maximized
-and edge-snapped/stretched frames. Native maximized restore rectangles remain
-separate, and normal/snap restoration uses saved on-screen bounds. Windows snap
-layout/group metadata is not recreated.
-See [manual grouping checks](tests/liveness/GROUPING.md) and
-[full-size parking checks](tests/liveness/FULL-SIZE-PARKING.md).
+[Manual app-tile/overview checks](tests/liveness/APP-SPATIAL.md).
 
 For recognizable, changing source windows, run this in another terminal:
 
@@ -160,7 +108,8 @@ See [the latest manual findings](docs/LIVENESS-REPORT.md#additional-manual-findi
 
 ## Compare preview modes
 
-1. Add and park a source, then activate its card for the visible baseline.
+1. Add a source through Diagnostics, then use the overview Open only action for
+   a single-source visible baseline.
 2. Select **Move off-screen (experimental)**, then **Apply experiment**.
 3. Use **Show original (experiment)** before comparing **Minimize** and **Hide**.
 4. Observe whether the counter, video, or download progress still changes.
@@ -180,7 +129,7 @@ restoration. The sidebar reserves work area while docked; Windows shortcuts rema
 
 ## Compare DWM and Windows.Graphics.Capture
 
-The **Preview** dropdown switches all cards between **DWM** (default) and
+The **Preview** dropdown in Diagnostics switches sidebar/overview previews between **DWM** (default) and
 **Windows.Graphics.Capture (10 fps)**. Existing sources keep their placement;
 switching backends does not restore, minimize, or move them. DWM registration failures retain the previous backend. WGC starts lazily for
 visible cards, with capture failures reported in Diagnostics for the selected card rather than silently
@@ -310,7 +259,10 @@ No release publishing, autostart, or installer has been added.
 - `groups`: membership, application organization, and row geometry.
 - `sections`: native section controls.
 - `dialogs`: native grouping menus and reviewed workspace selection.
-- `ui/group_actions`: group commands and validated workspace enrollment.
+- `ui/group_actions`: retained custom-group proof-of-concept commands.
+- `ui/apps_ui`: app tiles, app activation, and single-window actions.
+- `spatial_model`: monitor mapping, overlap selection, spread placement, request identity.
+- `spatial`: modeless native spatial overview and preview lifecycle.
 - `parking`: asynchronous minimize-enrollment readiness and timeout policy.
 - `dock`: Shell appbar work-area reservation and cleanup.
 - `minimize`: out-of-context minimize/geometry notifications.

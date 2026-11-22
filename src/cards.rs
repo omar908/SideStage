@@ -3,7 +3,11 @@ use crate::{
     controls::{CARD_MENU, CARD_REMOVE},
     platform::{self, wide},
 };
-use std::ptr::{null, null_mut};
+use std::{
+    ptr::{null, null_mut},
+    sync::atomic::{AtomicU64, Ordering},
+};
+static NEXT_CARD_TOKEN: AtomicU64 = AtomicU64::new(1);
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
@@ -12,6 +16,7 @@ use windows_sys::Win32::{
 };
 pub struct Chrome {
     pub button: HWND,
+    pub token: u64,
     owner: HWND,
     icon: HICON,
     pub app_name: String,
@@ -87,6 +92,7 @@ impl Chrome {
             });
         Ok(Self {
             button,
+            token: NEXT_CARD_TOKEN.fetch_add(1, Ordering::Relaxed),
             owner,
             icon,
             app_name,

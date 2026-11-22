@@ -63,6 +63,21 @@ pub fn transition(
     }
     Ok(())
 }
+/// Open one member alongside the current workspace, without parking other sources.
+pub fn open_individual(
+    shown: &mut Vec<u64>,
+    active: &mut Option<u64>,
+    target: u64,
+    mut perform: impl FnMut(Action, u64) -> Result<(), String>,
+) -> Result<(), String> {
+    if !shown.contains(&target) {
+        perform(Action::Show, target)?;
+        shown.push(target);
+    }
+    perform(Action::Focus, target)?;
+    *active = Some(target);
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +196,46 @@ mod tests {
             .is_err()
         );
         assert_eq!(shown, vec![1]);
+    }
+}
+
+#[cfg(test)]
+mod individual_tests {
+    use super::*;
+    #[test]
+    fn opening_one_member_leaves_other_shown_windows_and_parked_siblings_alone() {
+        let mut shown = vec![1, 2];
+        let mut active = Some(2);
+        let mut calls = Vec::new();
+        open_individual(&mut shown, &mut active, 3, |a, h| {
+            calls.push((a, h));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(shown, vec![1, 2, 3]);
+        assert_eq!(active, Some(3));
+        assert_eq!(calls, vec![(Action::Show, 3), (Action::Focus, 3)]);
+        calls.clear();
+        open_individual(&mut shown, &mut active, 3, |a, h| {
+            calls.push((a, h));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, vec![(Action::Focus, 3)]);
+    }
+    #[test]
+    fn failed_focus_keeps_a_restored_member_tracked_without_parking_the_workspace() {
+        let mut shown = vec![1];
+        let mut active = Some(1);
+        assert!(
+            open_individual(&mut shown, &mut active, 2, |a, _| if a == Action::Focus {
+                Err("denied".into())
+            } else {
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(shown, vec![1, 2]);
+        assert_eq!(active, Some(1));
     }
 }

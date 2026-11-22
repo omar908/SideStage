@@ -52,7 +52,7 @@ impl Window {
         let w = ((520. * dpi) as i32)
             .min(info.rcWork.right - info.rcWork.left - 24)
             .max(250);
-        let h = ((500. * dpi) as i32)
+        let h = ((580. * dpi) as i32)
             .min(info.rcWork.bottom - info.rcWork.top - 24)
             .max(300);
         let handle = CreateWindowExW(
@@ -128,16 +128,19 @@ impl State {
         let w = (r.right - px(20)).max(20);
         let half = (w - px(6)) / 2;
         for (id, x, y, width, height) in [
-            (DIAG_SELECTED, px(10), 10, w, 46),
-            (BACKEND, px(10), 62, w, 160),
-            (MODE, px(10), 98, w, 160),
-            (APPLY, px(10), 134, half, 28),
-            (RESTORE, px(16) + half, 134, half, 28),
-            (REMOVE, px(10), 170, w, 28),
-            (MONITOR, px(10), 206, w, 180),
-            (DIAG_METRICS, px(10), 244, w, 60),
-            (DIAG_STATUS, px(10), 312, w, 58),
-            (DIAG_HELP, px(10), 382, w, 62),
+            (SOURCE, px(10), 10, w, 220),
+            (ADD, px(10), 42, half, 28),
+            (REFRESH, px(16) + half, 42, half, 28),
+            (DIAG_SELECTED, px(10), 82, w, 46),
+            (BACKEND, px(10), 134, w, 160),
+            (MODE, px(10), 170, w, 160),
+            (APPLY, px(10), 206, half, 28),
+            (RESTORE, px(16) + half, 206, half, 28),
+            (REMOVE, px(10), 242, w, 28),
+            (MONITOR, px(10), 278, w, 180),
+            (DIAG_METRICS, px(10), 316, w, 60),
+            (DIAG_STATUS, px(10), 384, w, 58),
+            (DIAG_HELP, px(10), 454, w, 62),
         ] {
             MoveWindow(GetDlgItem(h, id as i32), x, px(y), width, px(height), 1);
         }
@@ -159,6 +162,9 @@ impl State {
                 wide("Segoe UI").as_ptr(),
             );
             for id in [
+                SOURCE,
+                ADD,
+                REFRESH,
                 DIAG_SELECTED,
                 BACKEND,
                 MODE,
@@ -224,7 +230,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         };
         GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info);
         m.ptMinTrackSize.x = ((380. * dpi) as i32).min(info.rcWork.right - info.rcWork.left);
-        m.ptMinTrackSize.y = ((490. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
+        m.ptMinTrackSize.y = ((570. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
         return 0;
     }
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;

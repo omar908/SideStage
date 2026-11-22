@@ -33,7 +33,11 @@ impl Renderer {
                 capture,
                 error,
             } => {
-                let visible = area[2] > clip[0]
+                let visible = clip[2] > clip[0]
+                    && clip[3] > clip[1]
+                    && area[2] > area[0]
+                    && area[3] > area[1]
+                    && area[2] > clip[0]
                     && area[0] < clip[2]
                     && area[3] > clip[1]
                     && area[1] < clip[3];

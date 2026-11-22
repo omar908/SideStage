@@ -1,0 +1,221 @@
+//! Pure desktop-to-preview geometry, including negative monitor origins.
+pub type Rect = [i32; 4];
+#[derive(Clone)]
+pub struct Member {
+    pub handle: u64,
+    pub token: u64,
+    pub title: String,
+    pub frame: Rect,
+    pub focused: bool,
+    pub ready: bool,
+}
+pub struct Scene {
+    pub monitors: Vec<Rect>,
+    pub windows: Vec<(u64, Rect)>,
+}
+pub fn contains(r: Rect, x: i32, y: i32) -> bool {
+    x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
+}
+pub fn intersection(a: Rect, b: Rect) -> Rect {
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+fn area(r: Rect) -> i64 {
+    (r[2] - r[0]).max(0) as i64 * (r[3] - r[1]).max(0) as i64
+}
+pub fn hit(windows: &[(u64, Rect)], x: i32, y: i32) -> Option<u64> {
+    windows
+        .iter()
+        .rev()
+        .find(|(_, r)| contains(*r, x, y))
+        .map(|(h, _)| *h)
+}
+pub fn arrange(monitors: &[Rect], members: &[Member], canvas: Rect, spread: bool) -> Scene {
+    let fallback = [[0, 0, 1920, 1080]];
+    let monitors = if monitors.is_empty() {
+        &fallback[..]
+    } else {
+        monitors
+    };
+    let world = monitors.iter().fold(monitors[0], |a, b| {
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    });
+    let scale = ((canvas[2] - canvas[0]).max(1) as f64 / (world[2] - world[0]).max(1) as f64)
+        .min((canvas[3] - canvas[1]).max(1) as f64 / (world[3] - world[1]).max(1) as f64);
+    let left = canvas[0] as f64
+        + ((canvas[2] - canvas[0]) as f64 - (world[2] - world[0]) as f64 * scale) / 2.;
+    let top = canvas[1] as f64
+        + ((canvas[3] - canvas[1]) as f64 - (world[3] - world[1]) as f64 * scale) / 2.;
+    let map = |r: Rect| {
+        [
+            (left + (r[0] - world[0]) as f64 * scale).round() as i32,
+            (top + (r[1] - world[1]) as f64 * scale).round() as i32,
+            (left + (r[2] - world[0]) as f64 * scale).round() as i32,
+            (top + (r[3] - world[1]) as f64 * scale).round() as i32,
+        ]
+    };
+    let mapped = monitors.iter().map(|r| map(*r)).collect::<Vec<_>>();
+    let mut windows = Vec::new();
+    if !spread {
+        windows = members.iter().map(|m| (m.handle, map(m.frame))).collect();
+    } else {
+        for (i, monitor) in monitors.iter().enumerate() {
+            let subset = members
+                .iter()
+                .filter(|m| {
+                    let best = monitors
+                        .iter()
+                        .enumerate()
+                        .max_by_key(|(_, r)| area(intersection(m.frame, **r)))
+                        .map(|(i, _)| i)
+                        .unwrap_or(0);
+                    best == i
+                })
+                .collect::<Vec<_>>();
+            if subset.is_empty() {
+                continue;
+            }
+            let r = mapped[i];
+            let cols = ((subset.len() as f64
+                * ((monitor[2] - monitor[0]).max(1) as f64
+                    / (monitor[3] - monitor[1]).max(1) as f64))
+                .sqrt()
+                .ceil() as usize)
+                .clamp(1, subset.len());
+            let rows = subset.len().div_ceil(cols);
+            for (n, m) in subset.iter().enumerate() {
+                let x = n % cols;
+                let y = n / cols;
+                let cell = [
+                    r[0] + (r[2] - r[0]) * x as i32 / cols as i32 + 4,
+                    r[1] + (r[3] - r[1]) * y as i32 / rows as i32 + 4,
+                    r[0] + (r[2] - r[0]) * (x + 1) as i32 / cols as i32 - 4,
+                    r[1] + (r[3] - r[1]) * (y + 1) as i32 / rows as i32 - 4,
+                ];
+                let fit = crate::model::fit_aspect(
+                    (m.frame[2] - m.frame[0], m.frame[3] - m.frame[1]),
+                    cell,
+                );
+                windows.push((m.handle, fit));
+            }
+        }
+    }
+    Scene {
+        monitors: mapped,
+        windows,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn members() -> Vec<Member> {
+        vec![
+            Member {
+                handle: 1,
+                token: 1,
+                title: "One".into(),
+                frame: [100, 100, 900, 700],
+                focused: false,
+                ready: true,
+            },
+            Member {
+                handle: 2,
+                token: 2,
+                title: "Two".into(),
+                frame: [200, 200, 1000, 800],
+                focused: true,
+                ready: true,
+            },
+        ]
+    }
+    #[test]
+    fn actual_layout_preserves_positions_and_topmost_hit_testing() {
+        let m = members();
+        let s = arrange(&[[0, 0, 2000, 1200]], &m, [0, 0, 1000, 600], false);
+        assert_eq!(s.windows[0].1, [50, 50, 450, 350]);
+        assert_eq!(hit(&s.windows, 200, 200), Some(2));
+        assert_eq!(m[0].frame, [100, 100, 900, 700]);
+    }
+    #[test]
+    fn spread_reveals_overlapping_members_without_changing_saved_frames() {
+        let m = members();
+        let s = arrange(&[[0, 0, 2000, 1200]], &m, [0, 0, 1000, 600], true);
+        assert_eq!(s.windows.len(), 2);
+        assert_eq!(area(intersection(s.windows[0].1, s.windows[1].1)), 0);
+        for (h, r) in &s.windows {
+            assert_eq!(
+                hit(&s.windows, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2),
+                Some(*h)
+            );
+        }
+        assert_eq!(m[0].frame, [100, 100, 900, 700]);
+    }
+    #[test]
+    fn negative_origins_and_separate_monitors_share_one_scale() {
+        let monitors = [[-1920, 0, 0, 1080], [0, -200, 2560, 1440]];
+        let m = [
+            Member {
+                handle: 1,
+                token: 1,
+                title: "Left".into(),
+                frame: [-1800, 20, -1000, 600],
+                focused: false,
+                ready: true,
+            },
+            Member {
+                handle: 2,
+                token: 2,
+                title: "Right".into(),
+                frame: [100, 0, 900, 700],
+                focused: true,
+                ready: true,
+            },
+        ];
+        let s = arrange(&monitors, &m, [10, 20, 1010, 620], true);
+        assert!(s.monitors[0][2] <= s.monitors[1][0]);
+        for (h, r) in s.windows {
+            let index = if h == 1 { 0 } else { 1 };
+            assert!(contains(
+                s.monitors[index],
+                (r[0] + r[2]) / 2,
+                (r[1] + r[3]) / 2
+            ));
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub action: usize,
+    pub handle: u64,
+    pub token: u64,
+}
+impl Request {
+    pub fn matches(self, handle: u64, token: u64) -> bool {
+        self.handle == handle && self.token == token
+    }
+}
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+    #[test]
+    fn old_overview_requests_cannot_target_reenrolled_handles() {
+        let r = Request {
+            action: 2,
+            handle: 100,
+            token: 1,
+        };
+        assert!(r.matches(100, 1));
+        assert!(!r.matches(100, 2));
+        assert!(!r.matches(200, 1));
+    }
+}

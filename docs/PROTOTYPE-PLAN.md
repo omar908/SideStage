@@ -318,3 +318,28 @@ The user prefers a spatial overview over a stacked top-preview representation.
 This would change app-section activation semantics; scope, overlap handling,
 monitor representation, and menu access need agreement before implementation.
 No spatial overview or changed app activation behavior is included in this commit.
+
+## App-only tiles and spatial overview (manual acceptance passed)
+
+The user selected compact app tiles with click-to-restore-all, a right-click
+spatial selector, per-window minimize, and a single-window opening option. Custom
+group controls are hidden for this iteration; their code remains proof of concept.
+App activation is now behavioral, superseding the prior organization-only app view.
+
+Tiles/overview use saved desktop coordinates, physical monitor bounds, and the
+selected preview backend. Hover raises a preview only; Spread separates members
+inside monitor frames without moving actual windows. Last-used/hover order is an
+approximation, not native z-order reconstruction. The model covers negative monitor
+origins and spread hit-testing; real multi-monitor validation is pending.
+
+Open only restores/focuses one member alongside the existing shown workspace;
+it does not park siblings/other apps or permanently detach membership. Per-member
+Park/Remove live in the overview context menu. UI requests carry per-enrollment
+tokens so stale menus cannot target a recycled/re-enrolled handle. Captures are
+released on overview hide, and pending enrollment does not display transient
+previews. Manual Add and advanced controls move to Diagnostics. No GUI automation
+was run. See [usage checklist](../tests/liveness/APP-SPATIAL.md).
+
+Manual acceptance: the user tested app tiles and the spatial overview and
+reported that everything works. Real multiple-monitor hardware validation
+remains pending.

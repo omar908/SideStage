@@ -1,0 +1,535 @@
+//! Lean application tiles and the app-only interaction policy.
+use super::*;
+use crate::spatial_model::{self, Member, Rect, Scene};
+pub(super) const TILE_HEIGHT: i32 = 156;
+pub(super) struct Tile {
+    pub key: String,
+    pub area: Rect,
+    canvas: Rect,
+    scene: Scene,
+}
+impl App {
+    pub(super) fn app_monitors(&self) -> Vec<Rect> {
+        self.monitors
+            .iter()
+            .map(|m| [m.bounds.left, m.bounds.top, m.bounds.right, m.bounds.bottom])
+            .collect()
+    }
+    pub(super) unsafe fn app_members(&self, key: &str) -> Vec<Member> {
+        let focus = self.app_focus.get(key).copied().or(self.active);
+        let mut members = self
+            .previews
+            .iter()
+            .filter(|p| p.chrome.app_key == key)
+            .filter_map(|p| {
+                if p.identity
+                    .as_ref()
+                    .is_some_and(|w| !platform::same_window(w))
+                {
+                    return None;
+                }
+                let saved = p.latest_placement.as_ref().or(p.identity.as_ref());
+                let mut frame = saved
+                    .and_then(|w| w.frame.or(w.normal_screen))
+                    .unwrap_or([0, 0, 800, 600]);
+                let h = platform::hwnd(p.source.handle);
+                let mut current = RECT::default();
+                if p.parking.is_none()
+                    && IsIconic(h) == 0
+                    && IsWindowVisible(h) != 0
+                    && GetWindowRect(h, &mut current) != 0
+                    && !MonitorFromRect(&current, MONITOR_DEFAULTTONULL).is_null()
+                {
+                    frame = [current.left, current.top, current.right, current.bottom];
+                }
+                Some(Member {
+                    handle: p.source.handle,
+                    token: p.chrome.token,
+                    title: p.source.title.clone(),
+                    frame,
+                    focused: focus == Some(p.source.handle),
+                    ready: p.parking.is_none(),
+                })
+            })
+            .collect::<Vec<_>>();
+        members.sort_by_key(|m| m.focused);
+        members
+    }
+    pub(super) fn tile_for_preview(&self, index: usize) -> Rect {
+        self.previews
+            .get(index)
+            .and_then(|p| self.tiles.iter().find(|t| t.key == p.chrome.app_key))
+            .map(|t| t.area)
+            .unwrap_or([0, -10000, 0, -9990])
+    }
+    pub(super) fn tile_at(&self, x: i32, y: i32) -> Option<String> {
+        let v = self.viewport();
+        if y < v[1] || y >= v[3] {
+            return None;
+        }
+        self.tiles
+            .iter()
+            .find(|t| spatial_model::contains(t.area, x, y))
+            .map(|t| t.key.clone())
+    }
+    pub(super) unsafe fn layout_app_tiles(&mut self) {
+        let mut apps = std::collections::BTreeMap::new();
+        for p in &self.previews {
+            apps.entry((p.chrome.app_name.to_lowercase(), p.chrome.app_key.clone()))
+                .or_insert((p.chrome.app_name.clone(), Vec::new()))
+                .1
+                .push(p.source.handle);
+        }
+        let live = apps
+            .keys()
+            .map(|(_, key)| key.clone())
+            .collect::<std::collections::HashSet<_>>();
+        self.app_controls.retain(|key, _| live.contains(key));
+        self.mini_top.retain(|key, _| live.contains(key));
+        self.app_focus.retain(|key, h| {
+            live.contains(key)
+                && self
+                    .previews
+                    .iter()
+                    .any(|p| p.source.handle == *h && p.chrome.app_key == *key)
+        });
+        let v = self.viewport();
+        let height = self.px(apps.len() as i32 * TILE_HEIGHT);
+        self.scroll = self.scroll.clamp(0, (height - (v[3] - v[1]).max(0)).max(0));
+        let info = SCROLLINFO {
+            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
+            nMin: 0,
+            nMax: (height - 1).max(0),
+            nPage: (v[3] - v[1]).max(0) as u32,
+            nPos: self.scroll,
+            ..Default::default()
+        };
+        SetScrollInfo(self.window, SB_VERT, &info, 1);
+        let w = (v[2] - self.px(20)).max(20);
+        let third = (w - self.px(12)) / 3;
+        for (id, x, width) in [
+            (AUTO, self.px(10), third),
+            (RESTORE_ALL, self.px(16) + third, third),
+            (DIAGNOSTICS, self.px(22) + 2 * third, third),
+        ] {
+            MoveWindow(self.control(id), x, self.px(10), width, self.px(28), 1);
+        }
+        for id in [VIEW, GROUPS] {
+            ShowWindow(self.control(id), SW_HIDE);
+        }
+        for g in self.group_controls.values() {
+            g.hide();
+        }
+        for p in &self.previews {
+            p.chrome.layout([0, -10000, 1, -9990], v);
+            p.chrome.menu.hide();
+        }
+        let monitors = self.app_monitors();
+        let mut tiles = Vec::new();
+        let mut rendered = std::collections::HashSet::new();
+        for (index, ((_, key), (name, handles))) in apps.into_iter().enumerate() {
+            let top = v[1] + self.px(index as i32 * TILE_HEIGHT) - self.scroll;
+            let a = [self.px(10), top, v[2] - self.px(10), top + self.px(150)];
+            let canvas = [
+                a[0] + self.px(8),
+                a[1] + self.px(42),
+                a[2] - self.px(8),
+                a[3] - self.px(8),
+            ];
+            let members = self.app_members(&key);
+            let scene = spatial_model::arrange(&monitors, &members, canvas, false);
+            if !self.app_controls.contains_key(&key) {
+                match crate::sections::Button::new(self.window, APP_TOGGLE, "", self.font) {
+                    Ok(b) => {
+                        self.app_controls.insert(key.clone(), b);
+                    }
+                    Err(e) => {
+                        self.notice = e;
+                        continue;
+                    }
+                }
+            }
+            let shown = self
+                .previews
+                .iter()
+                .filter(|p| p.chrome.app_key == key && p.presented)
+                .count();
+            let active = self.active_app.as_ref() == Some(&key) && shown > 0;
+            let label = if active && shown < handles.len() {
+                format!("{name} · {shown}/{} shown · Active", handles.len())
+            } else if active {
+                format!("{name} · {} windows · Active", handles.len())
+            } else if shown > 0 {
+                format!("{name} · {shown}/{} shown", handles.len())
+            } else {
+                format!("{name} · {} windows", handles.len())
+            };
+            let button = &self.app_controls[&key];
+            button.label(&label);
+            button.layout(
+                [
+                    a[0] + self.px(40),
+                    a[1] + self.px(4),
+                    a[2] - self.px(6),
+                    a[1] + self.px(34),
+                ],
+                v,
+            );
+            if let Some(top) = members
+                .iter()
+                .rev()
+                .find(|m| m.focused)
+                .or(members.last())
+                .map(|m| m.handle)
+            {
+                if self.backend == Backend::Dwm && self.mini_top.get(&key) != Some(&top) {
+                    if let Some(p) = self.previews.iter_mut().find(|p| p.source.handle == top) {
+                        if let Ok(renderer) =
+                            Renderer::create(self.backend, self.window, platform::hwnd(top))
+                        {
+                            p.thumbnail = renderer;
+                        }
+                    }
+                    self.mini_top.insert(key.clone(), top);
+                }
+            }
+            let clip = spatial_model::intersection(canvas, v);
+            for (handle, r) in &scene.windows {
+                rendered.insert(*handle);
+                if let Some(p) = self.previews.iter().find(|p| p.source.handle == *handle) {
+                    p.thumbnail.layout(
+                        [r[0] + 1, r[1] + 1, r[2] - 1, r[3] - 1],
+                        if p.parking.is_none() { clip } else { [0; 4] },
+                    );
+                }
+            }
+            tiles.push(Tile {
+                key,
+                area: a,
+                canvas,
+                scene,
+            });
+        }
+        for p in &self.previews {
+            if !rendered.contains(&p.source.handle) {
+                p.thumbnail.layout([0; 4], [0; 4]);
+            }
+        }
+        self.tiles = tiles;
+        if self.active_app.as_ref().is_some_and(|key| {
+            !self
+                .previews
+                .iter()
+                .any(|p| p.presented && p.chrome.app_key == *key)
+        }) {
+            self.active_app = None;
+        }
+        self.sync_diagnostics();
+        self.sync_overview();
+        InvalidateRect(self.window, null(), 0);
+    }
+    pub(super) unsafe fn paint_app_tiles(&self) {
+        let mut ps = std::mem::zeroed();
+        let dc = BeginPaint(self.window, &mut ps);
+        let mut client = RECT::default();
+        GetClientRect(self.window, &mut client);
+        FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
+        SelectObject(dc, self.font);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let draw = |text: &str, a: Rect, flags: u32| {
+            let text = wide(text);
+            let mut r = RECT {
+                left: a[0],
+                top: a[1],
+                right: a[2],
+                bottom: a[3],
+            };
+            DrawTextW(
+                dc,
+                text.as_ptr(),
+                (text.len() - 1) as i32,
+                &mut r,
+                flags | DT_NOPREFIX,
+            );
+        };
+        draw(
+            &self.notice,
+            [
+                self.px(10),
+                self.px(46),
+                client.right - self.px(10),
+                self.px(70),
+            ],
+            DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        draw(
+            &format!(
+                "{} apps · {} windows · right-click for overview",
+                self.tiles.len(),
+                self.previews.len()
+            ),
+            [
+                self.px(10),
+                self.px(72),
+                client.right - self.px(10),
+                self.px(96),
+            ],
+            DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        let v = self.viewport();
+        let saved = SaveDC(dc);
+        IntersectClipRect(dc, v[0], v[1], v[2], v[3]);
+        if self.tiles.is_empty() {
+            draw("Minimize an app to add it here.\n\nClick a tile to open its windows. Right-click for a spatial overview. Manual Add is in Diagnostics.",[self.px(16),v[1]+self.px(16),v[2]-self.px(16),v[3]],DT_WORDBREAK);
+        }
+        for t in &self.tiles {
+            let a = t.area;
+            if a[3] <= v[1] || a[1] >= v[3] {
+                continue;
+            }
+            let active = self.active_app.as_ref() == Some(&t.key)
+                && self
+                    .previews
+                    .iter()
+                    .any(|p| p.presented && p.chrome.app_key == t.key);
+            let r = RECT {
+                left: a[0],
+                top: a[1],
+                right: a[2],
+                bottom: a[3],
+            };
+            FrameRect(
+                dc,
+                &r,
+                GetSysColorBrush(if active {
+                    COLOR_HIGHLIGHT
+                } else {
+                    COLOR_WINDOWFRAME
+                }),
+            );
+            if let Some(p) = self.previews.iter().find(|p| p.chrome.app_key == t.key) {
+                p.chrome
+                    .draw_icon(dc, a[0] + self.px(8), a[1] + self.px(7), self.px(26));
+            }
+            let clip = spatial_model::intersection(t.canvas, v);
+            let local = SaveDC(dc);
+            IntersectClipRect(dc, clip[0], clip[1], clip[2], clip[3]);
+            for m in &t.scene.monitors {
+                let r = RECT {
+                    left: m[0],
+                    top: m[1],
+                    right: m[2],
+                    bottom: m[3],
+                };
+                FillRect(dc, &r, GetSysColorBrush(COLOR_BTNFACE));
+                FrameRect(dc, &r, GetSysColorBrush(COLOR_GRAYTEXT));
+            }
+            for (h, r) in &t.scene.windows {
+                let border = RECT {
+                    left: r[0],
+                    top: r[1],
+                    right: r[2],
+                    bottom: r[3],
+                };
+                FrameRect(dc, &border, GetSysColorBrush(COLOR_WINDOWFRAME));
+                if let Some(p) = self.previews.iter().find(|p| p.source.handle == *h) {
+                    if p.parking.is_none() {
+                        p.thumbnail
+                            .paint(dc, [r[0] + 1, r[1] + 1, r[2] - 1, r[3] - 1]);
+                    }
+                }
+            }
+            RestoreDC(dc, local);
+        }
+        RestoreDC(dc, saved);
+        EndPaint(self.window, &ps);
+    }
+    pub(super) unsafe fn activate_app(
+        &mut self,
+        key: &str,
+        requested: Option<u64>,
+    ) -> Result<(), String> {
+        let handles = self
+            .previews
+            .iter()
+            .filter(|p| p.chrome.app_key == key)
+            .map(|p| p.source.handle)
+            .collect::<Vec<_>>();
+        if handles.is_empty() {
+            return Err("App no longer has managed windows".into());
+        }
+        let focus = requested
+            .filter(|h| handles.contains(h))
+            .or_else(|| {
+                self.app_focus
+                    .get(key)
+                    .copied()
+                    .filter(|h| handles.contains(h))
+            })
+            .unwrap_or(handles[0]);
+        // A paused enrollment watcher can leave a tracked member minimized by
+        // Windows. Reconcile physical visibility before restore-all decisions.
+        for p in self
+            .previews
+            .iter_mut()
+            .filter(|p| p.chrome.app_key == key && p.parking.is_none())
+        {
+            let h = platform::hwnd(p.source.handle);
+            let mut r = RECT::default();
+            p.presented = IsWindowVisible(h) != 0
+                && IsIconic(h) == 0
+                && GetWindowRect(h, &mut r) != 0
+                && !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_null();
+        }
+        if let Some(w) = &self.overview {
+            if w.visible() {
+                w.hide();
+            }
+        }
+        self.activate_stage(&handles, Some(focus), None)?;
+        self.active_app = Some(key.into());
+        self.app_focus.insert(key.into(), focus);
+        if let Some(i) = self.previews.iter().position(|p| p.source.handle == focus) {
+            self.selected = i;
+        }
+        Ok(())
+    }
+    pub(super) unsafe fn open_only(&mut self, handle: u64) -> Result<(), String> {
+        self.session.managed(handle)?;
+        let index = self
+            .previews
+            .iter()
+            .position(|p| p.source.handle == handle)
+            .ok_or("Window no longer exists")?;
+        self.previews[index].parking = None;
+        let key = self.previews[index].chrome.app_key.clone();
+        let mut shown = self
+            .previews
+            .iter()
+            .filter(|p| p.presented)
+            .map(|p| p.source.handle)
+            .collect::<Vec<_>>();
+        let session = &mut self.session;
+        let previews = &mut self.previews;
+        let result =
+            crate::sidebar::open_individual(&mut shown, &mut self.active, handle, |action, h| {
+                let p = previews
+                    .iter_mut()
+                    .find(|p| p.source.handle == h)
+                    .ok_or("Window no longer exists")?;
+                match action {
+                    crate::sidebar::Action::Show => {
+                        session.show(h, p.latest_placement.as_ref())?;
+                        p.state = "Shown".into();
+                    }
+                    crate::sidebar::Action::Focus => {
+                        session.focus(h)?;
+                        p.state = "Active".into();
+                    }
+                    crate::sidebar::Action::Park => {
+                        return Err("Single-window opening cannot park other windows".into())
+                    }
+                }
+                Ok(())
+            });
+        for p in &mut self.previews {
+            p.presented = shown.contains(&p.source.handle);
+        }
+        if result.is_ok() {
+            self.active_group = None;
+            self.active_app = Some(key.clone());
+            self.app_focus.insert(key, handle);
+            self.selected = index;
+        }
+        result
+    }
+    pub(super) unsafe fn park_member(&mut self, handle: u64) -> Result<(), String> {
+        let original = self.session.managed(handle)?;
+        let p = self
+            .previews
+            .iter_mut()
+            .find(|p| p.source.handle == handle)
+            .ok_or("Window no longer exists")?;
+        if !p.presented {
+            return Ok(());
+        }
+        let mut latest = platform::snapshot(platform::hwnd(handle), &original.property)?;
+        if latest.frame.is_none() {
+            if let Some(o) = self
+                .watch
+                .as_ref()
+                .and_then(|w| w.geometry(platform::hwnd(handle)))
+            {
+                o.apply_to(&mut latest);
+            }
+            if latest.frame.is_none() {
+                latest.frame = p.latest_placement.as_ref().and_then(|w| w.frame);
+            }
+        }
+        crate::model::before_minimize(&mut latest);
+        p.latest_placement = Some(latest);
+        p.parking = None;
+        self.session
+            .park_with_layout(platform::hwnd(handle), p.latest_placement.as_ref())?;
+        p.presented = false;
+        p.state = "Parked".into();
+        if self.active == Some(handle) {
+            self.active = None;
+        }
+        Ok(())
+    }
+    pub(super) unsafe fn open_overview(&mut self, key: String) -> Result<(), String> {
+        let name = self
+            .previews
+            .iter()
+            .find(|p| p.chrome.app_key == key)
+            .map(|p| p.chrome.app_name.clone())
+            .ok_or("App no longer exists")?;
+        let members = self.app_members(&key);
+        let monitors = self.app_monitors();
+        if self.overview.is_none() {
+            self.overview = Some(crate::spatial::Window::new(self.window)?);
+        }
+        self.overview
+            .as_ref()
+            .unwrap()
+            .show(key, name, members, monitors, self.backend);
+        Ok(())
+    }
+    pub(super) unsafe fn sync_overview(&self) {
+        if let Some(w) = &self.overview {
+            if w.visible() {
+                let key = w.key();
+                let members = self.app_members(&key);
+                w.update(members, self.app_monitors(), self.backend);
+            }
+        }
+    }
+    pub(super) unsafe fn tile_context(&mut self, source: HWND, l: LPARAM) {
+        let key = self
+            .app_controls
+            .iter()
+            .find(|(_, b)| b.handle == source)
+            .map(|(key, _)| key.clone())
+            .or_else(|| {
+                if l == -1 {
+                    self.previews
+                        .get(self.selected)
+                        .map(|p| p.chrome.app_key.clone())
+                } else {
+                    let mut p = POINT {
+                        x: (l as u16) as i16 as i32,
+                        y: ((l >> 16) as u16) as i16 as i32,
+                    };
+                    ScreenToClient(self.window, &mut p);
+                    self.tile_at(p.x, p.y)
+                }
+            });
+        if let Some(key) = key {
+            if let Err(e) = self.open_overview(key) {
+                self.show_error(e);
+            }
+        }
+    }
+}

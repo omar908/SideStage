@@ -135,6 +135,7 @@ pub fn windows() -> Vec<Candidate> {
 #[derive(Clone)]
 pub struct Monitor {
     pub area: RECT,
+    pub bounds: RECT,
     pub label: String,
 }
 pub fn monitors() -> Vec<Monitor> {
@@ -145,6 +146,7 @@ pub fn monitors() -> Vec<Monitor> {
             let n = info.szDevice.iter().position(|x| *x == 0).unwrap_or(32);
             (*(data as *mut Vec<Monitor>)).push(Monitor {
                 area: info.monitorInfo.rcWork,
+                bounds: info.monitorInfo.rcMonitor,
                 label: String::from_utf16_lossy(&info.szDevice[..n]),
             });
         }
