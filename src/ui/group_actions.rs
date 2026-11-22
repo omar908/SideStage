@@ -185,6 +185,9 @@ pub(super) unsafe fn handle(
     w: WPARAM,
     l: LPARAM,
 ) -> bool {
+    if msg == WM_COMMAND && w & 0xffff == VIEW {
+        return view_menu(ptr, owner, l as HWND);
+    }
     if !(msg == WM_CONTEXTMENU
         || (msg == WM_COMMAND && matches!(w & 0xffff, GROUPS | CARD_MENU | GROUP_MENU)))
     {
@@ -439,6 +442,103 @@ pub(super) unsafe fn handle(
             }
             Err(e) => e,
         };
+        app.layout();
+    }
+    true
+}
+
+/// Layout candidates share window behavior; no source is moved by this menu.
+unsafe fn view_menu(ptr: *const RefCell<App>, owner: HWND, button: HWND) -> bool {
+    let items = {
+        let Ok(app) = (*ptr).try_borrow() else {
+            return true;
+        };
+        let mut items = vec![
+            Item::Action(
+                11,
+                "By application".into(),
+                app.view == crate::groups::View::Applications,
+            ),
+            Item::Action(
+                12,
+                "All windows".into(),
+                app.view == crate::groups::View::Flat,
+            ),
+            Item::Separator,
+            Item::Action(
+                21,
+                "Preview cards".into(),
+                app.density == crate::groups::Density::Preview,
+            ),
+            Item::Action(
+                22,
+                "Compact previews".into(),
+                app.density == crate::groups::Density::Compact,
+            ),
+            Item::Action(
+                23,
+                "Titles only".into(),
+                app.density == crate::groups::Density::Titles,
+            ),
+        ];
+        if app.view == crate::groups::View::Applications {
+            items.push(Item::Separator);
+            items.push(Item::Action(31, "Expand all applications".into(), false));
+            items.push(Item::Action(32, "Collapse all applications".into(), false));
+        }
+        items
+    };
+    let mut r = RECT::default();
+    GetWindowRect(button, &mut r);
+    let choice = crate::dialogs::popup(
+        owner,
+        &items,
+        POINT {
+            x: r.left,
+            y: r.bottom,
+        },
+    );
+    if IsWindow(owner) == 0 {
+        return true;
+    }
+    if let Ok(mut app) = (*ptr).try_borrow_mut() {
+        match choice {
+            Ok(0) => return true,
+            Ok(11) => app.view = crate::groups::View::Applications,
+            Ok(12) => app.view = crate::groups::View::Flat,
+            Ok(21) => app.density = crate::groups::Density::Preview,
+            Ok(22) => app.density = crate::groups::Density::Compact,
+            Ok(23) => app.density = crate::groups::Density::Titles,
+            Ok(31) => app.groups.collapsed_apps.clear(),
+            Ok(32) => {
+                app.groups.collapsed_apps = app
+                    .previews
+                    .iter()
+                    .filter(|p| app.groups.of(p.source.handle).is_none())
+                    .map(|p| p.chrome.app_key.clone())
+                    .collect()
+            }
+            Ok(_) => return true,
+            Err(e) => {
+                app.show_error(e);
+                return true;
+            }
+        }
+        app.scroll = 0;
+        if app.backend == Backend::Wgc && app.density.has_preview() {
+            SetTimer(owner, 2, 100, None);
+        } else {
+            KillTimer(owner, 2);
+        }
+        app.notice = format!(
+            "{} · {}",
+            if app.view == crate::groups::View::Applications {
+                "By application"
+            } else {
+                "All windows"
+            },
+            app.density.label()
+        );
         app.layout();
     }
     true

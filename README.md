@@ -77,10 +77,24 @@ For the cleaner sidebar UI, see [diagnostics and card checks](tests/liveness/CAR
 
 ## App organization and custom groups
 
-Use **All windows / By application** to organize ungrouped windows into collapsible
-app sections. This view does not create shared activation/minimize behavior.
+The default is **By application**. Use **View… → All windows / By application**
+to organize ungrouped windows into collapsible app sections with app icons and
+window counts. This view does not create shared activation/minimize behavior.
 Custom groups appear as separate named sections, without duplicate app cards.
 Groups/view choices are session-only; Stop and exit clear them.
+
+**View…** also provides three layouts for manual comparison:
+
+- **Preview cards:** larger thumbnails and familiar window cards (default).
+- **Compact previews:** shorter rows with smaller thumbnails.
+- **Titles only:** icons, titles, state, and actions; thumbnails are hidden and
+  WGC sessions stop until previews are enabled again.
+
+Expand all / Collapse all applications creates a quick overview of app sections.
+The next newly enrolled window expands its own app section. Layout changes affect
+presentation only: app sections do not activate/park as a group, and custom group
+membership/behavior is unchanged. Choices remain session-only. See
+[the layout comparison checklist](tests/liveness/APP-UX-COMPARISON.md).
 
 A card's **…** or right-click menu offers New group, Move to group, and Ungroup.
 Membership changes do not move windows. Each window belongs to at most one custom

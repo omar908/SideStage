@@ -66,6 +66,7 @@ struct App {
     active_group: Option<crate::groups::Id>,
     groups: crate::groups::Book,
     view: crate::groups::View,
+    density: crate::groups::Density,
     rows: Vec<crate::groups::Row>,
     group_controls: std::collections::HashMap<crate::groups::Id, crate::sections::Group>,
     app_controls: std::collections::HashMap<String, crate::sections::Button>,
@@ -99,7 +100,7 @@ impl App {
         for (id, class, label, style) in [
             (SOURCE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL),
             (ADD, "BUTTON", "Add and park", BS_PUSHBUTTON as u32),
-            (VIEW,"COMBOBOX","",CBS_DROPDOWNLIST as u32),
+            (VIEW,"BUTTON","View…",BS_PUSHBUTTON as u32),
             (GROUPS,"BUTTON","Groups…",BS_PUSHBUTTON as u32),
             (DIAGNOSTICS,"BUTTON","Diagnostics…",BS_PUSHBUTTON as u32),
             (DIAG_METRICS,"STATIC","",SS_NOPREFIX),
@@ -177,15 +178,6 @@ impl App {
             );
         }
         SendMessageW(self.control(BACKEND), CB_SETCURSEL, 0, 0);
-        for label in ["All windows", "By application"] {
-            SendMessageW(
-                self.control(VIEW),
-                CB_ADDSTRING,
-                0,
-                wide(label).as_ptr() as isize,
-            );
-        }
-        SendMessageW(self.control(VIEW), CB_SETCURSEL, 0, 0);
         self.refresh_monitors();
         self.refresh_windows();
         self.update_font();
@@ -401,11 +393,11 @@ impl App {
         }
     }
     unsafe fn layout(&mut self) {
-        self.rows = self.groups.rows(&self.metadata(), self.view);
+        self.rows = self.groups.rows(&self.metadata(), self.view, self.density);
         let mut r = RECT::default();
         GetClientRect(self.window, &mut r);
         let v = self.viewport();
-        let max = crate::model::scroll_limit(self.previews.len(), self.px(220), v[3] - v[1]);
+        let max = crate::model::scroll_limit(1, self.content_height(), v[3] - v[1]);
         self.scroll = self.scroll.clamp(0, max);
         let info = SCROLLINFO {
             cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
@@ -429,7 +421,7 @@ impl App {
                 28,
             ),
             (AUTO, self.px(10), 76, w, 28),
-            (VIEW, self.px(10), 144, (w - self.px(6)) / 2, 160),
+            (VIEW, self.px(10), 144, (w - self.px(6)) / 2, 28),
             (
                 GROUPS,
                 self.px(16) + (w - self.px(6)) / 2,
@@ -472,7 +464,7 @@ impl App {
             area[1] += self.px(72);
             p.thumbnail.layout(
                 area,
-                if p.parking.is_some() {
+                if p.parking.is_some() || !self.density.has_preview() {
                     [0; 4]
                 } else {
                     self.viewport()
@@ -482,6 +474,12 @@ impl App {
         self.layout_sections();
         self.sync_diagnostics();
         InvalidateRect(self.window, null(), 0);
+    }
+    unsafe fn toggle_app_section(&mut self, key: String) {
+        if !self.groups.collapsed_apps.remove(&key) {
+            self.groups.collapsed_apps.insert(key);
+        }
+        self.layout();
     }
     unsafe fn layout_sections(&mut self) {
         self.group_controls
@@ -606,17 +604,23 @@ impl App {
                         .unwrap_or("Application");
                     let c = &self.app_controls[&key];
                     c.label(&format!(
-                        "{} {} · {}",
+                        "{} {} · {} window{}",
                         if self.groups.collapsed_apps.contains(&key) {
                             "▸"
                         } else {
                             "▾"
                         },
                         name,
-                        members.len()
+                        members.len(),
+                        if members.len() == 1 { "" } else { "s" }
                     ));
                     c.layout(
-                        [a[0], a[1] + self.px(4), a[2], a[3] - self.px(6)],
+                        [
+                            a[0] + self.px(38),
+                            a[1] + self.px(4),
+                            a[2],
+                            a[3] - self.px(6),
+                        ],
                         self.viewport(),
                     );
                 }
@@ -626,15 +630,6 @@ impl App {
     }
     unsafe fn command(&mut self, id: usize, notification: u32) {
         let result = match id {
-            VIEW if notification == CBN_SELCHANGE => {
-                self.view = if SendMessageW(self.control(VIEW), CB_GETCURSEL, 0, 0) == 1 {
-                    crate::groups::View::Applications
-                } else {
-                    crate::groups::View::Flat
-                };
-                self.scroll = 0;
-                Ok(())
-            }
             DIAGNOSTICS => {
                 self.sync_diagnostics();
                 if let Some(d) = &self.diagnostics {
@@ -765,7 +760,17 @@ impl App {
             let status = self
                 .previews
                 .get(self.selected)
-                .map(|p| format!("{}\n{}", self.notice, p.thumbnail.status()))
+                .map(|p| {
+                    format!(
+                        "{}\n{}",
+                        self.notice,
+                        if self.density.has_preview() {
+                            p.thumbnail.status()
+                        } else {
+                            "Previews hidden (Titles only)".into()
+                        }
+                    )
+                })
                 .unwrap_or_else(|| self.notice.clone());
             let geometry = self
                 .previews
@@ -1076,7 +1081,7 @@ impl App {
                     p.thumbnail = renderer;
                 }
                 self.backend = next;
-                if next == Backend::Wgc {
+                if next == Backend::Wgc && self.density.has_preview() {
                     SetTimer(self.window, 2, 100, None);
                 } else {
                     KillTimer(self.window, 2);
@@ -1095,7 +1100,8 @@ impl App {
         }
     }
     unsafe fn capture_tick(&self) {
-        if self.backend == Backend::Wgc && IsIconic(self.window) == 0 {
+        if self.backend == Backend::Wgc && self.density.has_preview() && IsIconic(self.window) == 0
+        {
             for i in 0..self.previews.len() {
                 let a = self.card_area(i);
                 let v = self.viewport();
@@ -1423,9 +1429,14 @@ impl App {
         );
         draw(
             &format!(
-                "{} windows · minimize enrollment {}",
+                "{} windows · {} · {}",
                 self.previews.len(),
-                if self.auto_enroll { "on" } else { "paused" }
+                if self.view == crate::groups::View::Applications {
+                    "By app"
+                } else {
+                    "All"
+                },
+                self.density.label()
             ),
             [
                 self.px(10),
@@ -1441,6 +1452,22 @@ impl App {
         let saved_dc = SaveDC(dc);
         let clip = self.viewport();
         IntersectClipRect(dc, clip[0], clip[1], clip[2], clip[3]);
+        for row in &self.rows {
+            if let crate::groups::Kind::Application(key) = &row.kind {
+                let a = self.row_area(row);
+                if a[3] <= clip[1] || a[1] >= clip[3] {
+                    continue;
+                }
+                if let Some(p) = self
+                    .previews
+                    .iter()
+                    .find(|p| p.chrome.app_key == *key && self.groups.of(p.source.handle).is_none())
+                {
+                    p.chrome
+                        .draw_icon(dc, a[0] + self.px(5), a[1] + self.px(10), self.px(24));
+                }
+            }
+        }
         for (i, p) in self.previews.iter().enumerate() {
             let a = self.card_area(i);
             if ps.rcPaint.bottom <= a[1] || ps.rcPaint.top >= a[3] {
@@ -1463,7 +1490,7 @@ impl App {
                 left: a[0] + 1,
                 top: a[1] + 1,
                 right: a[2] - 1,
-                bottom: a[1] + self.px(70),
+                bottom: (a[1] + self.px(70)).min(a[3] - 1),
             };
             FillRect(
                 dc,
@@ -1511,7 +1538,9 @@ impl App {
                 DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
             );
             SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-            if p.parking.is_some() {
+            if !self.density.has_preview() {
+                // Titles-only keeps native actions but releases preview rendering.
+            } else if p.parking.is_some() {
                 draw(
                     "Preparing preview…",
                     [
@@ -1768,10 +1797,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     .find(|(_, b)| b.handle == source)
                     .map(|(key, _)| key.clone())
                 {
-                    if !app.groups.collapsed_apps.remove(&key) {
-                        app.groups.collapsed_apps.insert(key);
-                    }
-                    app.layout();
+                    app.toggle_app_section(key);
                 }
                 return 0;
             }
@@ -1825,6 +1851,19 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let x = (l as u16) as i16 as i32;
             let y = ((l >> 16) as u16) as i16 as i32;
             if y < app.viewport()[1] {
+                return 0;
+            }
+            let application = app.rows.iter().find_map(|row| {
+                if let crate::groups::Kind::Application(key) = &row.kind {
+                    let a = app.row_area(row);
+                    if x >= a[0] && x < a[2] && y >= a[1] && y < a[3] {
+                        return Some(key.clone());
+                    }
+                }
+                None
+            });
+            if let Some(key) = application {
+                app.toggle_app_section(key);
                 return 0;
             }
             for i in 0..app.previews.len() {
@@ -1897,7 +1936,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         active: None,
         active_group:None,
         groups:crate::groups::Book::default(),
-        view:crate::groups::View::Flat,
+        view:crate::groups::View::Applications,
+        density:crate::groups::Density::Preview,
         rows:Vec::new(),
         group_controls:std::collections::HashMap::new(),
         app_controls:std::collections::HashMap::new(),

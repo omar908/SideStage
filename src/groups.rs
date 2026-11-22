@@ -21,6 +21,32 @@ pub enum View {
     Flat,
     Applications,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Density {
+    #[default]
+    Preview,
+    Compact,
+    Titles,
+}
+impl Density {
+    pub fn height(self) -> i32 {
+        match self {
+            Self::Preview => 220,
+            Self::Compact => 132,
+            Self::Titles => 76,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Preview => "Preview cards",
+            Self::Compact => "Compact previews",
+            Self::Titles => "Titles only",
+        }
+    }
+    pub fn has_preview(self) -> bool {
+        self != Self::Titles
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Group(Id),
@@ -112,7 +138,7 @@ impl Book {
             }
         }
     }
-    pub fn rows(&self, windows: &[Window], view: View) -> Vec<Row> {
+    pub fn rows(&self, windows: &[Window], view: View, density: Density) -> Vec<Row> {
         let mut rows = Vec::new();
         let mut top = 0;
         let mut push = |kind, height| {
@@ -123,14 +149,14 @@ impl Book {
             push(Kind::Group(g.id), 84);
             if !g.collapsed {
                 for w in windows.iter().filter(|w| self.of(w.handle) == Some(g.id)) {
-                    push(Kind::Window(w.handle), 220);
+                    push(Kind::Window(w.handle), density.height());
                 }
             }
         }
         match view {
             View::Flat => {
                 for w in windows.iter().filter(|w| self.of(w.handle).is_none()) {
-                    push(Kind::Window(w.handle), 220);
+                    push(Kind::Window(w.handle), density.height());
                 }
             }
             View::Applications => {
@@ -149,7 +175,7 @@ impl Book {
                             .iter()
                             .filter(|w| self.of(w.handle).is_none() && w.app_key == key)
                         {
-                            push(Kind::Window(w.handle), 220);
+                            push(Kind::Window(w.handle), density.height());
                         }
                     }
                 }
@@ -176,7 +202,10 @@ mod tests {
                 app_name: "App".into(),
             },
         ];
-        assert_eq!(b.rows(&windows, View::Applications).len(), 3);
+        assert_eq!(
+            b.rows(&windows, View::Applications, Density::Preview).len(),
+            3
+        );
         assert_eq!(b.of(1), None);
         let a = b.create("Work").unwrap();
         let c = b.create("Other").unwrap();
@@ -186,13 +215,13 @@ mod tests {
         assert_eq!(b.of(1), Some(c));
         assert_eq!(b.of(2), None);
         b.group_mut(c).unwrap().collapsed = true;
-        let rows = b.rows(&windows, View::Applications);
+        let rows = b.rows(&windows, View::Applications, Density::Preview);
         assert!(!rows.iter().any(|r| r.kind == Kind::Window(1)));
         assert!(rows.iter().any(|r| r.kind == Kind::Window(2)));
         b.dissolve(c);
         assert_eq!(b.of(1), None);
         assert!(b
-            .rows(&windows, View::Flat)
+            .rows(&windows, View::Flat, Density::Preview)
             .iter()
             .any(|r| r.kind == Kind::Window(1)));
     }
@@ -205,5 +234,50 @@ mod tests {
         b.prune(&HashSet::new());
         assert_eq!(b.of(1), None);
         assert!(b.group(id).unwrap().last_focus.is_none());
+    }
+}
+
+#[cfg(test)]
+mod density_tests {
+    use super::*;
+    #[test]
+    fn all_densities_preserve_membership_and_contiguous_scroll_geometry() {
+        let mut b = Book::default();
+        let id = b.create("Work").unwrap();
+        b.assign(1, id).unwrap();
+        let windows = (1..=3)
+            .map(|h| Window {
+                handle: h,
+                app_key: "app".into(),
+                app_name: "App".into(),
+            })
+            .collect::<Vec<_>>();
+        for density in [Density::Preview, Density::Compact, Density::Titles] {
+            let rows = b.rows(&windows, View::Applications, density);
+            let handles = rows
+                .iter()
+                .filter_map(|r| {
+                    if let Kind::Window(h) = r.kind {
+                        Some(h)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(handles, vec![1, 2, 3]);
+            assert_eq!(b.of(1), Some(id));
+            assert_eq!(b.of(2), None);
+            let mut top = 0;
+            for r in rows {
+                assert_eq!(r.top, top);
+                if matches!(r.kind, Kind::Window(_)) {
+                    assert_eq!(r.height, density.height());
+                }
+                top += r.height;
+            }
+            assert_eq!(top, 84 + 46 + 3 * density.height());
+        }
+        assert!(!Density::Titles.has_preview());
+        assert!(Density::Compact.has_preview());
     }
 }

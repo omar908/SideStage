@@ -290,3 +290,31 @@ is not restored. See [manual checks](../tests/liveness/FULL-SIZE-PARKING.md).
 Twenty-one unit tests, including displayed-vs-normal frame selection and cached
 identity matching, passed before manual testing. App-based organization remains
 the recommended next UX refinement; custom group creation stays proof-of-concept.
+
+### Sizing manual acceptance
+
+The user confirmed the sizing changes work in local manual testing. No detailed
+per-app or monitor matrix was supplied; this is qualitative acceptance only.
+
+## App-based UX comparison iteration (manual validation pending)
+
+By application is now the startup view, with icons/counts on app sections. A
+non-modal View menu compares Preview cards, Compact previews, and Titles only in
+one executable, plus Expand/Collapse all applications. Density is presentation
+only; sources and custom group behavior stay unchanged. Titles only hides DWM
+thumbnails and closes WGC sessions, while retaining native window actions.
+Scroll bounds now use actual row/section heights instead of an obsolete fixed
+220-pixel-per-window assumption. Row tests verify identical membership and
+contiguous geometry across variants. See [manual comparison](../tests/liveness/APP-UX-COMPARISON.md).
+
+### App-based layout manual acceptance
+
+The user confirmed the app-based layouts work locally. Twenty-two tests,
+formatting, Clippy, and release compilation passed before this feedback.
+
+Next UX discussion: a lean group representation with click-to-activate-all and
+a right-click miniature desktop showing member placement and individual selection.
+The user prefers a spatial overview over a stacked top-preview representation.
+This would change app-section activation semantics; scope, overlap handling,
+monitor representation, and menu access need agreement before implementation.
+No spatial overview or changed app activation behavior is included in this commit.
