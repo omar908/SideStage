@@ -72,6 +72,44 @@ impl App {
             .find(|t| spatial_model::contains(t.area, x, y))
             .map(|t| t.key.clone())
     }
+    pub(super) fn sidebar_preview_at(&self, x: i32, y: i32) -> Option<(u64, u64)> {
+        self.tiles.iter().find_map(|tile| {
+            match spatial_model::sidebar_hit(
+                tile.area,
+                tile.canvas,
+                self.viewport(),
+                &tile.scene.windows,
+                x,
+                y,
+            ) {
+                Some(spatial_model::SidebarTarget::Window(handle)) => self
+                    .previews
+                    .iter()
+                    .find(|p| p.source.handle == handle && p.parking.is_none())
+                    .map(|p| (handle, p.chrome.token)),
+                _ => None,
+            }
+        })
+    }
+    pub(super) unsafe fn set_sidebar_hover(&mut self, target: Option<(u64, u64)>) {
+        if self.sidebar_hover != target {
+            self.sidebar_hover = target;
+            InvalidateRect(self.window, null(), 0);
+        }
+    }
+    pub(super) unsafe fn refresh_sidebar_hover(&mut self) {
+        if !self.app_mode {
+            return;
+        }
+        let mut p = POINT::default();
+        let target = if GetCursorPos(&mut p) != 0 && WindowFromPoint(p) == self.window {
+            ScreenToClient(self.window, &mut p);
+            self.sidebar_preview_at(p.x, p.y)
+        } else {
+            None
+        };
+        self.set_sidebar_hover(target);
+    }
     pub(super) unsafe fn layout_app_tiles(&mut self) {
         let mut apps = std::collections::BTreeMap::new();
         for p in &self.previews {
@@ -85,7 +123,7 @@ impl App {
             .map(|(_, key)| key.clone())
             .collect::<std::collections::HashSet<_>>();
         self.app_controls.retain(|key, _| live.contains(key));
-        self.mini_top.retain(|key, _| live.contains(key));
+        self.mini_order.retain(|key, _| live.contains(key));
         self.app_focus.retain(|key, h| {
             live.contains(key)
                 && self
@@ -141,7 +179,7 @@ impl App {
                 a[3] - self.px(8),
             ];
             let members = self.app_members(&key);
-            let scene = spatial_model::arrange(&monitors, &members, canvas, false);
+            let mut scene = spatial_model::arrange(&monitors, &members, canvas, false);
             if !self.app_controls.contains_key(&key) {
                 match crate::sections::Button::new(self.window, APP_TOGGLE, "", self.font) {
                     Ok(b) => {
@@ -179,22 +217,36 @@ impl App {
                 ],
                 v,
             );
-            if let Some(top) = members
+            let order = members
                 .iter()
-                .rev()
-                .find(|m| m.focused)
-                .or(members.last())
-                .map(|m| m.handle)
-            {
-                if self.backend == Backend::Dwm && self.mini_top.get(&key) != Some(&top) {
-                    if let Some(p) = self.previews.iter_mut().find(|p| p.source.handle == top) {
-                        if let Ok(renderer) =
-                            Renderer::create(self.backend, self.window, platform::hwnd(top))
-                        {
-                            p.thumbnail = renderer;
+                .map(|m| (m.handle, m.token, m.ready))
+                .collect::<Vec<_>>();
+            if self.backend == Backend::Dwm && self.mini_order.get(&key) != Some(&order) {
+                // Rebuild only when membership/readiness/focus order changes, never on hover.
+                // Register in the same order used for drawing and reverse-order hit testing.
+                let renderers = members
+                    .iter()
+                    .map(|m| {
+                        Renderer::create(self.backend, self.window, platform::hwnd(m.handle))
+                            .map(|r| (m.handle, r))
+                    })
+                    .collect::<Result<Vec<_>, _>>();
+                match renderers {
+                    Ok(renderers) => {
+                        for (handle, renderer) in renderers {
+                            if let Some(p) =
+                                self.previews.iter_mut().find(|p| p.source.handle == handle)
+                            {
+                                p.thumbnail = renderer;
+                            }
                         }
+                        self.mini_order.insert(key.clone(), order);
                     }
-                    self.mini_top.insert(key.clone(), top);
+                    Err(error) => {
+                        // No clickable preview if its native stacking order cannot be established.
+                        scene.windows.clear();
+                        self.notice = error;
+                    }
                 }
             }
             let clip = spatial_model::intersection(canvas, v);
@@ -202,7 +254,7 @@ impl App {
                 rendered.insert(*handle);
                 if let Some(p) = self.previews.iter().find(|p| p.source.handle == *handle) {
                     p.thumbnail.layout(
-                        [r[0] + 1, r[1] + 1, r[2] - 1, r[3] - 1],
+                        [r[0] + 2, r[1] + 2, r[2] - 2, r[3] - 2],
                         if p.parking.is_none() { clip } else { [0; 4] },
                     );
                 }
@@ -220,6 +272,7 @@ impl App {
             }
         }
         self.tiles = tiles;
+        self.refresh_sidebar_hover();
         if self.active_app.as_ref().is_some_and(|key| {
             !self
                 .previews
@@ -261,13 +314,23 @@ impl App {
                 self.visuals.text(),
             );
         };
+        let hovered = self.sidebar_hover.and_then(|(handle, token)| {
+            self.previews.iter().find(|p| {
+                p.source.handle == handle && p.chrome.token == token && p.parking.is_none()
+            })
+        });
+        let title = hovered
+            .map(|p| format!("Window: {}", p.source.title))
+            .unwrap_or_else(|| {
+                format!(
+                    "{} apps · {} windows{}",
+                    self.tiles.len(),
+                    self.previews.len(),
+                    if self.auto_enroll { "" } else { " · Paused" }
+                )
+            });
         draw(
-            &format!(
-                "{} apps · {} windows{}",
-                self.tiles.len(),
-                self.previews.len(),
-                if self.auto_enroll { "" } else { " · Paused" }
-            ),
+            &title,
             [
                 self.px(14),
                 self.px(16),
@@ -359,11 +422,29 @@ impl App {
                         bottom: a[3],
                     });
                 }
-                FrameRect(dc, &border, self.visuals.border());
+                let selected = hovered.is_some_and(|p| p.source.handle == *h);
+                FrameRect(
+                    dc,
+                    &border,
+                    if selected {
+                        self.visuals.accent()
+                    } else {
+                        self.visuals.border()
+                    },
+                );
+                if selected {
+                    let inset = RECT {
+                        left: border.left + 1,
+                        top: border.top + 1,
+                        right: border.right - 1,
+                        bottom: border.bottom - 1,
+                    };
+                    FrameRect(dc, &inset, self.visuals.accent());
+                }
                 if let Some(p) = self.previews.iter().find(|p| p.source.handle == *h) {
                     if p.parking.is_none() {
                         p.thumbnail
-                            .paint(dc, [r[0] + 1, r[1] + 1, r[2] - 1, r[3] - 1]);
+                            .paint(dc, [r[0] + 2, r[1] + 2, r[2] - 2, r[3] - 2]);
                     }
                 }
             }
@@ -507,6 +588,7 @@ impl App {
         Ok(())
     }
     pub(super) unsafe fn open_overview(&mut self, key: String) -> Result<(), String> {
+        self.set_sidebar_hover(None);
         let name = self
             .previews
             .iter()

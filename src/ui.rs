@@ -16,7 +16,12 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::{LibraryLoader::GetModuleHandleW, SystemServices::SS_NOPREFIX, Threading::*},
-    UI::{Controls::SetScrollInfo, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{
+        Controls::{SetScrollInfo, WM_MOUSELEAVE},
+        HiDpi::*,
+        Input::KeyboardAndMouse::*,
+        WindowsAndMessaging::*,
+    },
 };
 
 const HOTKEY: i32 = 41;
@@ -50,7 +55,9 @@ struct App {
     app_mode: bool,
     tiles: Vec<apps_ui::Tile>,
     app_focus: std::collections::HashMap<String, u64>,
-    mini_top: std::collections::HashMap<String, u64>,
+    mini_order: std::collections::HashMap<String, Vec<(u64, u64, bool)>>,
+    sidebar_hover: Option<(u64, u64)>,
+    sidebar_mouse_tracking: bool,
     active_app: Option<String>,
     overview: Option<crate::spatial::Window>,
     dock: Option<crate::dock::Dock>,
@@ -1104,7 +1111,7 @@ impl App {
                     p.thumbnail = renderer;
                 }
                 self.backend = next;
-                self.mini_top.clear();
+                self.mini_order.clear();
                 if next == Backend::Wgc && self.density.has_preview() {
                     SetTimer(self.window, 2, 100, None);
                 } else {
@@ -1430,6 +1437,7 @@ impl App {
         }
         self.sync_diagnostics();
         self.sync_overview();
+        self.refresh_sidebar_hover();
     }
     unsafe fn paint(&self) {
         if self.app_mode {
@@ -1683,6 +1691,14 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             &mut data,
         );
     }
+    if msg == WM_SETCURSOR && w as HWND != h {
+        let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
+        if !ptr.is_null() {
+            if let Ok(mut a) = (*ptr).try_borrow_mut() {
+                a.set_sidebar_hover(None);
+            }
+        }
+    }
     // Do not hold an App borrow while DefWindowProc runs a modal move/resize loop.
     if !matches!(
         msg,
@@ -1700,6 +1716,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_CONTEXTMENU
             | WM_VSCROLL
             | WM_MOUSEWHEEL
+            | WM_MOUSEMOVE
+            | WM_MOUSELEAVE
             | WM_EXITSIZEMOVE
             | crate::dock::MESSAGE
             | crate::minimize::MESSAGE
@@ -1998,11 +2016,41 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             }
             0
         }
+        WM_MOUSEMOVE => {
+            if app.app_mode {
+                let x = (l as u16) as i16 as i32;
+                let y = ((l >> 16) as u16) as i16 as i32;
+                let target = app.sidebar_preview_at(x, y);
+                app.set_sidebar_hover(target);
+                if !app.sidebar_mouse_tracking {
+                    let mut event = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: h,
+                        dwHoverTime: 0,
+                    };
+                    app.sidebar_mouse_tracking = TrackMouseEvent(&mut event) != 0;
+                }
+            }
+            0
+        }
+        WM_MOUSELEAVE => {
+            app.sidebar_mouse_tracking = false;
+            app.set_sidebar_hover(None);
+            0
+        }
         WM_LBUTTONDOWN => {
             let x = (l as u16) as i16 as i32;
             let y = ((l >> 16) as u16) as i16 as i32;
             if app.app_mode {
-                if let Some(key) = app.tile_at(x, y) {
+                if let Some((handle, _)) = app.sidebar_preview_at(x, y) {
+                    let result = app.open_only(handle);
+                    app.notice = match result {
+                        Ok(()) => "Opened one window; others unchanged.".into(),
+                        Err(e) => e,
+                    };
+                    app.layout();
+                } else if let Some(key) = app.tile_at(x, y) {
                     let result = app.activate_app(&key, None);
                     app.notice = match result {
                         Ok(()) => "App windows restored.".into(),
@@ -2083,7 +2131,9 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         app_mode: true,
         tiles: Vec::new(),
         app_focus: std::collections::HashMap::new(),
-        mini_top: std::collections::HashMap::new(),
+        mini_order: std::collections::HashMap::new(),
+        sidebar_hover: None,
+        sidebar_mouse_tracking: false,
         active_app: None,
         overview: None,
         dock: None,

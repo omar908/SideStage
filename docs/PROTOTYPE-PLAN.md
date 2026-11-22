@@ -361,3 +361,11 @@ The sidebar now uses a borderless topmost tool-window/appbar style, with no task
 Tile backgrounds and monitor planes use premultiplied translucent tint rather than opaque cards; titles use documented composited theme text. Source previews retain opaque alpha. Native control/list surfaces and small icon badges stay opaque. Unsupported, high-contrast, transparency-off, and energy-saver paths remain solid. The shell-style invariants have a regression test; native desktop/show-desktop, resizing, scrolling, theme, and capture behavior await manual testing.
 
 Manual acceptance: the user tested the shell panel and reported that everything works. Automated validation passed 31 tests, Clippy with warnings denied, formatting, and the release build. Individual high-contrast, remote-session, and multiple-monitor configurations remain unverified unless separately recorded.
+
+## Direct sidebar window selection (manual acceptance passed)
+
+Sidebar preview clicks reuse the identity-checked Open only path. App headers/icons and empty tile space retain whole-app activation; right-click still opens the spatial overview. Hover stores source handle plus enrollment token, paints a two-pixel outline, and shows the window title in the compact top header. It never raises previews, moves sources, adds capture timers, or changes the tile geometry. Hover is cleared on leaving/child controls and refreshed after scrolling/layout changes using the current pointer.
+
+Hit-testing respects tile/canvas/viewport clipping and front-to-back draw order. DWM thumbnail registration now matches the entire scene order, refreshed only on membership/readiness/focus-order/backend changes, so older focus changes cannot leave a different native order from hit testing. If order registration fails, that app has no clickable preview until rebuilt. WGC retains its GDI paint order. Tests cover overlap, header/empty-space behavior, and scrolled/clipped pixels; existing single-window tests verify other windows are not parked. See tests/liveness/SIDEBAR-CLICKS.md for native acceptance.
+
+Manual acceptance: the user tested individual sidebar preview clicks and hover behavior and reported that everything works. All 34 automated tests, Clippy with warnings denied, formatting, and the release build passed.

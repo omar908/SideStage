@@ -34,6 +34,30 @@ pub fn hit(windows: &[(u64, Rect)], x: i32, y: i32) -> Option<u64> {
         .find(|(_, r)| contains(*r, x, y))
         .map(|(h, _)| *h)
 }
+/// Sidebar headers/empty space open the app; only visible preview pixels target a member.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SidebarTarget {
+    App,
+    Window(u64),
+}
+pub fn sidebar_hit(
+    area: Rect,
+    canvas: Rect,
+    viewport: Rect,
+    windows: &[(u64, Rect)],
+    x: i32,
+    y: i32,
+) -> Option<SidebarTarget> {
+    if !contains(area, x, y) || !contains(viewport, x, y) {
+        return None;
+    }
+    if contains(canvas, x, y) {
+        if let Some(handle) = hit(windows, x, y) {
+            return Some(SidebarTarget::Window(handle));
+        }
+    }
+    Some(SidebarTarget::App)
+}
 pub fn arrange(monitors: &[Rect], members: &[Member], canvas: Rect, spread: bool) -> Scene {
     let fallback = [[0, 0, 1920, 1080]];
     let monitors = if monitors.is_empty() {
@@ -234,5 +258,57 @@ mod request_tests {
         assert!(r.matches(100, 1));
         assert!(!r.matches(100, 2));
         assert!(!r.matches(200, 1));
+    }
+}
+
+#[cfg(test)]
+mod sidebar_tests {
+    use super::*;
+    const TILE: Rect = [10, 48, 350, 198];
+    const CANVAS: Rect = [18, 90, 342, 190];
+    const VIEWPORT: Rect = [0, 48, 360, 600];
+    #[test]
+    fn overlapping_sidebar_previews_target_only_the_frontmost_window() {
+        let windows = [(1, [20, 100, 200, 180]), (2, [120, 110, 280, 185])];
+        assert_eq!(
+            sidebar_hit(TILE, CANVAS, VIEWPORT, &windows, 150, 130),
+            Some(SidebarTarget::Window(2))
+        );
+        assert_eq!(
+            sidebar_hit(TILE, CANVAS, VIEWPORT, &windows, 50, 130),
+            Some(SidebarTarget::Window(1))
+        );
+    }
+    #[test]
+    fn header_and_empty_canvas_open_the_app_even_if_source_bounds_extend_into_header() {
+        let windows = [(1, [20, 60, 200, 180])];
+        assert_eq!(
+            sidebar_hit(TILE, CANVAS, VIEWPORT, &windows, 50, 70),
+            Some(SidebarTarget::App)
+        );
+        assert_eq!(
+            sidebar_hit(TILE, CANVAS, VIEWPORT, &windows, 310, 110),
+            Some(SidebarTarget::App)
+        );
+        assert_eq!(
+            sidebar_hit(TILE, CANVAS, VIEWPORT, &windows, 50, 130),
+            Some(SidebarTarget::Window(1))
+        );
+    }
+    #[test]
+    fn scrolled_out_or_clipped_preview_pixels_cannot_target_a_window() {
+        let windows = [(1, [0, 60, 360, 200])];
+        assert_eq!(
+            sidebar_hit(TILE, CANVAS, [0, 120, 360, 600], &windows, 50, 110),
+            None
+        );
+        assert_eq!(
+            sidebar_hit(TILE, CANVAS, VIEWPORT, &windows, 15, 130),
+            Some(SidebarTarget::App)
+        );
+        assert_eq!(
+            sidebar_hit(TILE, CANVAS, VIEWPORT, &windows, 355, 130),
+            None
+        );
     }
 }

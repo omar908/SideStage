@@ -31,8 +31,8 @@ its icon, window count, and miniature remembered desktop layout. Tiles group
 **managed windows only**, by executable identity; other app windows stay untouched
 until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
 
-- **Click an app tile:** restore all its managed windows and focus its last-used
-  member. Switching apps parks the previous shown managed set.
+- **Click an app header/icon or empty tile space:** restore all its managed windows and focus its last-used member. Switching apps parks the previous shown managed set.
+- **Click an individual sidebar preview:** open only that window, leaving other shown windows alone and siblings parked. Hover outlines the visible preview and shows its title in the small top header; it does not raise/reorder previews or activate sources. Overlapping previews target the visible frontmost member; use the overview/list for fully covered windows.
 - **Right-click a tile:** open a larger modeless spatial overview of that app.
 - **Hover a preview:** highlight/select it and bring that preview forward inside
   the overview only. The real window stays in place and does not gain focus.

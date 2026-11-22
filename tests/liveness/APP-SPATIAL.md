@@ -12,7 +12,7 @@ monitor arrangements; real multiple-monitor hardware is not yet validated.
 1. Minimize two or more windows from one app and windows from another. One tile
    per app shows icon/count and a miniature remembered layout. The sidebar Menu contains
    Pause/Resume, Restore all/stop, Diagnostics, and Restore all/exit. Custom-group controls are absent.
-2. Click an app tile/header/body: all managed members restore, last-used member
+2. Click an app header/icon/empty tile background: all managed members restore, last-used member
    gets focus, previous shown managed app parks. Unmanaged windows stay alone.
    Minimize one member: only it parks; others remain shown. Check partial counts.
 3. Right-click a tile/header: larger spatial overview opens. Verify remembered
