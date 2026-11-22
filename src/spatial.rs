@@ -24,9 +24,21 @@ const OPEN: usize = 302;
 const ONLY: usize = 303;
 const CLOSE: usize = 304;
 const STATUS: usize = 305;
+const WINDOWS: usize = 306;
 struct Entry {
     data: Member,
     renderer: Option<Renderer>,
+    icon: OwnedIcon,
+}
+struct OwnedIcon(HICON);
+impl Drop for OwnedIcon {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.0.is_null() {
+                DestroyIcon(self.0);
+            }
+        }
+    }
 }
 struct State {
     owner: HWND,
@@ -44,6 +56,7 @@ struct State {
     visible: bool,
     font: HFONT,
     dpi: u32,
+    list_members: Vec<(u64, u64, String)>,
 }
 pub struct Window {
     pub handle: HWND,
@@ -83,6 +96,7 @@ impl Window {
             visible: false,
             font: null_mut(),
             dpi: 0,
+            list_members: Vec::new(),
         }));
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -118,12 +132,21 @@ impl Window {
         }
         for (id, label, style) in [
             (SPREAD, "Spread windows", BS_PUSHBUTTON as u32),
+            (ONLY, "Open only this window", BS_DEFPUSHBUTTON as u32),
             (OPEN, "Open app", BS_PUSHBUTTON as u32),
-            (ONLY, "Open only this window", BS_PUSHBUTTON as u32),
             (CLOSE, "Close", BS_PUSHBUTTON as u32),
             (STATUS, "", SS_NOPREFIX),
+            (
+                WINDOWS,
+                "",
+                LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32 | WS_VSCROLL | WS_BORDER,
+            ),
         ] {
-            let class = if id == STATUS { "STATIC" } else { "BUTTON" };
+            let class = match id {
+                STATUS => "STATIC",
+                WINDOWS => "LISTBOX",
+                _ => "BUTTON",
+            };
             let child = CreateWindowExW(
                 0,
                 wide(class).as_ptr(),
@@ -201,6 +224,10 @@ impl Window {
             },
         );
         SetForegroundWindow(self.handle);
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(GetDlgItem(
+            self.handle,
+            WINDOWS as i32,
+        ));
     }
     pub unsafe fn update(&self, members: Vec<Member>, monitors: Vec<Rect>, backend: Backend) {
         if let Ok(mut s) = self.state.try_borrow_mut() {
@@ -233,8 +260,12 @@ impl State {
         [
             self.px(10),
             self.px(if r.right < self.px(560) { 88 } else { 52 }),
-            r.right - self.px(10),
-            r.bottom - self.px(72),
+            if r.right >= self.px(700) {
+                r.right - self.px(270)
+            } else {
+                r.right - self.px(10)
+            },
+            r.bottom - self.px(if r.right >= self.px(700) { 90 } else { 210 }),
         ]
     }
     unsafe fn update(
@@ -261,12 +292,18 @@ impl State {
         self.entries = members
             .into_iter()
             .map(|data| {
-                let renderer = if !changed_backend {
-                    old.iter()
-                        .position(|e| e.data.handle == data.handle && e.data.token == data.token)
-                        .and_then(|i| old.remove(i).renderer)
-                } else {
-                    None
+                let previous = old
+                    .iter()
+                    .position(|e| e.data.handle == data.handle && e.data.token == data.token)
+                    .map(|i| old.remove(i));
+                let (icon, renderer) = match previous {
+                    Some(Entry { icon, renderer, .. }) => {
+                        (icon, if changed_backend { None } else { renderer })
+                    }
+                    None => (
+                        OwnedIcon(crate::cards::copy_window_icon(platform::hwnd(data.handle))),
+                        None,
+                    ),
                 };
                 let renderer = if !data.ready {
                     None
@@ -279,7 +316,11 @@ impl State {
                         }
                     })
                 };
-                Entry { data, renderer }
+                Entry {
+                    data,
+                    renderer,
+                    icon,
+                }
             })
             .collect();
         if self
@@ -350,7 +391,7 @@ impl State {
                 0,
                 wide("Segoe UI").as_ptr(),
             );
-            for id in [SPREAD, OPEN, ONLY, CLOSE, STATUS] {
+            for id in [SPREAD, OPEN, ONLY, CLOSE, STATUS, WINDOWS] {
                 SendMessageW(GetDlgItem(h, id as i32), WM_SETFONT, font as usize, 1);
             }
             if !self.font.is_null() {
@@ -363,8 +404,8 @@ impl State {
             for (id, x, y) in [
                 (SPREAD, self.px(10), 10),
                 (CLOSE, self.px(16) + width, 10),
-                (OPEN, self.px(10), 48),
-                (ONLY, self.px(16) + width, 48),
+                (ONLY, self.px(10), 48),
+                (OPEN, self.px(16) + width, 48),
             ] {
                 MoveWindow(
                     GetDlgItem(h, id as i32),
@@ -381,7 +422,7 @@ impl State {
             );
             SetWindowTextW(GetDlgItem(h, ONLY as i32), wide("Open only").as_ptr());
         } else {
-            for (id, x, width) in [(SPREAD, 10, 124), (OPEN, 140, 96), (ONLY, 242, 190)] {
+            for (id, x, width) in [(ONLY, 10, 190), (OPEN, 206, 96), (SPREAD, 308, 124)] {
                 MoveWindow(
                     GetDlgItem(h, id as i32),
                     self.px(x),
@@ -415,12 +456,66 @@ impl State {
         }
         MoveWindow(
             GetDlgItem(h, STATUS as i32),
-            self.px(10),
-            r.bottom - self.px(62),
-            (r.right - self.px(20)).max(20),
-            self.px(54),
+            self.px(52),
+            r.bottom - self.px(78),
+            (r.right - self.px(62)).max(20),
+            self.px(70),
             1,
         );
+        let canvas = self.canvas(h);
+        let wide_layout = r.right >= self.px(700);
+        MoveWindow(
+            GetDlgItem(h, WINDOWS as i32),
+            if wide_layout {
+                r.right - self.px(260)
+            } else {
+                self.px(10)
+            },
+            if wide_layout {
+                canvas[1]
+            } else {
+                r.bottom - self.px(200)
+            },
+            if wide_layout {
+                self.px(250)
+            } else {
+                (r.right - self.px(20)).max(20)
+            },
+            if wide_layout {
+                (canvas[3] - canvas[1]).max(20)
+            } else {
+                self.px(110)
+            },
+            1,
+        );
+        let mut rows = self
+            .entries
+            .iter()
+            .map(|e| (e.data.handle, e.data.token, e.data.title.clone()))
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|r| r.1);
+        let list = GetDlgItem(h, WINDOWS as i32);
+        if rows != self.list_members {
+            let scroll = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+            SendMessageW(list, WM_SETREDRAW, 0, 0);
+            SendMessageW(list, LB_RESETCONTENT, 0, 0);
+            for (_, _, title) in &rows {
+                SendMessageW(list, LB_ADDSTRING, 0, wide(title).as_ptr() as isize);
+            }
+            SendMessageW(list, LB_SETTOPINDEX, scroll.max(0) as usize, 0);
+            SendMessageW(list, WM_SETREDRAW, 1, 0);
+            InvalidateRect(list, null(), 1);
+            self.list_members = rows;
+        }
+        let selected_row = self
+            .list_members
+            .iter()
+            .position(|r| Some(r.0) == self.selected);
+        let row = selected_row.map_or(-1, |i| i as isize);
+        // Preserve independent list scrolling during periodic preview updates.
+        if SendMessageW(list, LB_GETCURSEL, 0, 0) != row {
+            SendMessageW(list, LB_SETCURSEL, row as usize, 0);
+        }
         let members = self
             .entries
             .iter()
@@ -448,7 +543,7 @@ impl State {
             .find(|e| Some(e.data.handle) == self.selected)
             .map(|e| e.data.title.as_str())
             .unwrap_or("No managed windows in this app");
-        SetWindowTextW(GetDlgItem(h,STATUS as i32),wide(&format!("{title}\nClick a preview to open the app. Right-click, or use Open only, for a single window.")).as_ptr());
+        SetWindowTextW(GetDlgItem(h,STATUS as i32),wide(&format!("{title}\n{} — selected window\nOpen only opens this window. Open app restores all.", self.name)).as_ptr());
         if self.backend == Backend::Wgc && self.visible {
             SetTimer(h, 1, 100, None);
         } else {
@@ -464,6 +559,25 @@ impl State {
         FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);
+        if let Some(entry) = self
+            .entries
+            .iter()
+            .find(|e| Some(e.data.handle) == self.selected)
+        {
+            if !entry.icon.0.is_null() {
+                DrawIconEx(
+                    dc,
+                    self.px(10),
+                    client.bottom - self.px(74),
+                    entry.icon.0,
+                    self.px(32),
+                    self.px(32),
+                    0,
+                    null_mut(),
+                    DI_NORMAL,
+                );
+            }
+        }
         let canvas = self.canvas(h);
         let saved = SaveDC(dc);
         IntersectClipRect(dc, canvas[0], canvas[1], canvas[2], canvas[3]);
@@ -581,6 +695,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         hide(h, &*ptr);
         return 0;
     }
+    if msg == DM_GETDEFID {
+        return (ONLY | ((DC_HASDEFID as usize) << 16)) as isize;
+    }
     if msg == WM_GETMINMAXINFO {
         let dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
         let mut info = MONITORINFO {
@@ -590,7 +707,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info);
         let limits = &mut *(l as *mut MINMAXINFO);
         limits.ptMinTrackSize.x = ((320. * dpi) as i32).min(info.rcWork.right - info.rcWork.left);
-        limits.ptMinTrackSize.y = ((330. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
+        limits.ptMinTrackSize.y = ((460. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
         return 0;
     }
     if msg == WM_DPICHANGED {
@@ -644,6 +761,19 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                                 .find(|e| e.data.handle == id)
                                 .map(|e| (id, e.data.token))
                         })
+                    } else if w as HWND == GetDlgItem(h, WINDOWS as i32) {
+                        let list = GetDlgItem(h, WINDOWS as i32);
+                        let mut at = p;
+                        ScreenToClient(list, &mut at);
+                        let packed = ((at.y as u16 as u32) << 16) | at.x as u16 as u32;
+                        let row = SendMessageW(list, LB_ITEMFROMPOINT, 0, packed as isize) as u32;
+                        if row >> 16 == 0 {
+                            s.list_members
+                                .get((row & 0xffff) as usize)
+                                .map(|r| (r.0, r.1))
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     },
@@ -718,12 +848,32 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 if spatial_model::contains(s.canvas(h), x, y) {
                     if let Some(id) = spatial_model::hit(&s.scene.windows, x, y) {
                         if let Some(e) = s.entries.iter().find(|e| e.data.handle == id) {
-                            action = Some((OPEN_APP, id, e.data.token));
+                            action = Some((OPEN_ONLY, id, e.data.token));
                         }
                     }
                 }
             }
             WM_COMMAND => match w & 0xffff {
+                WINDOWS => {
+                    let notification = (w >> 16) as u32;
+                    if notification == LBN_SELCHANGE {
+                        let row = SendMessageW(GetDlgItem(h, WINDOWS as i32), LB_GETCURSEL, 0, 0);
+                        if row >= 0 {
+                            if let Some((id, _, _)) = s.list_members.get(row as usize).cloned() {
+                                s.selected = Some(id);
+                                s.hover = Some(id);
+                                s.raise_preview(h, id);
+                                s.layout(h);
+                            }
+                        }
+                    }
+                    return 0;
+                }
+                1 => {
+                    if let Some(e) = s.entries.iter().find(|e| Some(e.data.handle) == s.selected) {
+                        action = Some((OPEN_ONLY, e.data.handle, e.data.token));
+                    }
+                }
                 SPREAD => {
                     s.spread = !s.spread;
                     SetWindowTextW(

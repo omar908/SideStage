@@ -28,7 +28,7 @@ until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
 - **Right-click a tile:** open a larger modeless spatial overview of that app.
 - **Hover a preview:** highlight/select it and bring that preview forward inside
   the overview only. The real window stays in place and does not gain focus.
-- **Click a preview / Open app:** restore the app's windows and focus that member.
+- **Click a preview / Open only:** restore just that window. **Open app** restores all app members and focuses the selected window.
 - **Spread windows:** temporarily separate overlapping previews so every member
   can be selected. Actual layout returns to remembered placement. Neither changes
   real positions, sizes, or membership.
@@ -53,6 +53,8 @@ selected backend; WGC remains experimental. Custom-group and layout-comparison
 code is retained as proof of concept, but those controls are hidden in this
 app-only iteration. The earlier view-only app sections are superseded by explicit
 click-to-restore-app behavior.
+
+The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Selecting a list row raises/highlights its preview without activating the source; arrow keys select rows, Enter opens only the selected window. The selected window icon and title appear below the overview. Right-click list rows for the same per-window actions as previews.
 
 The spatial map uses saved on-screen bounds, never parked coordinates. Multiple
 monitor outlines and negative origins are supported by the geometry model;

@@ -69,7 +69,7 @@ pub fn arrange(monitors: &[Rect], members: &[Member], canvas: Rect, spread: bool
         windows = members.iter().map(|m| (m.handle, map(m.frame))).collect();
     } else {
         for (i, monitor) in monitors.iter().enumerate() {
-            let subset = members
+            let mut subset = members
                 .iter()
                 .filter(|m| {
                     let best = monitors
@@ -81,6 +81,8 @@ pub fn arrange(monitors: &[Rect], members: &[Member], canvas: Rect, spread: bool
                     best == i
                 })
                 .collect::<Vec<_>>();
+            // Grid slots follow enrollment identity, independently of hover/z-order.
+            subset.sort_by_key(|m| m.token);
             if subset.is_empty() {
                 continue;
             }
@@ -158,6 +160,21 @@ mod tests {
             );
         }
         assert_eq!(m[0].frame, [100, 100, 900, 700]);
+    }
+    #[test]
+    fn spread_slots_remain_stable_when_hover_or_focus_changes_draw_order() {
+        let monitors = [[0, 0, 2000, 1200]];
+        let canvas = [0, 0, 1000, 600];
+        let mut m = members();
+        let before = arrange(&monitors, &m, canvas, true);
+        m.reverse();
+        m[0].focused = false;
+        m[1].focused = true;
+        let after = arrange(&monitors, &m, canvas, true);
+        assert_eq!(before.windows, after.windows);
+        // Actual desktop rendering still respects the incoming stacking order.
+        let actual = arrange(&monitors, &m, canvas, false);
+        assert_eq!(actual.windows[0].0, m[0].handle);
     }
     #[test]
     fn negative_origins_and_separate_monitors_share_one_scale() {

@@ -343,3 +343,7 @@ was run. See [usage checklist](../tests/liveness/APP-SPATIAL.md).
 Manual acceptance: the user tested app tiles and the spatial overview and
 reported that everything works. Real multiple-monitor hardware validation
 remains pending.
+
+## Overview selection refinement (manual acceptance passed)
+
+Open only is the primary toolbar/default action and preview click behavior. Open app remains explicit. A stable, scrollable title list makes fully overlapped members selectable without changing desktop placement; selection synchronizes the raised preview and selected title/icon. List rows support keyboard selection and the existing per-window context actions. At narrow widths the list moves below the spatial view. Icons are owned copies, reused across updates and released with their entries. The user tested the overview refinements successfully. A subsequent Spread ordering fix assigns grid slots by enrollment identity independently of hover/focus draw order; its regression test passes, with native confirmation pending.

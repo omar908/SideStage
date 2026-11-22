@@ -3,7 +3,7 @@
 Close the previous prototype normally. Run:
 
 ```powershell
-.\target\app-spatial\release\stage-manager-prototype.exe
+.\target\overview-selection\release\stage-manager-prototype.exe
 ```
 
 No desktop automation was run. Geometry tests cover multiple/negative-origin
@@ -20,8 +20,8 @@ monitor arrangements; real multiple-monitor hardware is not yet validated.
    moving, or resizing the overview must not move/focus source windows.
 4. Hover an exposed window: its preview comes forward/highlights and its title
    appears below. Fully covered members are reachable with Spread windows.
-   Switching Spread/Actual layout changes only previews. Click a window: open the
-   app and focus that member; overview dismisses. No accidental hover activation.
+   Switching Spread/Actual layout changes only previews. Click a window: open only
+   that member; overview dismisses. No accidental hover activation.
 5. Keep app A shown and app B parked. In B's overview, hover B2 and use Open only
    (also test right-click window → Open only this window). Only B2 restores/focuses;
    A stays shown, B1/B3 remain parked. B2 stays in B's tile; partial counts agree.
@@ -47,3 +47,13 @@ monitor arrangements; real multiple-monitor hardware is not yet validated.
 Record whether app tiles feel lean, how easy overlap selection is, and whether
 Open only feels natural. No permanent standalone extraction or custom-group UX
 is included in this iteration.
+
+## Overview refinement checks
+
+- Select fully overlapping windows from the title list. Each selection highlights/raises only its preview; no real window activates. Titles and icons match the selection.
+- Use arrow keys in the list, then Enter or Open only. Only the selected window opens; Open app restores all app members.
+- Right-click a list row and verify Open only, Park, and Remove target that row, including an unselected row.
+- Resize below 700 logical pixels: the list moves below the desktop. Test high DPI, long titles, scrolling many members, closing members while open, and switching backend.
+- Confirm app-tile click still opens the whole app; hover and Spread do not move source windows.
+
+- Spread stability regression: move the pointer repeatedly across spread previews and select different list rows. Windows should retain their grid slots while selection changes.

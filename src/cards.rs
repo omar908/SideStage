@@ -44,33 +44,7 @@ impl Chrome {
             return Err(platform::err("Create card removal button"));
         }
         SendMessageW(button, WM_SETFONT, font as usize, 0);
-        let mut shared = null_mut();
-        for kind in [ICON_BIG, ICON_SMALL2] {
-            let mut result = 0;
-            SendMessageTimeoutW(
-                source,
-                WM_GETICON,
-                kind as usize,
-                96,
-                SMTO_ABORTIFHUNG | SMTO_BLOCK,
-                75,
-                &mut result,
-            );
-            if result != 0 {
-                shared = result as HICON;
-                break;
-            }
-        }
-        if shared.is_null() {
-            shared = GetClassLongPtrW(source, GCLP_HICON) as HICON;
-        }
-        if shared.is_null() {
-            shared = GetClassLongPtrW(source, GCLP_HICONSM) as HICON;
-        }
-        if shared.is_null() {
-            shared = LoadIconW(null_mut(), IDI_APPLICATION);
-        }
-        let icon = CopyIcon(shared);
+        let icon = copy_window_icon(source);
         let (app_name, app_key) = platform::process(platform::pid(source))
             .ok()
             .and_then(|p| {
@@ -131,4 +105,35 @@ impl Drop for Chrome {
             }
         }
     }
+}
+
+/// Returns an owned copy; the caller must destroy it.
+pub unsafe fn copy_window_icon(source: HWND) -> HICON {
+    let mut shared = null_mut();
+    for kind in [ICON_BIG, ICON_SMALL2] {
+        let mut result = 0;
+        SendMessageTimeoutW(
+            source,
+            WM_GETICON,
+            kind as usize,
+            96,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            75,
+            &mut result,
+        );
+        if result != 0 {
+            shared = result as HICON;
+            break;
+        }
+    }
+    if shared.is_null() {
+        shared = GetClassLongPtrW(source, GCLP_HICON) as HICON;
+    }
+    if shared.is_null() {
+        shared = GetClassLongPtrW(source, GCLP_HICONSM) as HICON;
+    }
+    if shared.is_null() {
+        shared = LoadIconW(null_mut(), IDI_APPLICATION);
+    }
+    CopyIcon(shared)
 }
