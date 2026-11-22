@@ -24,3 +24,5 @@ pub const GROUP_ACTIVATE: usize = 1003;
 pub const GROUP_PARK: usize = 1004;
 pub const GROUP_MENU: usize = 1005;
 pub const APP_TOGGLE: usize = 1006;
+
+pub const SHOW_DESKTOP: usize = 115;

@@ -110,6 +110,16 @@ impl App {
         };
         self.set_sidebar_hover(target);
     }
+    pub(super) unsafe fn update_desktop_button(&mut self) {
+        self.desktop_gate.observe(self.previews.len());
+        let eligible = self.desktop_gate.eligible(
+            self.previews.len(),
+            self.pending_minimize.len(),
+            self.auto_enroll && self.hotkey,
+        );
+        let enabled = eligible && crate::desktop::has_open_windows();
+        EnableWindow(self.control(SHOW_DESKTOP), enabled.into());
+    }
     pub(super) unsafe fn layout_app_tiles(&mut self) {
         let mut apps = std::collections::BTreeMap::new();
         for p in &self.previews {
@@ -150,12 +160,21 @@ impl App {
         SetWindowTextW(self.control(DIAGNOSTICS), wide("Menu").as_ptr());
         MoveWindow(
             self.control(DIAGNOSTICS),
-            v[2] - self.px(70),
+            self.px(10),
             self.px(10),
             self.px(60),
             self.px(28),
             1,
         );
+        MoveWindow(
+            self.control(SHOW_DESKTOP),
+            v[2] - self.px(140),
+            self.px(10),
+            self.px(130),
+            self.px(28),
+            1,
+        );
+        self.update_desktop_button();
         for id in [VIEW, GROUPS] {
             ShowWindow(self.control(id), SW_HIDE);
         }
@@ -295,7 +314,7 @@ impl App {
             left: self.px(10),
             top: self.px(4),
             right: client.right - self.px(10),
-            bottom: self.px(44),
+            bottom: self.px(72),
         };
         paint.backing(header, self.visuals.panel());
         SetTextColor(dc, self.visuals.text());
@@ -333,9 +352,9 @@ impl App {
             &title,
             [
                 self.px(14),
-                self.px(16),
-                client.right - self.px(80),
-                self.px(38),
+                self.px(46),
+                client.right - self.px(14),
+                self.px(68),
             ],
             DT_SINGLELINE | DT_END_ELLIPSIS,
         );

@@ -63,6 +63,7 @@ struct App {
     dock: Option<crate::dock::Dock>,
     watch: Option<crate::minimize::Watch>,
     auto_enroll: bool,
+    desktop_gate: crate::desktop::Gate,
     enabled_since: u32,
     pending_minimize: Vec<(u64, Instant)>,
     ignore_minimize: std::collections::HashMap<u64, Instant>,
@@ -118,6 +119,7 @@ impl App {
             (VIEW,"BUTTON","View…",BS_PUSHBUTTON as u32),
             (GROUPS,"BUTTON","Groups…",BS_PUSHBUTTON as u32),
             (DIAGNOSTICS,"BUTTON","Diagnostics…",BS_PUSHBUTTON as u32),
+            (SHOW_DESKTOP,"BUTTON","Show desktop",BS_PUSHBUTTON as u32),
             (DIAG_METRICS,"STATIC","",SS_NOPREFIX),
             (DIAG_STATUS,"STATIC","",SS_NOPREFIX),
             (DIAG_SELECTED,"STATIC","No window selected",SS_NOPREFIX),
@@ -344,7 +346,7 @@ impl App {
         }
         [
             0,
-            self.px(if self.app_mode { 48 } else { 230 }),
+            self.px(if self.app_mode { 76 } else { 230 }),
             r.right,
             r.bottom,
         ]
@@ -864,6 +866,7 @@ impl App {
         self.place_dock()?;
         self.enabled_since = windows_sys::Win32::System::SystemInformation::GetTickCount();
         self.auto_enroll = true;
+        self.desktop_gate.reset();
         SetWindowTextW(self.control(AUTO), wide("Pause").as_ptr());
         Ok(())
     }
@@ -1435,13 +1438,14 @@ impl App {
                 left: 0,
                 top: self.px(if self.app_mode { 0 } else { 178 }),
                 right: self.px(2000),
-                bottom: self.px(if self.app_mode { 48 } else { 230 }),
+                bottom: self.px(if self.app_mode { 76 } else { 230 }),
             };
             InvalidateRect(self.window, &strip, 0);
         }
         self.sync_diagnostics();
         self.sync_overview();
         self.refresh_sidebar_hover();
+        self.update_desktop_button();
     }
     unsafe fn paint(&self) {
         if self.app_mode {
@@ -1732,6 +1736,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
+    }
+    if msg == WM_COMMAND && w & 0xffff == SHOW_DESKTOP {
+        if (w >> 16) as u32 == BN_CLICKED {
+            request_show_desktop(ptr, h);
+        }
+        return 0;
     }
     if msg == WM_COMMAND && w & 0xffff == DIAGNOSTICS && l != 0 {
         let paused = (*ptr).try_borrow().map(|a| !a.auto_enroll).unwrap_or(true);
@@ -2143,6 +2153,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         dock: None,
         watch: None,
         auto_enroll: false,
+        desktop_gate: crate::desktop::Gate::default(),
         enabled_since: 0,
         pending_minimize: Vec::new(),
         ignore_minimize: std::collections::HashMap::new(),
@@ -2332,6 +2343,37 @@ unsafe fn panel_menu(h: HWND, paused: bool, anchor_button: bool) {
         } else if action != 0 {
             PostMessageW(h, WM_COMMAND, action as usize, 0);
         }
+    }
+    PostMessageW(h, WM_NULL, 0, 0);
+}
+
+unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) {
+    {
+        let Ok(mut app) = (*ptr).try_borrow_mut() else {
+            return;
+        };
+        let managed = app.previews.len();
+        let queued = app.pending_minimize.len();
+        let enabled = app.auto_enroll && app.hotkey && app.session.healthy();
+        if !app.desktop_gate.eligible(managed, queued, enabled) {
+            return;
+        }
+        let open = crate::desktop::has_open_windows();
+        if !app.desktop_gate.begin(managed, queued, enabled, open) {
+            app.update_desktop_button();
+            return;
+        }
+        EnableWindow(app.control(SHOW_DESKTOP), 0);
+    }
+    // COM can pump messages. Keep App unborrowed so minimize events are not discarded.
+    let result = crate::desktop::invoke();
+    if let Ok(mut app) = (*ptr).try_borrow_mut() {
+        app.desktop_gate.complete(result.is_ok());
+        app.notice = match result {
+            Ok(()) => "Show desktop requested.".into(),
+            Err(e) => e,
+        };
+        app.layout();
     }
     PostMessageW(h, WM_NULL, 0, 0);
 }

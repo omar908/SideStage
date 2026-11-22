@@ -394,6 +394,13 @@ impl<'a> Paint<'a> {
             BufferedPaintSetAlpha(self.buffer, &rect, alpha);
         }
     }
+    /// A flyout backing has stable geometry even when only a dirty subregion repaints.
+    pub unsafe fn whole_backing(&self, rect: RECT, brush: HBRUSH) {
+        self.backing(rect, brush);
+        if self.glass && self.buffer != 0 {
+            self.backings.borrow_mut().push(rect);
+        }
+    }
     pub unsafe fn frame(&self, rect: RECT, brush: HBRUSH) {
         FrameRect(self.dc, &rect, brush);
         if self.glass && self.buffer != 0 {

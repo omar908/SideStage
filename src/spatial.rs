@@ -653,6 +653,8 @@ impl State {
         let mut client = RECT::default();
         GetClientRect(h, &mut client);
         let mut opaque = Vec::new();
+        // One contained backing gives the flyout its own visual boundary, independent of focus.
+        paint.whole_backing(client, self.visuals.panel());
         let footer = RECT {
             left: self.px(6),
             top: client.bottom - self.px(84),
