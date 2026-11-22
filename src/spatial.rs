@@ -40,6 +40,7 @@ struct Entry {
 }
 struct State {
     owner: HWND,
+    underlay: Option<crate::blur_peer::Window>,
     visuals: crate::appearance::Style,
     key: String,
     name: String,
@@ -81,6 +82,7 @@ impl Window {
         }
         let state = Box::new(RefCell::new(State {
             owner,
+            underlay: None,
             visuals: crate::appearance::Style::new(true),
             key: String::new(),
             name: String::new(),
@@ -194,7 +196,9 @@ impl Window {
             return Err(platform::err("Bind overview list clicks"));
         }
         let result = Self { handle, state };
+        result.state.borrow().visuals.clear_foreground();
         result.state.borrow_mut().visuals.attach(handle);
+        result.state.borrow_mut().underlay = Some(crate::blur_peer::Window::new(owner)?);
         result.state.borrow_mut().dpi = 0;
         result.state.borrow_mut().layout(handle);
         Ok(result)
@@ -248,6 +252,9 @@ impl Window {
                 SW_SHOW
             },
         );
+        if let Some(peer) = self.state.borrow().underlay.as_ref() {
+            crate::blur_peer::place(peer.handle, self.handle, true);
+        }
         SetForegroundWindow(self.handle);
         let focus = if self.state.borrow().list_visible {
             WINDOWS
@@ -314,6 +321,9 @@ impl Window {
         {
             return Err(platform::err("Position app flyout"));
         }
+        if let Some(peer) = self.state.borrow().underlay.as_ref() {
+            crate::blur_peer::place(peer.handle, self.handle, self.visible());
+        }
         Ok(())
     }
     pub unsafe fn hide(&self) {
@@ -323,6 +333,7 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
+            self.state.borrow_mut().underlay.take();
             if IsWindow(self.handle) != 0 {
                 DestroyWindow(self.handle);
             }
@@ -766,6 +777,9 @@ impl State {
 }
 unsafe fn hide(h: HWND, state: &RefCell<State>) {
     if let Ok(mut s) = state.try_borrow_mut() {
+        if let Some(peer) = s.underlay.as_ref() {
+            ShowWindow(peer.handle, SW_HIDE);
+        }
         s.visible = false;
         s.list_press = None;
         for e in &mut s.entries {
@@ -1235,6 +1249,34 @@ mod list_tests {
                 ready: true,
             },
         ]
+    }
+    #[test]
+    fn blur_peer_follows_hidden_flyout_bounds_and_is_hidden_on_dismissal() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            window.update(
+                fixture_members(),
+                vec![[0, 0, 1920, 1080]],
+                Backend::Dwm,
+                [0, 100, 360, 250],
+            );
+            let peer = window.state.borrow().underlay.as_ref().unwrap().handle;
+            let mut front = RECT::default();
+            let mut back = RECT::default();
+            GetWindowRect(window.handle, &mut front);
+            GetWindowRect(peer, &mut back);
+            assert_eq!(
+                [front.left, front.top, front.right, front.bottom],
+                [back.left, back.top, back.right, back.bottom]
+            );
+            assert_eq!(
+                GetWindow(peer, GW_OWNER),
+                GetWindow(window.handle, GW_OWNER)
+            );
+            window.hide();
+            assert_eq!(IsWindowVisible(peer), 0);
+            assert_eq!(IsWindowVisible(window.handle), 0);
+        }
     }
     #[test]
     fn clear_flyout_keeps_client_hit_testing_without_layered_or_clickthrough_styles() {

@@ -119,7 +119,7 @@ impl App {
             (VIEW,"BUTTON","View…",BS_PUSHBUTTON as u32),
             (GROUPS,"BUTTON","Groups…",BS_PUSHBUTTON as u32),
             (DIAGNOSTICS,"BUTTON","Diagnostics…",BS_PUSHBUTTON as u32),
-            (SHOW_DESKTOP,"BUTTON","Show desktop",BS_PUSHBUTTON as u32),
+            (SHOW_DESKTOP,"BUTTON","Add all windows",BS_PUSHBUTTON as u32),
             (DIAG_METRICS,"STATIC","",SS_NOPREFIX),
             (DIAG_STATUS,"STATIC","",SS_NOPREFIX),
             (DIAG_SELECTED,"STATIC","No window selected",SS_NOPREFIX),
@@ -2370,7 +2370,7 @@ unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) {
     if let Ok(mut app) = (*ptr).try_borrow_mut() {
         app.desktop_gate.complete(result.is_ok());
         app.notice = match result {
-            Ok(()) => "Show desktop requested.".into(),
+            Ok(()) => "Add all windows requested.".into(),
             Err(e) => e,
         };
         app.layout();

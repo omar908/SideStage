@@ -55,6 +55,7 @@ struct Surface {
     blur: Option<crate::backdrop::Layer>,
     blur_attempted: bool,
     blur_error: Option<String>,
+    backings_enabled: bool,
 }
 impl Surface {
     unsafe fn new(wants_glass: bool) -> Self {
@@ -118,6 +119,7 @@ impl Surface {
             blur: None,
             blur_attempted: false,
             blur_error: None,
+            backings_enabled: true,
         }
     }
     unsafe fn apply(&mut self, h: HWND) {
@@ -260,6 +262,13 @@ impl Style {
         SetPropW(h, PROPERTY, &*self.surface as *const RefCell<Surface> as _);
         self.surface.borrow_mut().apply(h);
     }
+    /// A separate blur peer supplies the material behind this clear foreground HWND.
+    pub fn clear_foreground(&self) {
+        let mut s = self.surface.borrow_mut();
+        s.backings_enabled = false;
+        s.blur.take();
+        s.blur_attempted = true;
+    }
     pub unsafe fn begin(&self) -> Paint<'_> {
         Paint::new(self.h, &self.surface)
     }
@@ -276,6 +285,8 @@ impl Style {
         let s = self.surface.borrow();
         if !s.glass {
             "Appearance: solid fallback".into()
+        } else if !s.backings_enabled {
+            "Appearance: clear foreground over blur peer".into()
         } else if s.blur.is_some() {
             "Appearance: clear background + local compositor blur".into()
         } else if let Some(error) = &s.blur_error {
@@ -327,7 +338,7 @@ impl<'a> Paint<'a> {
             dc = target;
             s.solid(h);
         }
-        if s.glass && !s.blur_attempted && IsWindowVisible(h) != 0 {
+        if s.glass && s.backings_enabled && !s.blur_attempted && IsWindowVisible(h) != 0 {
             s.blur_attempted = true;
             match crate::backdrop::Layer::new(h) {
                 Ok(layer) => s.blur = Some(layer),
@@ -372,6 +383,9 @@ impl<'a> Paint<'a> {
             self.opaque(rect, brush);
             return;
         }
+        if !self.surface.borrow().backings_enabled {
+            return;
+        }
         let Some(visible) = clipped(self.dc, rect) else {
             return;
         };
@@ -397,7 +411,7 @@ impl<'a> Paint<'a> {
     /// A flyout backing has stable geometry even when only a dirty subregion repaints.
     pub unsafe fn whole_backing(&self, rect: RECT, brush: HBRUSH) {
         self.backing(rect, brush);
-        if self.glass && self.buffer != 0 {
+        if self.glass && self.buffer != 0 && self.surface.borrow().backings_enabled {
             self.backings.borrow_mut().push(rect);
         }
     }
@@ -487,6 +501,7 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
         if let Ok(mut s) = (*ptr).try_borrow_mut() {
             let wants = s.wants_glass;
             let mut next = Surface::new(wants);
+            next.backings_enabled = s.backings_enabled;
             if next.glass {
                 next.blur = s.blur.take();
                 next.blur_attempted = s.blur_attempted;

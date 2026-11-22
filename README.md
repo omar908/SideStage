@@ -16,9 +16,11 @@ cargo build --release --locked
 
 ## Native appearance
 
-This branch prototypes a clear, unblurred sidebar/flyout background with small GPU-composited blurred backings behind sidebar titles/actions and a subtle full-surface blur on the flyout. Source previews, text, selected rows, and small icon badges remain opaque. It replaces the full-window Acrylic preset so the app does not intentionally change its background on focus loss. Native active/inactive appearance and DWM compatibility await manual acceptance.
+This branch prototypes a clear, unblurred sidebar/flyout background with small GPU-composited blurred backings behind sidebar titles/actions and a subtle full-surface blur on the flyout. Source previews, text, selected rows, and small icon badges remain opaque. It replaces the full-window Acrylic preset so the app does not intentionally change its background on focus loss. Clear-background behavior, inactive consistency, and DWM previews have passed manual acceptance. The follow-up blur-peer fix for native text/list clipping awaits visual confirmation.
 
-The clear surface retains normal HWND hit testing and the existing DWM thumbnail destination. It uses neither whole-window opacity nor layered/click-through window styles. Empty tile space still opens the app; a preview opens only its member. Local blur samples the host backdrop in the compositor; there is no new screenshot/readback loop or capture timer. Backing rectangles and visual objects are reused when unchanged.
+The flyout uses a disabled, non-activating blur peer immediately behind its clear foreground window so native child controls cannot cut holes in the blur. The peer follows and hides with the flyout, shares its sidebar owner, and never owns input or source previews.
+
+The clear foreground surface retains normal HWND hit testing and the existing DWM thumbnail destination. It uses neither whole-window opacity nor layered/click-through window styles. Empty tile space still opens the app; a preview opens only its member. Local blur samples the host backdrop in the compositor; there is no new screenshot/readback loop or capture timer. Backing rectangles and visual objects are reused when unchanged.
 
 High contrast, Windows transparency off, energy saver, remote sessions, or unavailable alpha composition use a solid fallback. If local blur alone is unavailable, the background remains clear with tinted readability backings. **Menu → Diagnostics** reports the appearance path. Light/dark still controls text and local backing colors; it does not intentionally depend on foreground focus.
 
@@ -94,7 +96,7 @@ the panel's source list and add these windows. Close them when finished.
 
 ## Finding and stopping the shell panel
 
-The top toolbar places **Menu** on the left and **Show desktop** on the right. Show desktop invokes the native Windows Shell action only when the manager is empty, enrollment is active, no minimize events are pending, and eligible non-minimized windows exist. It disables immediately to block rapid repeats before enrollment arrives, and stays disabled while any window is managed. It never offers a reverse/restore-all toggle; use app tiles or individual previews to restore. If the Shell succeeds but no window is enrolled, Pause/Resume explicitly rearms the request after checking the desktop.
+The top toolbar places **Menu** on the left and **Add all windows** on the right. Add all windows invokes the native Windows Show desktop action only when the manager is empty, enrollment is active, no minimize events are pending, and eligible non-minimized windows exist. It disables immediately to block rapid repeats before enrollment arrives, and stays disabled while any window is managed. It never offers a reverse/restore-all toggle; use app tiles or individual previews to restore. If the Shell succeeds but no window is enrolled, Pause/Resume explicitly rearms the request after checking the desktop.
 
 The sidebar is a topmost appbar/tool panel: no title bar, minimize/maximize/close buttons, taskbar button, or Alt+Tab entry. Resize its right edge to change width; the reserved work area follows it. The spatial overview is an anchored borderless flyout without a taskbar/Alt+Tab entry; Diagnostics remains an ordinary modeless window. The flyout follows a visible tile during layout changes and dismisses if its tile scrolls out of view.
 

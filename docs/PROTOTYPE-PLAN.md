@@ -413,3 +413,11 @@ Menu moves left, native Show desktop sits right, and counts/hover titles get a s
 The flyout requests one full-client compositor blur backing, with stable extent across partial repaint; contained backing regions reuse that visual. Sidebar empty areas retain the accepted clear presentation. Tests verify the pending/managed/paused/no-window gate and failure behavior; Shell activation and Explorer sizing are deliberately left for manual testing in tests/liveness/SHOW-DESKTOP.md.
 
 Manual acceptance: the user tested Show desktop, rapid clicks, and Explorer sizing successfully; the flyout background blur also looks good. All 49 tests, Clippy, formatting, and release build passed. The reported unblurred text/list backgrounds and the requested shorter button label are the next follow-up fix.
+
+## Flyout child-control blur continuity and clearer action label (manual acceptance passed)
+
+The accepted desktop action is relabeled Add all windows; its native Shell call and gate remain unchanged. The empty-state hint uses the same label. Native child controls clipped the foreground compositor tree, leaving clear gaps behind names and footer text. The flyout now has a separate disabled/no-activate tool-window peer immediately below it, owned by the sidebar, which renders the full blur. The original foreground HWND remains clear with no local material; it still owns native controls, text, DWM previews, and hit testing. The peer follows geometry, hides on all existing dismiss paths, and is destroyed with the flyout. There are no new timers/capture loops or global input hooks.
+
+Tests check hidden peer alignment/lifecycle and non-interactive styles in addition to existing text, input, collection, and source-action regressions. Visual blur continuity, no orphaned background after dismissal, and DWM/keyboard compatibility await manual testing.
+
+Manual acceptance: the user confirmed blur behind names and footer works, with no leftover background after dismissal. All 51 tests, Clippy with warnings denied, formatting, and the release build passed.

@@ -371,7 +371,7 @@ impl App {
             let mut backing = empty;
             backing.bottom = (backing.top + self.px(140)).min(backing.bottom);
             paint.backing(backing, self.visuals.panel());
-            draw("Minimize an app to add it here.\n\nClick a tile to open its windows. Right-click for a spatial overview. Manual Add is in Diagnostics.",[self.px(16),v[1]+self.px(16),v[2]-self.px(16),v[3]],DT_WORDBREAK);
+            draw("Use Add all windows, or minimize an app to add it here.\n\nClick a tile to open its windows. Right-click for a spatial overview. Manual Add is in Diagnostics.",[self.px(16),v[1]+self.px(16),v[2]-self.px(16),v[3]],DT_WORDBREAK);
         }
         for t in &self.tiles {
             let a = t.area;

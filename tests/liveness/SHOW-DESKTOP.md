@@ -3,7 +3,7 @@
 Close the old prototype normally, then run:
 
 ```powershell
-.\target\show-desktop\release\stage-manager-prototype.exe
+.\target\flyout-blur-fix\release\stage-manager-prototype.exe
 ```
 
 The native Show desktop action is not invoked by automated tests. Policy tests use a pure gate; native interaction awaits manual acceptance.
@@ -15,3 +15,7 @@ The native Show desktop action is not invoked by automated tests. Policy tests u
 5. Pause enrollment: Show desktop must stay disabled. It is also disabled if no eligible non-minimized windows exist. If a successful Shell request produces no enrollment, it stays guarded instead of blindly toggling again; inspect the desktop before an explicit Pause/Resume rearm.
 6. Open the flyout: blur should cover its background and distinguish it from the clear sidebar. Images/text/selection remain opaque, and hover/collapse/Spread/context menus/Escape/outside dismissal still work. Check light/dark, inactive sidebar consistency, and transparency-off fallback.
 7. Test with more windows than fit in the sidebar, and repeat the workflow after clearing the manager. Report any missing enrollment, unexpected reverse toggle, changed Explorer size, or sidebar disappearance.
+
+## Follow-up: Add all windows and blur continuity
+
+The toolbar label is now Add all windows, with the same guard behavior. Verify the empty-state hint and rapid-click guard remain clear. Inspect blur behind the full name list, including unselected rows/empty list space, toolbar labels, and selected-title footer. Text and source images should remain sharp/opaque. Open/close the flyout repeatedly, collapse the list, resize/scroll the sidebar, switch apps, use Escape/outside-click/context menus, and exit normally: no background-only rectangle should remain. The background must never take focus or intercept clicks. Repeat in light/dark, transparency off, DWM/WGC, and check inactive consistency.
