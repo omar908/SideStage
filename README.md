@@ -16,11 +16,13 @@ cargo build --release --locked
 
 ## Native appearance
 
-The sidebar is a borderless shell panel without a taskbar or Alt+Tab entry. It and the app overview follow Windows app light/dark preference. The system-drawn backdrop extends through tile backgrounds and overview desktop surfaces; titles are drawn with composited alpha while previews retain full opacity. Glass toolbar/footer and unselected list-row backgrounds use minimal tint, while selected rows and small icon badges remain solid for readability; previews never inherit whole-window opacity. Diagnostics uses a matching solid background. Borders are muted except for selection, active state, and keyboard focus.
+This branch prototypes a clear, unblurred sidebar/flyout background with small GPU-composited blurred backings behind titles, toolbar actions, and visible list rows. Source previews, text, selected rows, and small icon badges remain opaque. It replaces the full-window Acrylic preset so the app does not intentionally change its background on focus loss. Native active/inactive appearance and DWM compatibility await manual acceptance.
 
-Windows transparency off, high contrast, energy saver, remote sessions, unavailable backdrop support, or buffered-paint failure use solid backgrounds. Theme/settings notifications update the windows without polling or extra capture sessions. Existing context menus and diagnostic combo boxes retain standard Windows control rendering.
+The clear surface retains normal HWND hit testing and the existing DWM thumbnail destination. It uses neither whole-window opacity nor layered/click-through window styles. Empty tile space still opens the app; a preview opens only its member. Local blur samples the host backdrop in the compositor; there is no new screenshot/readback loop or capture timer. Backing rectangles and visual objects are reused when unchanged.
 
-The backdrop uses the documented [DWM system backdrop API](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type) with [buffered alpha painting](https://learn.microsoft.com/en-us/windows/win32/api/uxtheme/nf-uxtheme-bufferedpaintsetalpha). Native visual acceptance is pending; see [manual checks](tests/liveness/NATIVE-VISUAL.md).
+High contrast, Windows transparency off, energy saver, remote sessions, or unavailable alpha composition use a solid fallback. If local blur alone is unavailable, the background remains clear with tinted readability backings. **Menu → Diagnostics** reports the appearance path. Light/dark still controls text and local backing colors; it does not intentionally depend on foreground focus.
+
+The prototype uses documented [DWM alpha compositing](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmenableblurbehindwindow) and [host backdrop brushes](https://learn.microsoft.com/en-us/uwp/api/windows.ui.composition.compositor.createhostbackdropbrush) with a small Gaussian effect. The legacy DWM call is used for alpha support, not as a modern blur implementation. See [clear-background manual checks](tests/liveness/CLEAR-BACKGROUND.md).
 
 ## App tiles and spatial overview
 
@@ -267,7 +269,8 @@ No release publishing, autostart, or installer has been added.
 - `dialogs`: native grouping menus and reviewed workspace selection.
 - `ui/group_actions`: retained custom-group proof-of-concept commands.
 - `ui/apps_ui`: app tiles, app activation, and single-window actions.
-- `appearance`: shared Windows palette, native backdrop, opaque content painting, and fallback policy.
+- `appearance`: Windows palette, clear alpha surface, local backing layout, and fallback policy.
+- `backdrop`: isolated Windows compositor runtime and reusable localized blur visuals.
 - `spatial_model`: monitor mapping, overlap selection, spread placement, request identity.
 - `spatial`: modeless native spatial overview and preview lifecycle.
 - `parking`: asynchronous minimize-enrollment readiness and timeout policy.

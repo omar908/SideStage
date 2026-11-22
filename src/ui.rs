@@ -833,7 +833,11 @@ impl App {
                     })
                 })
                 .unwrap_or_default();
-            d.update(&format!("{}{geometry}", self.metrics), &status, &selected);
+            d.update(
+                &format!("{}{geometry}", self.metrics),
+                &format!("{}\n{status}", self.visuals.status()),
+                &selected,
+            );
         }
     }
     unsafe fn place_dock(&mut self) -> Result<(), String> {

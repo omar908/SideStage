@@ -114,6 +114,7 @@ mod shell_tests {
     fn panel_stays_out_of_app_switching_without_caption_buttons() {
         let (ex, style) = window_styles();
         assert_eq!(ex & WS_EX_APPWINDOW, 0);
+        assert_eq!(ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT), 0);
         assert_ne!(ex & WS_EX_TOOLWINDOW, 0);
         assert_ne!(ex & WS_EX_TOPMOST, 0);
         assert_eq!(

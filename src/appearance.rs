@@ -52,6 +52,9 @@ struct Surface {
     pub glass: bool,
     wants_glass: bool,
     dark: bool,
+    blur: Option<crate::backdrop::Layer>,
+    blur_attempted: bool,
+    blur_error: Option<String>,
 }
 impl Surface {
     unsafe fn new(wants_glass: bool) -> Self {
@@ -112,6 +115,9 @@ impl Surface {
             glass,
             wants_glass,
             dark,
+            blur: None,
+            blur_attempted: false,
+            blur_error: None,
         }
     }
     unsafe fn apply(&mut self, h: HWND) {
@@ -133,31 +139,47 @@ impl Surface {
             &dark as *const _ as _,
             4,
         );
-        let kind = if self.glass {
-            DWMSBT_TRANSIENTWINDOW
-        } else {
-            DWMSBT_NONE
-        };
-        if DwmSetWindowAttribute(
+        // Clear alpha compositing without a whole-window material or focus-state fallback.
+        let kind = DWMSBT_NONE;
+        DwmSetWindowAttribute(
             h,
             DWMWA_SYSTEMBACKDROP_TYPE as u32,
             &kind as *const _ as _,
             4,
-        ) < 0
-        {
-            self.glass = false;
-        }
-        let margins = if self.glass {
-            MARGINS {
-                cxLeftWidth: -1,
-                cxRightWidth: -1,
-                cyTopHeight: -1,
-                cyBottomHeight: -1,
+        );
+        DwmExtendFrameIntoClientArea(h, &MARGINS::default());
+        if self.glass {
+            let mut enabled = 0;
+            let region = CreateRectRgn(0, 0, -1, -1);
+            let settings = DWM_BLURBEHIND {
+                dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+                fEnable: 1,
+                hRgnBlur: region,
+                fTransitionOnMaximized: 0,
+            };
+            if DwmIsCompositionEnabled(&mut enabled) < 0
+                || enabled == 0
+                || region.is_null()
+                || DwmEnableBlurBehindWindow(h, &settings) < 0
+            {
+                self.solid(h);
+            } else {
+                let allow_host = 1i32;
+                let hr = DwmSetWindowAttribute(
+                    h,
+                    DWMWA_USE_HOSTBACKDROPBRUSH as u32,
+                    &allow_host as *const _ as _,
+                    4,
+                );
+                if hr < 0 {
+                    self.blur_attempted = true;
+                    self.blur_error = Some(format!("host backdrop unavailable ({hr:#x})"));
+                }
+            }
+            if !region.is_null() {
+                DeleteObject(region);
             }
         } else {
-            MARGINS::default()
-        };
-        if DwmExtendFrameIntoClientArea(h, &margins) < 0 {
             self.solid(h);
         }
         EnumChildWindows(h, Some(style_child), 0);
@@ -170,6 +192,13 @@ impl Surface {
     }
     unsafe fn solid(&mut self, h: HWND) {
         self.glass = false;
+        self.blur.take();
+        let disable = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE,
+            fEnable: 0,
+            ..Default::default()
+        };
+        DwmEnableBlurBehindWindow(h, &disable);
         let kind = DWMSBT_NONE;
         DwmSetWindowAttribute(
             h,
@@ -231,7 +260,7 @@ impl Style {
         SetPropW(h, PROPERTY, &*self.surface as *const RefCell<Surface> as _);
         self.surface.borrow_mut().apply(h);
     }
-    pub unsafe fn begin(&self) -> Paint {
+    pub unsafe fn begin(&self) -> Paint<'_> {
         Paint::new(self.h, &self.surface)
     }
     pub unsafe fn panel(&self) -> HBRUSH {
@@ -242,6 +271,18 @@ impl Style {
     }
     pub unsafe fn accent(&self) -> HBRUSH {
         self.surface.borrow().accent
+    }
+    pub fn status(&self) -> String {
+        let s = self.surface.borrow();
+        if !s.glass {
+            "Appearance: solid fallback".into()
+        } else if s.blur.is_some() {
+            "Appearance: clear background + local compositor blur".into()
+        } else if let Some(error) = &s.blur_error {
+            format!("Appearance: clear + tinted backings; {error}")
+        } else {
+            "Appearance: clear; local blur pending first paint".into()
+        }
     }
     pub fn text(&self) -> COLORREF {
         self.surface.borrow().text
@@ -264,15 +305,17 @@ impl Drop for Style {
     }
 }
 /// Buffered alpha is zero only in the shell; explicit content panels remain opaque.
-pub struct Paint {
+pub struct Paint<'a> {
+    surface: &'a RefCell<Surface>,
+    backings: RefCell<Vec<RECT>>,
     pub dc: HDC,
     h: HWND,
     ps: PAINTSTRUCT,
     buffer: isize,
     glass: bool,
 }
-impl Paint {
-    unsafe fn new(h: HWND, cell: &RefCell<Surface>) -> Self {
+impl<'a> Paint<'a> {
+    unsafe fn new(h: HWND, cell: &'a RefCell<Surface>) -> Self {
         let mut ps = std::mem::zeroed();
         let target = BeginPaint(h, &mut ps);
         let mut client = RECT::default();
@@ -283,6 +326,13 @@ impl Paint {
         if buffer == 0 {
             dc = target;
             s.solid(h);
+        }
+        if s.glass && !s.blur_attempted && IsWindowVisible(h) != 0 {
+            s.blur_attempted = true;
+            match crate::backdrop::Layer::new(h) {
+                Ok(layer) => s.blur = Some(layer),
+                Err(error) => s.blur_error = Some(error.to_string()),
+            }
         }
         FillRect(
             dc,
@@ -298,6 +348,8 @@ impl Paint {
             BufferedPaintSetAlpha(buffer, null(), if s.glass { 0 } else { 255 });
         }
         Self {
+            surface: cell,
+            backings: RefCell::new(Vec::new()),
             dc,
             h,
             ps,
@@ -308,13 +360,27 @@ impl Paint {
     pub unsafe fn opaque(&self, rect: RECT, brush: HBRUSH) {
         FillRect(self.dc, &rect, brush);
     }
-    /// Tint a glass panel without making its background opaque.
+    /// Empty surfaces stay clear; solid fallback retains its normal panel fill.
     pub unsafe fn surface(&self, rect: RECT, brush: HBRUSH) {
+        if !self.glass || self.buffer == 0 {
+            self.opaque(rect, brush);
+        }
+    }
+    /// Only explicit text/action backings enter the compositor visual tree.
+    pub unsafe fn backing(&self, rect: RECT, brush: HBRUSH) {
         if !self.glass || self.buffer == 0 {
             self.opaque(rect, brush);
             return;
         }
-        let alpha = 12u8;
+        let Some(visible) = clipped(self.dc, rect) else {
+            return;
+        };
+        self.backings.borrow_mut().push(visible);
+        let alpha = if self.surface.borrow().blur.is_some() {
+            40u8
+        } else {
+            190u8
+        };
         let color = brush_color(brush);
         let premul = |v: u32| ((v * alpha as u32 + 127) / 255) as u8;
         let tint = CreateSolidBrush(rgb(
@@ -372,6 +438,15 @@ impl Paint {
     }
     // Call after drawing: GDI text and bitmaps can clear alpha while painting.
     pub unsafe fn finish(self, opaque: &[RECT]) {
+        {
+            let mut s = self.surface.borrow_mut();
+            if let Some(blur) = s.blur.as_mut() {
+                if let Err(error) = blur.update(&self.backings.borrow()) {
+                    s.blur.take();
+                    s.blur_error = Some(error.to_string());
+                }
+            }
+        }
         if self.buffer != 0 {
             if self.glass {
                 for r in opaque {
@@ -404,7 +479,13 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
     ) {
         if let Ok(mut s) = (*ptr).try_borrow_mut() {
             let wants = s.wants_glass;
-            *s = Surface::new(wants);
+            let mut next = Surface::new(wants);
+            if next.glass {
+                next.blur = s.blur.take();
+                next.blur_attempted = s.blur_attempted;
+                next.blur_error = s.blur_error.take();
+            }
+            *s = next;
             s.apply(h);
         }
         return None;

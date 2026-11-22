@@ -659,7 +659,7 @@ impl State {
             right: client.right - self.px(6),
             bottom: client.bottom - self.px(4),
         };
-        paint.surface(footer, self.visuals.panel());
+        paint.backing(footer, self.visuals.panel());
         // Light glass padding; child controls paint their own text alpha.
         for id in [SPREAD, OPEN, ONLY, LIST_TOGGLE, STATUS, WINDOWS] {
             if id == WINDOWS && !self.list_visible {
@@ -671,7 +671,12 @@ impl State {
             ClientToScreen(h, &mut origin);
             OffsetRect(&mut r, -origin.x, -origin.y);
             InflateRect(&mut r, self.px(2), self.px(2));
-            paint.surface(r, self.visuals.panel());
+            if id == WINDOWS {
+                r.bottom = r
+                    .bottom
+                    .min(r.top + self.px(self.list_members.len() as i32 * 30 + 4));
+            }
+            paint.backing(r, self.visuals.panel());
         }
         SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
@@ -1228,6 +1233,23 @@ mod list_tests {
                 ready: true,
             },
         ]
+    }
+    #[test]
+    fn clear_flyout_keeps_client_hit_testing_without_layered_or_clickthrough_styles() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            let ex = GetWindowLongPtrW(window.handle, GWL_EXSTYLE) as u32;
+            assert_eq!(ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT), 0);
+            let mut r = RECT::default();
+            GetWindowRect(window.handle, &mut r);
+            let packed =
+                ((((r.top + 12) as u16 as u32) << 16) | (r.left + 12) as u16 as u32) as isize;
+            assert_eq!(
+                SendMessageW(window.handle, WM_NCHITTEST, 0, packed),
+                HTCLIENT as isize
+            );
+            assert_eq!(IsWindowVisible(window.handle), 0);
+        }
     }
     #[test]
     fn name_hover_highlights_matching_preview_without_confirming_or_moving_focus() {

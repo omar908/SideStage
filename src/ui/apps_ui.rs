@@ -297,7 +297,7 @@ impl App {
             right: client.right - self.px(10),
             bottom: self.px(44),
         };
-        paint.surface(header, self.visuals.panel());
+        paint.backing(header, self.visuals.panel());
         SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);
@@ -349,7 +349,9 @@ impl App {
                 right: v[2] - self.px(10),
                 bottom: v[3],
             };
-            paint.surface(empty, self.visuals.panel());
+            let mut backing = empty;
+            backing.bottom = (backing.top + self.px(140)).min(backing.bottom);
+            paint.backing(backing, self.visuals.panel());
             draw("Minimize an app to add it here.\n\nClick a tile to open its windows. Right-click for a spatial overview. Manual Add is in Diagnostics.",[self.px(16),v[1]+self.px(16),v[2]-self.px(16),v[3]],DT_WORDBREAK);
         }
         for t in &self.tiles {
@@ -369,6 +371,15 @@ impl App {
                 bottom: a[3],
             };
             paint.surface(r, self.visuals.panel());
+            paint.backing(
+                RECT {
+                    left: a[0] + self.px(40),
+                    top: a[1] + self.px(4),
+                    right: a[2] - self.px(6),
+                    bottom: a[1] + self.px(34),
+                },
+                self.visuals.panel(),
+            );
             if active {
                 paint.frame(r, self.visuals.accent());
             }
