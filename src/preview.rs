@@ -1,8 +1,10 @@
 use crate::{capture::Capture, platform::Thumbnail};
 use std::cell::RefCell;
 use windows_sys::Win32::{Foundation::HWND, Graphics::Gdi::*};
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Backend {
+    #[default]
     Dwm,
     Wgc,
 }

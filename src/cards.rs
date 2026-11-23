@@ -88,6 +88,9 @@ impl Chrome {
         }
         ShowWindow(self.button, if visible { SW_SHOWNA } else { SW_HIDE });
     }
+    pub fn icon_handle(&self) -> HICON {
+        self.icon
+    }
     pub unsafe fn draw_icon(&self, dc: HDC, x: i32, y: i32, size: i32) {
         if !self.icon.is_null() {
             DrawIconEx(dc, x, y, self.icon, size, size, 0, null_mut(), DI_NORMAL);

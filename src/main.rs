@@ -1,5 +1,6 @@
 #[cfg(windows)]
 mod appearance;
+mod auto_hide;
 #[cfg(windows)]
 mod backdrop;
 #[cfg(windows)]
@@ -15,6 +16,8 @@ mod demo;
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod detail_preview;
+#[cfg(windows)]
 mod diagnostics;
 #[cfg(windows)]
 mod dialogs;
@@ -26,9 +29,12 @@ mod groups;
 #[cfg(windows)]
 mod minimize;
 mod model;
+mod panel_geometry;
 mod parking;
 #[cfg(windows)]
 mod platform;
+#[cfg(windows)]
+mod preferences;
 #[cfg(windows)]
 mod preview;
 #[cfg(windows)]
@@ -36,11 +42,13 @@ mod recovery;
 #[cfg(windows)]
 mod sections;
 mod sidebar;
+mod sidebar_layout;
 #[cfg(windows)]
 mod smoke;
 #[cfg(windows)]
 mod spatial;
 mod spatial_model;
+mod spread_model;
 #[cfg(windows)]
 mod ui;
 

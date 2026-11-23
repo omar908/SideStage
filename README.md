@@ -28,10 +28,14 @@ The prototype uses documented [DWM alpha compositing](https://learn.microsoft.co
 
 ## App tiles and spatial overview
 
+See [sidebar layout modes](tests/liveness/SIDEBAR-LAYOUT-MODES.md) for the new layout/readability manual checklist.
+
+Spread windows now provides a scrollable, titled grid and a large selected-window preview. Hover/keyboard selection is passive; clicking a card or the detail preview keeps Open only. The detail renderer is reusable for a future hover peek, which is not enabled here. See [Spread browsing and manual checks](tests/liveness/SPREAD-BROWSING.md).
+
 The sidebar starts empty, docked to the left edge above normal windows. It
 reserves work area so maximized apps fit beside it. **Minimize a window** to
 enroll and park it off-screen. Each application gets one compact tile containing
-its icon, window count, and miniature remembered desktop layout. Tiles group
+its icon, window count, and a fitted miniature of its windows. Tiles group
 **managed windows only**, by executable identity; other app windows stay untouched
 until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
 
@@ -41,9 +45,7 @@ until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
 - **Hover a preview:** highlight/select it and bring that preview forward inside
   the overview only. The real window stays in place and does not gain focus.
 - **Click a preview / Open only:** restore just that window. **Open app** restores all app members and focuses the selected window.
-- **Spread windows:** temporarily separate overlapping previews so every member
-  can be selected. Actual layout returns to remembered placement. Neither changes
-  real positions, sizes, or membership.
+- **Spread windows:** browse stable, scrollable cards with titles and a large selected-window preview. Hover or keyboard navigation selects without activation; clicking a card or detail preview opens only that member. Actual layout restores the spatial map and prior list preference. Neither view changes real positions, sizes, or membership.
 - **Open only this window:** restore/focus just the selected member, leaving other
   currently visible windows alone and other parked members parked. It stays part
   of the app tile; this is not permanent detachment. Hover to select then use the
@@ -66,7 +68,7 @@ code is retained as proof of concept, but those controls are hidden in this
 app-only iteration. The earlier view-only app sections are superseded by explicit
 click-to-restore-app behavior.
 
-The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Hover a name to highlight it and bring its matching preview forward inside the flyout without activating the real window or taking keyboard focus. Click confirms opening only that window, matching a preview click. Arrow keys select/highlight without activation; Enter opens only the selected window. **Hide list / Show list** replaces the redundant Close button; Escape and click-outside still dismiss. Hiding the list expands the preview into its space, and this choice is remembered for the current run. The selected window title appears below the overview. The scrollable list is retained for fully overlapping or similar-looking windows; its rows use explicit alpha-correct text rendering on the translucent flyout. Right-click list rows for the same per-window actions as previews.
+The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Hover a name to highlight it and bring its matching preview forward inside the flyout without activating the real window or taking keyboard focus. Click confirms opening only that window, matching a preview click. Arrow keys select/highlight without activation; Enter opens only the selected window. **Hide list / Show list** replaces the redundant Close button; Escape and click-outside still dismiss. Hiding the list expands the preview into its space, and this choice is saved across runs. The selected window title appears below the overview. The scrollable list is retained for fully overlapping or similar-looking windows; its rows use explicit alpha-correct text rendering on the translucent flyout. Right-click list rows for the same per-window actions as previews.
 
 The spatial map uses saved on-screen bounds, never parked coordinates. Multiple
 monitor outlines and negative origins are supported by the geometry model;
@@ -94,13 +96,19 @@ For recognizable, changing source windows, run this in another terminal:
 It creates four independent test windows with counters/progress bars. Refresh
 the panel's source list and add these windows. Close them when finished.
 
+## Saved preferences
+
+The last preview width, preview/icon layout, docking side, auto-hide setting, hover target, selected monitor, preview backend and flyout list visibility are stored in %LOCALAPPDATA%\StageManagerPrototype\preferences.json. Changes save automatically; the file is independent of executable folders and recovery.json. Older builds did not save these choices, so set them once in this build. Width is stored in logical units and fitted to the available monitor; a missing monitor falls back to an available one. Spread still opens through its existing button rather than changing the default spatial overview. See [preference checks](tests/liveness/PREFERENCES.md).
+
 ## Finding and stopping the shell panel
 
-The top toolbar places **Menu** on the left and **Add all windows** on the right. Add all windows invokes the native Windows Show desktop action only when the manager is empty, enrollment is active, no minimize events are pending, and eligible non-minimized windows exist. It disables immediately to block rapid repeats before enrollment arrives, and stays disabled while any window is managed. It never offers a reverse/restore-all toggle; use app tiles or individual previews to restore. If the Shell succeeds but no window is enrolled, Pause/Resume explicitly rearms the request after checking the desktop.
+The top toolbar places **Menu** on the left and **Add all windows** on the right. Both layouts use the same larger three-line Menu icon, with a Menu tooltip. In the icon rail, **+ All** sits beneath the Menu and auto-hide buttons and uses the same action. Narrow preview widths also show **+ All** in place of the app/window count line, keeping the header height and first preview position unchanged. Enabled controls use white text with a black outline; disabled Add all actions dim the text and outline and explain availability in a tooltip. The header has no blurred backing (Windows contrast themes retain their palette). Add all windows invokes the native Windows Show desktop action only when the manager is empty, enrollment is active, no minimize events are pending, and eligible non-minimized windows exist. It disables immediately to block rapid repeats before enrollment arrives, and stays disabled while any window is managed. It never offers a reverse/restore-all toggle; use app tiles or individual previews to restore. If the Shell succeeds but no window is enrolled, Pause/Resume explicitly rearms the request after checking the desktop.
 
-The sidebar is a topmost appbar/tool panel: no title bar, minimize/maximize/close buttons, taskbar button, or Alt+Tab entry. Resize its right edge to change width; the reserved work area follows it. The spatial overview is an anchored borderless flyout without a taskbar/Alt+Tab entry; Diagnostics remains an ordinary modeless window. The flyout follows a visible tile during layout changes and dismisses if its tile scrolls out of view.
+Use **Menu → Docking side** for Left (default) or Right, and **Menu → Auto-hide hover target** for Visible line only (1 physical pixel), Narrow (1.5 logical pixels, default), Standard (3), Wide (6), or Custom (0.5–32). Options are saved across runs and test-build folders. Right docking mirrors the resize edge, hint line and auto-hide arrow; flyouts open into the desktop. See [docking options and manual checks](tests/liveness/DOCKING-OPTIONS.md).
 
-- **Menu / right-click blank space**: Pause/Resume, Diagnostics, Restore all and stop, or Restore all and exit.
+The sidebar is a topmost appbar/tool panel: no title bar, minimize/maximize/close buttons, taskbar button, or Alt+Tab entry. Preview tiles default to 260 DIP on first run; resize the edge facing the desktop to change width and thumbnail row height. Drag down to 100 DIP to collapse into the icon rail (snaps to 72 DIP on release), or drag the rail wider to 108 DIP to return to previews. Menu → Layout also switches layouts and restores the previous preview width. Click the sidebar-and-arrow icon or use **Menu → Auto-hide** to toggle edge reveal. The icon has an active outline when enabled, and its tooltip names the action. Its arrow shows the next click: toward the docked edge enables auto-hide; toward the desktop disables it. Resizing stops at the normal rail width and never enables auto-hide. Auto-hide deliberately reserves the configured hover target as real desktop space (1.5 logical pixels by default, rounded to physical pixels). Maximized windows leave this strip clear; wider presets expose more desktop and can therefore look more noticeable. This reserved-strip behavior is accepted. The hidden window remains one physical pixel wide and draws the same faint line for every preset; a separate bounds check detects hover across the reserved target on either side: hover anywhere in the reserved strip to open the panel as an overlay, and leave it for about 650 ms to hide. The strip reservation stays the same while the panel reveals/hides, so the work area does not repeatedly resize. Menus, flyouts and resizing hold it open. Turn Auto-hide off in Menu to restore normal docking; selecting a layout also turns it off. **Ctrl+Alt+F11** can reveal it. The reserved work area follows either layout. Layout choice and the last preview width are saved across runs. The spatial overview is an anchored borderless flyout without a taskbar/Alt+Tab entry; Diagnostics remains an ordinary modeless window. The flyout follows a visible tile during layout changes and dismisses if its tile scrolls out of view.
+
+- **Menu / right-click blank space**: Pause/Resume, Layout, Auto-hide, Add all windows, Diagnostics, Restore all and stop, or Restore all and exit.
 - **Ctrl+Alt+F11**: show/restore and focus the panel without restoring its sources.
 - **Ctrl+Alt+F12**: restore managed windows, stop enrollment, and release the reserved strip.
 - **Menu → Restore all and exit**: preserve latest layouts and exit normally. Watchdog/journal recovery remains unchanged.

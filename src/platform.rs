@@ -254,6 +254,16 @@ pub fn restore(saved: &SavedWindow) -> Result<(), String> {
 
 /// Restore placement while retaining the recovery identity and journal entry.
 pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
+    reveal_placement(saved, false)
+}
+
+/// Managed activation re-maximizes against the current work area. The original
+/// journal restore path continues to use reveal without this adjustment.
+pub fn reveal_for_activation(saved: &SavedWindow) -> Result<(), String> {
+    reveal_placement(saved, true)
+}
+
+fn reveal_placement(saved: &SavedWindow, refresh_maximized: bool) -> Result<(), String> {
     if !same_window(saved) {
         return Err("Managed source closed or changed identity".into());
     }
@@ -294,10 +304,55 @@ pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
             bottom: r[3],
         },
     };
-    if unsafe { SetWindowPlacement(h, &p) } == 0 {
-        return Err(err("Restore window"));
+    let placements = if refresh_maximized {
+        activation_placements(p)
+    } else {
+        vec![p]
+    };
+    for placement in placements {
+        if unsafe { SetWindowPlacement(h, &placement) } == 0 {
+            return Err(err("Restore window"));
+        }
     }
     Ok(())
+}
+
+/// A managed window may remain shown behind an unmanaged app during a resize.
+/// Refresh on deliberate focus too, so that path cannot reuse stale max bounds.
+pub fn refresh_maximized(h: HWND) -> Result<(), String> {
+    unsafe {
+        if IsZoomed(h) == 0 {
+            return Ok(());
+        }
+        let mut current = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        if GetWindowPlacement(h, &mut current) == 0 {
+            return Err(err("Read maximized placement"));
+        }
+        current.flags |= WPF_ASYNCWINDOWPLACEMENT;
+        for placement in activation_placements(current) {
+            if SetWindowPlacement(h, &placement) == 0 {
+                return Err(err("Refresh maximized work area"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn activation_placements(mut placement: WINDOWPLACEMENT) -> Vec<WINDOWPLACEMENT> {
+    if placement.showCmd != SW_SHOWMAXIMIZED as u32 {
+        return vec![placement];
+    }
+    // Parking uses a normal off-screen window with its former maximized size.
+    // Restore its normal rectangle on the saved monitor first, then maximize
+    // anew so Windows/app WM_GETMINMAXINFO uses today's appbar work area.
+    placement.ptMaxPosition = POINT { x: -1, y: -1 };
+    placement.flags &= !WPF_RESTORETOMAXIMIZED;
+    let mut normal = placement;
+    normal.showCmd = SW_SHOWNOACTIVATE as u32;
+    vec![normal, placement]
 }
 
 /// Queue restoration only; the UI confirms geometry before off-screen movement.
@@ -461,6 +516,61 @@ impl Drop for Thumbnail {
     fn drop(&mut self) {
         unsafe {
             DwmUnregisterThumbnail(self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::*;
+    #[test]
+    fn maximized_activation_recalculates_after_restoring_normal_monitor_geometry() {
+        let original = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            flags: WPF_ASYNCWINDOWPLACEMENT | WPF_RESTORETOMAXIMIZED,
+            showCmd: SW_SHOWMAXIMIZED as u32,
+            ptMaxPosition: POINT { x: 252, y: -8 },
+            rcNormalPosition: RECT {
+                left: -1800,
+                top: 100,
+                right: -1000,
+                bottom: 700,
+            },
+            ..Default::default()
+        };
+        let steps = activation_placements(original);
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].showCmd, SW_SHOWNOACTIVATE as u32);
+        assert_eq!(steps[1].showCmd, SW_SHOWMAXIMIZED as u32);
+        for step in steps {
+            assert_eq!([step.ptMaxPosition.x, step.ptMaxPosition.y], [-1, -1]);
+            assert_eq!(step.flags & WPF_RESTORETOMAXIMIZED, 0);
+            assert_ne!(step.flags & WPF_ASYNCWINDOWPLACEMENT, 0);
+            assert_eq!(
+                [
+                    step.rcNormalPosition.left,
+                    step.rcNormalPosition.top,
+                    step.rcNormalPosition.right,
+                    step.rcNormalPosition.bottom
+                ],
+                [-1800, 100, -1000, 700]
+            );
+        }
+        assert_eq!(original.ptMaxPosition.x, 252);
+        assert_eq!(original.showCmd, SW_SHOWMAXIMIZED as u32);
+    }
+    #[test]
+    fn normal_and_snapped_activation_remain_single_step() {
+        for show in [SW_SHOWNORMAL, SW_SHOWNOACTIVATE] {
+            let original = WINDOWPLACEMENT {
+                showCmd: show as u32,
+                ptMaxPosition: POINT { x: 200, y: 20 },
+                ..Default::default()
+            };
+            let steps = activation_placements(original);
+            assert_eq!(steps.len(), 1);
+            assert_eq!(steps[0].showCmd, show as u32);
+            assert_eq!(steps[0].ptMaxPosition.x, 200);
         }
     }
 }
