@@ -94,6 +94,7 @@ impl App {
     pub(super) unsafe fn set_sidebar_hover(&mut self, target: Option<(u64, u64)>) {
         if self.sidebar_hover != target {
             self.sidebar_hover = target;
+            self.peek_hover_changed();
             InvalidateRect(self.window, null(), 0);
         }
     }
@@ -415,7 +416,8 @@ impl App {
             paint.finish(&[]);
             return;
         }
-        // Header text/buttons use outlines directly on the clear background.
+        paint.sidebar_frame(client);
+        // Header text/buttons keep their outlines over the shared panel fill.
         SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);
@@ -587,6 +589,7 @@ impl App {
         key: &str,
         requested: Option<u64>,
     ) -> Result<(), String> {
+        self.cancel_peek();
         let handles = self
             .previews
             .iter()
@@ -633,6 +636,7 @@ impl App {
         Ok(())
     }
     pub(super) unsafe fn open_only(&mut self, handle: u64) -> Result<(), String> {
+        self.cancel_peek();
         self.session.managed(handle)?;
         let index = self
             .previews
@@ -731,6 +735,7 @@ impl App {
         Some([panel.left, origin.y + top, panel.right, origin.y + bottom])
     }
     pub(super) unsafe fn open_overview(&mut self, key: String) -> Result<(), String> {
+        self.cancel_peek();
         self.set_sidebar_hover(None);
         let name = self
             .previews

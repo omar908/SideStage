@@ -10,6 +10,7 @@ impl App {
         }
     }
     pub(super) unsafe fn set_panel_options(&mut self, options: crate::panel_geometry::Options) {
+        self.cancel_peek();
         if let Some(w) = &self.overview {
             w.hide();
         }
@@ -55,6 +56,7 @@ impl App {
     pub(super) unsafe fn apply_panel_visibility(&mut self) {
         let style = GetWindowLongPtrW(self.window, GWL_STYLE) as u32;
         if self.auto_hide.hidden {
+            self.cancel_peek();
             SetPropW(
                 self.window,
                 windows_sys::core::w!("StageManager.AutoHidden"),
@@ -77,7 +79,7 @@ impl App {
             SetWindowLongPtrW(
                 self.window,
                 GWL_STYLE,
-                (style | WS_VSCROLL | WS_THICKFRAME) as isize,
+                (style & !(WS_THICKFRAME | WS_VSCROLL)) as isize,
             );
         }
         let mut r = RECT::default();
@@ -100,6 +102,26 @@ impl App {
             self.notice = e;
         }
         self.layout();
+        // Layout may remove an unnecessary native scroll bar. Recalculate the
+        // client area after that decision so a reveal cannot retain its gutter.
+        SetWindowPos(
+            self.window,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+        self.layout();
+        // Rebuild child surfaces too: they were clipped to a single physical
+        // pixel while hidden, even if their logical bounds did not change.
+        RedrawWindow(
+            self.window,
+            null(),
+            null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME,
+        );
     }
     pub(super) unsafe fn reveal_panel(&mut self) {
         self.auto_hide.hold_open();

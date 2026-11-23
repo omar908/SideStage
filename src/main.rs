@@ -10,6 +10,8 @@ mod capture;
 #[cfg(windows)]
 mod cards;
 #[cfg(windows)]
+mod color_picker;
+#[cfg(windows)]
 mod controls;
 #[cfg(windows)]
 mod demo;
@@ -29,8 +31,12 @@ mod groups;
 #[cfg(windows)]
 mod minimize;
 mod model;
+mod panel_background;
 mod panel_geometry;
 mod parking;
+#[cfg(windows)]
+mod peek;
+mod peek_model;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
@@ -39,6 +45,8 @@ mod preferences;
 mod preview;
 #[cfg(windows)]
 mod recovery;
+#[cfg(windows)]
+mod screen_sampler;
 #[cfg(windows)]
 mod sections;
 mod sidebar;

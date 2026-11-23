@@ -1,13 +1,46 @@
 //! Native sidebar options menu; no App borrow is held while it is open.
 use super::*;
-pub(super) unsafe fn show(
-    h: HWND,
+pub(super) struct Snapshot {
     paused: bool,
-    anchor_button: bool,
     mode: crate::sidebar_layout::Mode,
     auto_hide: bool,
     panel: crate::panel_geometry::Options,
-) {
+    hover_peek: bool,
+    background: Option<crate::panel_background::Background>,
+}
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self {
+            paused: true,
+            mode: Default::default(),
+            auto_hide: false,
+            panel: Default::default(),
+            hover_peek: true,
+            background: None,
+        }
+    }
+}
+impl App {
+    pub(super) fn menu_snapshot(&self) -> Snapshot {
+        Snapshot {
+            paused: !self.auto_enroll,
+            mode: self.sidebar_mode,
+            auto_hide: self.auto_hide.enabled,
+            panel: self.panel,
+            hover_peek: self.hover_peek,
+            background: self.background,
+        }
+    }
+}
+pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
+    let Snapshot {
+        paused,
+        mode,
+        auto_hide,
+        panel,
+        hover_peek,
+        background,
+    } = snapshot;
     use crate::dialogs::Item;
     let items = vec![
         Item::Action(
@@ -21,6 +54,24 @@ pub(super) unsafe fn show(
             false,
         ),
         Item::Action(SIDEBAR_AUTO_HIDE as u32, "Auto-hide".into(), auto_hide),
+        Item::Action(HOVER_PEEK as u32, "Hover peek".into(), hover_peek),
+        Item::Submenu(
+            "Panel background".into(),
+            vec![
+                Item::Action(
+                    BACKGROUND_DEFAULT as u32,
+                    "Default soft look".into(),
+                    background.is_none(),
+                ),
+                Item::Action(
+                    BACKGROUND_COLOR as u32,
+                    background
+                        .map(|c| format!("Edit color and opacity… ({}, {}%)", c.hex(), c.opacity))
+                        .unwrap_or_else(|| "Edit color and opacity…".into()),
+                    background.is_some(),
+                ),
+            ],
+        ),
         Item::Submenu(
             "Docking side".into(),
             vec![

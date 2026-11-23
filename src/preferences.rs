@@ -14,6 +14,9 @@ pub struct Preferences {
     pub layout: Mode,
     pub docking: Options,
     pub auto_hide: bool,
+    pub hover_peek: bool,
+    pub background: Option<crate::panel_background::Background>,
+    pub background_swatches: Vec<crate::panel_background::Background>,
     pub backend: Backend,
     pub monitor: Option<String>,
     pub list_visible: bool,
@@ -26,6 +29,9 @@ impl Default for Preferences {
             layout: Mode::Previews,
             docking: Options::default(),
             auto_hide: false,
+            hover_peek: true,
+            background: None,
+            background_swatches: Vec::new(),
             backend: Backend::Dwm,
             monitor: None,
             list_visible: true,
@@ -39,6 +45,15 @@ impl Preferences {
         }
         if !(108..=4096).contains(&self.preview_width) {
             return Err("Invalid saved panel width".into());
+        }
+        if self.background_swatches.len() > 12 {
+            return Err("Too many saved colors".into());
+        }
+        for swatch in &self.background_swatches {
+            swatch.validate()?;
+        }
+        if let Some(background) = self.background {
+            background.validate()?;
         }
         if let Target::Custom(v) = self.docking.target {
             Target::parse(&v.to_string())?;
@@ -150,6 +165,15 @@ mod tests {
                 target: Target::Custom(2.5),
             },
             auto_hide: true,
+            hover_peek: false,
+            background: Some(crate::panel_background::Background {
+                color: 0x123456,
+                opacity: 40,
+            }),
+            background_swatches: vec![crate::panel_background::Background {
+                color: 0xaabbcc,
+                opacity: 65,
+            }],
             backend: Backend::Wgc,
             monitor: Some("display-device".into()),
             list_visible: false,
