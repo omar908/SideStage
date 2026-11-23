@@ -6,7 +6,6 @@ pub struct State {
     outside_since: Option<u64>,
 }
 pub const EDGE_WIDTH: i32 = 3;
-pub const SHRINK_THRESHOLD: i32 = 48;
 pub const HIDE_DELAY_MS: u64 = 650;
 impl State {
     pub fn set_enabled(&mut self, enabled: bool) {

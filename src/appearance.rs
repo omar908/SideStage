@@ -620,6 +620,36 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             } else {
                 null_mut()
             };
+            if d.CtlID == crate::controls::SIDEBAR_AUTO_HIDE as u32 {
+                let enabled = !GetPropW(
+                    d.hwndItem,
+                    windows_sys::core::w!("StageManager.AutoHideEnabled"),
+                )
+                .is_null();
+                if enabled {
+                    FrameRect(dc, &d.rcItem, s.accent);
+                }
+                draw_sidebar_toggle(
+                    dc,
+                    d.rcItem,
+                    GetDpiForWindow(h).max(96),
+                    if s.high_contrast { s.text } else { 0x00ffffff },
+                    enabled,
+                    !s.high_contrast,
+                );
+                if !old.is_null() {
+                    SelectObject(dc, old);
+                }
+                if buffer != 0 {
+                    if ghost {
+                        opaque_drawn_pixels(buffer, d.rcItem);
+                    } else {
+                        BufferedPaintSetAlpha(buffer, null(), 255);
+                    }
+                    EndBufferedPaint(buffer, 1);
+                }
+                return Some(1);
+            }
             let rail = GetPropW(d.hwndItem, windows_sys::core::w!("StageManager.Rail")) as usize;
             if rail != 0 {
                 // The same APP_TOGGLE control retains its caption and action in either layout.
@@ -677,9 +707,19 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 return Some(1);
             }
             let mut label = vec![0; GetWindowTextLengthW(d.hwndItem).max(0) as usize + 1];
-            let len = GetWindowTextW(d.hwndItem, label.as_mut_ptr(), label.len() as i32);
+            let compact_menu = d.CtlID == crate::controls::DIAGNOSTICS as u32
+                && d.rcItem.right - d.rcItem.left
+                    < (32. * GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
+            let len = if compact_menu {
+                label = wide("≡");
+                1
+            } else {
+                GetWindowTextW(d.hwndItem, label.as_mut_ptr(), label.len() as i32)
+            };
             let mut rect = d.rcItem;
-            let inset = (8. * GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
+            let inset = ((if compact_menu { 2. } else { 8. }) * GetDpiForWindow(h).max(96) as f64
+                / 96.)
+                .round() as i32;
             rect.left += inset;
             rect.right -= inset;
             let flags = DT_SINGLELINE
@@ -730,6 +770,62 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             Some(1)
         }
         _ => None,
+    }
+}
+/// A native panel outline/divider and direction arrow, with the same halo as text.
+unsafe fn draw_sidebar_toggle(
+    dc: HDC,
+    r: RECT,
+    dpi: u32,
+    color: COLORREF,
+    enabled: bool,
+    halo: bool,
+) {
+    let unit = dpi as f64 / 96.;
+    let px = |v: f64| (v * unit).round() as i32;
+    let left = (r.left + r.right - px(18.)) / 2;
+    let top = (r.top + r.bottom - px(16.)) / 2;
+    let brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    for (color, width) in [(rgb(1, 1, 1), px(4.).max(1)), (color, px(1.).max(1))] {
+        if !halo && width > px(1.).max(1) {
+            continue;
+        }
+        let pen = CreatePen(PS_SOLID, width, color);
+        let old = SelectObject(dc, pen);
+        Rectangle(dc, left, top, left + px(18.), top + px(16.));
+        MoveToEx(dc, left + px(6.), top, null_mut());
+        LineTo(dc, left + px(6.), top + px(16.));
+        let tip = if enabled { 9. } else { 16. };
+        let tail = if enabled { 16. } else { 9. };
+        let wing = if enabled { 12. } else { 13. };
+        MoveToEx(dc, left + px(tail), top + px(8.), null_mut());
+        LineTo(dc, left + px(tip), top + px(8.));
+        MoveToEx(dc, left + px(wing), top + px(5.), null_mut());
+        LineTo(dc, left + px(tip), top + px(8.));
+        LineTo(dc, left + px(wing), top + px(11.));
+        SelectObject(dc, old);
+        DeleteObject(pen);
+    }
+    SelectObject(dc, brush);
+}
+/// GDI strokes clear alpha; preserve just their pixels on the clear surface.
+unsafe fn opaque_drawn_pixels(buffer: isize, r: RECT) {
+    let mut bits = null_mut();
+    let mut stride = 0;
+    if GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0 && !bits.is_null() && stride > 0 {
+        for y in 0..(r.bottom - r.top).max(0) {
+            let row = std::slice::from_raw_parts_mut(
+                bits.offset(y as isize * stride as isize),
+                (r.right - r.left).max(0).min(stride) as usize,
+            );
+            for pixel in row {
+                if pixel.rgbRed != 0 || pixel.rgbGreen != 0 || pixel.rgbBlue != 0 {
+                    pixel.rgbReserved = 255;
+                }
+            }
+        }
+    } else {
+        BufferedPaintSetAlpha(buffer, null(), 255);
     }
 }
 unsafe fn clipped(dc: HDC, rect: RECT) -> Option<RECT> {
@@ -1194,6 +1290,61 @@ mod tests {
                             .any(|p| p[0] > 223 && p[1] > 223 && p[2] > 223),
                         "missing light glyph/outline for kind {kind}, state {state}, color {color}"
                     );
+                }
+            }
+            let mut prior = Vec::new();
+            for enabled in [false, true] {
+                if enabled {
+                    SetPropW(
+                        button,
+                        windows_sys::core::w!("StageManager.AutoHideEnabled"),
+                        1usize as HANDLE,
+                    );
+                }
+                let item = DRAWITEMSTRUCT {
+                    CtlType: ODT_BUTTON,
+                    CtlID: crate::controls::SIDEBAR_AUTO_HIDE as u32,
+                    hwndItem: button,
+                    hDC: dc,
+                    rcItem: RECT {
+                        left: 0,
+                        top: 0,
+                        right: 260,
+                        bottom: 32,
+                    },
+                    ..Default::default()
+                };
+                std::ptr::write_bytes(bits as *mut u8, 0, 260 * 32 * 4);
+                assert_eq!(
+                    handle(owner, WM_DRAWITEM, 0, &item as *const _ as isize),
+                    Some(1)
+                );
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts(bits as *const u8, 260 * 32 * 4);
+                assert!(
+                    pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 0),
+                    "toggle background must remain clear"
+                );
+                assert!(
+                    pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[3] == 255 && p[0] > 223 && p[1] > 223 && p[2] > 223),
+                    "toggle must have visible white strokes"
+                );
+                assert!(
+                    pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[3] == 255 && p[0] < 32 && p[1] < 32 && p[2] < 32),
+                    "toggle must have a dark halo"
+                );
+                if enabled {
+                    assert_ne!(pixels, prior.as_slice(), "on/off icons must differ");
+                } else {
+                    prior = pixels.to_vec();
                 }
             }
             surface.borrow_mut().high_contrast = true;

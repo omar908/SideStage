@@ -128,6 +128,9 @@ impl App {
             for b in self.app_controls.values() {
                 b.hide();
             }
+            if let Some(b) = &self.auto_hide_button {
+                b.hide();
+            }
             for g in self.group_controls.values() {
                 g.hide();
             }
@@ -183,12 +186,41 @@ impl App {
         SetWindowTextW(self.control(DIAGNOSTICS), wide("Menu").as_ptr());
         MoveWindow(
             self.control(DIAGNOSTICS),
-            self.px(if rail { 2 } else { 10 }),
+            self.px(if rail { 2 } else { 6 }),
             self.px(10),
-            self.px(if rail { 52 } else { 60 }),
+            self.px(if rail { 24 } else { 50 }),
             self.px(28),
             1,
         );
+        if let Some(b) = &self.auto_hide_button {
+            b.label(if self.auto_hide.enabled {
+                "Disable auto-hide (on)"
+            } else {
+                "Enable auto-hide (off)"
+            });
+            if self.auto_hide.enabled {
+                SetPropW(
+                    b.handle,
+                    windows_sys::core::w!("StageManager.AutoHideEnabled"),
+                    1usize as HANDLE,
+                );
+            } else {
+                RemovePropW(
+                    b.handle,
+                    windows_sys::core::w!("StageManager.AutoHideEnabled"),
+                );
+            }
+            let x = self.px(if rail { 28 } else { 60 });
+            b.layout(
+                [
+                    x,
+                    self.px(10),
+                    x + self.px(if rail { 24 } else { 28 }),
+                    self.px(38),
+                ],
+                [0, 0, v[2], self.px(84)],
+            );
+        }
         SetWindowTextW(
             self.control(SHOW_DESKTOP),
             wide(if rail { "+ All" } else { "Add all windows" }).as_ptr(),

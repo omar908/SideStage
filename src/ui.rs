@@ -59,6 +59,7 @@ struct App {
     resizing_sidebar: bool,
     auto_hide: crate::auto_hide::State,
     expanded_width: i32,
+    auto_hide_button: Option<crate::sections::Button>,
     tiles: Vec<apps_ui::Tile>,
     app_focus: std::collections::HashMap<String, u64>,
     mini_order: std::collections::HashMap<String, Vec<(u64, u64, bool)>>,
@@ -202,6 +203,12 @@ impl App {
             );
         }
         SendMessageW(self.control(BACKEND), CB_SETCURSEL, 0, 0);
+        self.auto_hide_button = Some(crate::sections::Button::new(
+            self.window,
+            SIDEBAR_AUTO_HIDE,
+            "Enable auto-hide",
+            self.font,
+        )?);
         self.refresh_monitors();
         self.refresh_windows();
         self.update_font();
@@ -255,6 +262,9 @@ impl App {
             g.font(font);
         }
         for b in self.app_controls.values() {
+            b.font(font);
+        }
+        if let Some(b) = &self.auto_hide_button {
             b.font(font);
         }
         for p in &self.previews {
@@ -936,7 +946,7 @@ impl App {
         } else if self.auto_hide.enabled && !self.resizing_sidebar {
             self.px(self.expanded_width)
         } else {
-            (r.right - r.left).max(self.px(36))
+            (r.right - r.left).max(self.px(crate::sidebar_layout::RAIL_WIDTH))
         };
         if let Some(dock) = &mut self.dock {
             dock.place(
@@ -1777,7 +1787,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             limits.ptMinTrackSize.x = ((if panel_hidden(h) {
                 crate::auto_hide::EDGE_WIDTH as f64
             } else {
-                36.
+                crate::sidebar_layout::RAIL_WIDTH as f64
             } * dpi) as i32)
                 .min(info.rcWork.right - info.rcWork.left);
             limits.ptMinTrackSize.y =
@@ -2035,10 +2045,6 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let mut resized = RECT::default();
             GetWindowRect(h, &mut resized);
             let width = ((resized.right - resized.left) as f64 / app.scale).round() as i32;
-            if width <= crate::auto_hide::SHRINK_THRESHOLD {
-                app.expanded_width = crate::sidebar_layout::RAIL_WIDTH;
-                app.set_auto_hide(true);
-            }
             if app.sidebar_mode == crate::sidebar_layout::Mode::Icons {
                 let mut r = RECT::default();
                 GetWindowRect(h, &mut r);
@@ -2322,6 +2328,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         resizing_sidebar: false,
         auto_hide: crate::auto_hide::State::default(),
         expanded_width: crate::sidebar_layout::PREVIEW_WIDTH,
+        auto_hide_button: None,
         tiles: Vec::new(),
         app_focus: std::collections::HashMap::new(),
         mini_order: std::collections::HashMap::new(),
