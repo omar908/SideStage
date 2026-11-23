@@ -1,7 +1,7 @@
 //! Lean application tiles and the app-only interaction policy.
 use super::*;
 use crate::spatial_model::{self, Member, Rect, Scene};
-pub(super) const TILE_HEIGHT: i32 = 156;
+
 pub(super) struct Tile {
     pub key: String,
     pub area: Rect,
@@ -142,7 +142,9 @@ impl App {
                     .any(|p| p.source.handle == *h && p.chrome.app_key == *key)
         });
         let v = self.viewport();
-        let height = self.px(apps.len() as i32 * TILE_HEIGHT);
+        let metrics = self.sidebar_metrics();
+        let rail = self.sidebar_mode == crate::sidebar_layout::Mode::Icons;
+        let height = self.px(apps.len() as i32 * metrics.step);
         self.scroll = self.scroll.clamp(0, (height - (v[3] - v[1]).max(0)).max(0));
         let info = SCROLLINFO {
             cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
@@ -160,9 +162,9 @@ impl App {
         SetWindowTextW(self.control(DIAGNOSTICS), wide("Menu").as_ptr());
         MoveWindow(
             self.control(DIAGNOSTICS),
+            self.px(if rail { 2 } else { 10 }),
             self.px(10),
-            self.px(10),
-            self.px(60),
+            self.px(if rail { 52 } else { 60 }),
             self.px(28),
             1,
         );
@@ -173,6 +175,14 @@ impl App {
             self.px(130),
             self.px(28),
             1,
+        );
+        ShowWindow(
+            self.control(SHOW_DESKTOP),
+            if rail || v[2] < self.px(240) {
+                SW_HIDE
+            } else {
+                SW_SHOWNA
+            },
         );
         self.update_desktop_button();
         for id in [VIEW, GROUPS] {
@@ -185,12 +195,13 @@ impl App {
             p.chrome.layout([0, -10000, 1, -9990], v);
             p.chrome.menu.hide();
         }
-        let monitors = self.app_monitors();
+
         let mut tiles = Vec::new();
         let mut rendered = std::collections::HashSet::new();
         for (index, ((_, key), (name, handles))) in apps.into_iter().enumerate() {
-            let top = v[1] + self.px(index as i32 * TILE_HEIGHT) - self.scroll;
-            let a = [self.px(10), top, v[2] - self.px(10), top + self.px(150)];
+            let top = v[1] + self.px(index as i32 * metrics.step) - self.scroll;
+            let margin = self.px(if rail { 2 } else { 6 });
+            let a = [margin, top, v[2] - margin, top + self.px(metrics.body)];
             let canvas = [
                 a[0] + self.px(8),
                 a[1] + self.px(42),
@@ -198,7 +209,14 @@ impl App {
                 a[3] - self.px(8),
             ];
             let members = self.app_members(&key);
-            let mut scene = spatial_model::arrange(&monitors, &members, canvas, false);
+            let mut scene = if rail {
+                Scene {
+                    monitors: vec![],
+                    windows: vec![],
+                }
+            } else {
+                crate::sidebar_layout::fit_app(&members, canvas)
+            };
             if !self.app_controls.contains_key(&key) {
                 match crate::sections::Button::new(self.window, APP_TOGGLE, "", self.font) {
                     Ok(b) => {
@@ -227,20 +245,36 @@ impl App {
             };
             let button = &self.app_controls[&key];
             button.label(&label);
+            button.rail(
+                if rail {
+                    self.previews
+                        .iter()
+                        .find(|p| p.chrome.app_key == key)
+                        .map(|p| (p.chrome.token, p.chrome.icon_handle()))
+                } else {
+                    None
+                },
+                handles.len(),
+                active,
+            );
             button.layout(
-                [
-                    a[0] + self.px(40),
-                    a[1] + self.px(4),
-                    a[2] - self.px(6),
-                    a[1] + self.px(34),
-                ],
+                if rail {
+                    a
+                } else {
+                    [
+                        a[0] + self.px(40),
+                        a[1] + self.px(4),
+                        a[2] - self.px(6),
+                        a[1] + self.px(34),
+                    ]
+                },
                 v,
             );
             let order = members
                 .iter()
                 .map(|m| (m.handle, m.token, m.ready))
                 .collect::<Vec<_>>();
-            if self.backend == Backend::Dwm && self.mini_order.get(&key) != Some(&order) {
+            if !rail && self.backend == Backend::Dwm && self.mini_order.get(&key) != Some(&order) {
                 // Rebuild only when membership/readiness/focus order changes, never on hover.
                 // Register in the same order used for drawing and reverse-order hit testing.
                 let renderers = members
@@ -273,7 +307,7 @@ impl App {
                 rendered.insert(*handle);
                 if let Some(p) = self.previews.iter().find(|p| p.source.handle == *handle) {
                     p.thumbnail.layout(
-                        [r[0] + 2, r[1] + 2, r[2] - 2, r[3] - 2],
+                        [r[0] + 3, r[1] + 3, r[2] - 3, r[3] - 3],
                         if p.parking.is_none() { clip } else { [0; 4] },
                     );
                 }
@@ -314,7 +348,7 @@ impl App {
             left: self.px(10),
             top: self.px(4),
             right: client.right - self.px(10),
-            bottom: self.px(72),
+            bottom: self.px(self.sidebar_metrics().header - 4),
         };
         paint.backing(header, self.visuals.panel());
         SetTextColor(dc, self.visuals.text());
@@ -348,20 +382,22 @@ impl App {
                     if self.auto_enroll { "" } else { " · Paused" }
                 )
             });
-        draw(
-            &title,
-            [
-                self.px(14),
-                self.px(46),
-                client.right - self.px(14),
-                self.px(68),
-            ],
-            DT_SINGLELINE | DT_END_ELLIPSIS,
-        );
+        if self.sidebar_mode != crate::sidebar_layout::Mode::Icons {
+            draw(
+                &title,
+                [
+                    self.px(14),
+                    self.px(46),
+                    client.right - self.px(14),
+                    self.px(68),
+                ],
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+        }
         let v = self.viewport();
         let saved = SaveDC(dc);
         IntersectClipRect(dc, v[0], v[1], v[2], v[3]);
-        if self.tiles.is_empty() {
+        if self.tiles.is_empty() && self.sidebar_mode != crate::sidebar_layout::Mode::Icons {
             let empty = RECT {
                 left: self.px(10),
                 top: v[1],
@@ -389,6 +425,9 @@ impl App {
                 right: a[2],
                 bottom: a[3],
             };
+            if self.sidebar_mode == crate::sidebar_layout::Mode::Icons {
+                continue;
+            }
             paint.surface(r, self.visuals.panel());
             paint.backing(
                 RECT {
@@ -453,28 +492,18 @@ impl App {
                     });
                 }
                 let selected = hovered.is_some_and(|p| p.source.handle == *h);
-                FrameRect(
-                    dc,
-                    &border,
+                paint.frame(
+                    border,
                     if selected {
                         self.visuals.accent()
                     } else {
                         self.visuals.border()
                     },
                 );
-                if selected {
-                    let inset = RECT {
-                        left: border.left + 1,
-                        top: border.top + 1,
-                        right: border.right - 1,
-                        bottom: border.bottom - 1,
-                    };
-                    FrameRect(dc, &inset, self.visuals.accent());
-                }
                 if let Some(p) = self.previews.iter().find(|p| p.source.handle == *h) {
                     if p.parking.is_none() {
                         p.thumbnail
-                            .paint(dc, [r[0] + 2, r[1] + 2, r[2] - 2, r[3] - 2]);
+                            .paint(dc, [r[0] + 3, r[1] + 3, r[2] - 3, r[3] - 3]);
                     }
                 }
             }

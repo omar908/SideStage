@@ -53,6 +53,9 @@ struct App {
     window: HWND,
     visuals: crate::appearance::Style,
     app_mode: bool,
+    sidebar_mode: crate::sidebar_layout::Mode,
+    preview_width: i32,
+    resizing_sidebar: bool,
     tiles: Vec<apps_ui::Tile>,
     app_focus: std::collections::HashMap<String, u64>,
     mini_order: std::collections::HashMap<String, Vec<(u64, u64, bool)>>,
@@ -324,7 +327,13 @@ impl App {
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
             self.scale = GetDpiForWindow(self.window).max(96) as f64 / 96.;
-            let width = self.px(360).min(r.right - r.left - 16);
+            let width = self
+                .px(if self.sidebar_mode == crate::sidebar_layout::Mode::Icons {
+                    crate::sidebar_layout::RAIL_WIDTH
+                } else {
+                    self.preview_width
+                })
+                .min(r.right - r.left - 16);
             SetWindowPos(
                 self.window,
                 null_mut(),
@@ -339,6 +348,61 @@ impl App {
             self.notice = error;
         }
     }
+    fn sidebar_metrics(&self) -> crate::sidebar_layout::Metrics {
+        let mut r = RECT::default();
+        unsafe {
+            GetClientRect(self.window, &mut r);
+        }
+        crate::sidebar_layout::metrics(
+            self.sidebar_mode,
+            (r.right as f64 / self.scale).round() as i32,
+        )
+    }
+    unsafe fn remember_preview_width(&mut self) {
+        if self.sidebar_mode == crate::sidebar_layout::Mode::Previews {
+            let mut r = RECT::default();
+            GetWindowRect(self.window, &mut r);
+            self.preview_width = ((r.right - r.left) as f64 / self.scale).round() as i32;
+        }
+    }
+    unsafe fn set_sidebar_mode(&mut self, mode: crate::sidebar_layout::Mode) {
+        if self.sidebar_mode == mode {
+            return;
+        }
+        self.remember_preview_width();
+        self.apply_sidebar_mode(mode);
+        let width = self.px(if mode == crate::sidebar_layout::Mode::Icons {
+            crate::sidebar_layout::RAIL_WIDTH
+        } else {
+            self.preview_width
+        });
+        let mut bounds = RECT::default();
+        GetWindowRect(self.window, &mut bounds);
+        SetWindowPos(
+            self.window,
+            null_mut(),
+            0,
+            0,
+            width,
+            bounds.bottom - bounds.top,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+        );
+        if let Err(e) = self.place_dock() {
+            self.notice = e;
+        }
+        self.layout();
+    }
+    unsafe fn apply_sidebar_mode(&mut self, mode: crate::sidebar_layout::Mode) {
+        if self.sidebar_mode == mode {
+            return;
+        }
+        if let Some(overview) = &self.overview {
+            overview.hide();
+        }
+        self.sidebar_mode = mode;
+        self.scroll = 0;
+        self.sidebar_hover = None;
+    }
     fn viewport(&self) -> [i32; 4] {
         let mut r = RECT::default();
         unsafe {
@@ -346,7 +410,11 @@ impl App {
         }
         [
             0,
-            self.px(if self.app_mode { 76 } else { 230 }),
+            self.px(if self.app_mode {
+                self.sidebar_metrics().header
+            } else {
+                230
+            }),
             r.right,
             r.bottom,
         ]
@@ -390,7 +458,7 @@ impl App {
     }
     fn content_height(&self) -> i32 {
         if self.app_mode {
-            return self.px(self.tiles.len() as i32 * apps_ui::TILE_HEIGHT);
+            return self.px(self.tiles.len() as i32 * self.sidebar_metrics().step);
         }
         self.rows
             .last()
@@ -663,6 +731,14 @@ impl App {
     }
     unsafe fn command(&mut self, id: usize, notification: u32) {
         let result = match id {
+            SIDEBAR_PREVIEWS => {
+                self.set_sidebar_mode(crate::sidebar_layout::Mode::Previews);
+                Ok(())
+            }
+            SIDEBAR_ICONS => {
+                self.set_sidebar_mode(crate::sidebar_layout::Mode::Icons);
+                Ok(())
+            }
             DIAGNOSTICS => {
                 self.sync_diagnostics();
                 if let Some(d) = &self.diagnostics {
@@ -848,7 +924,7 @@ impl App {
             GetWindowRect(self.window, &mut r);
             dock.place(
                 MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST),
-                (r.right - r.left).max(100),
+                (r.right - r.left).max(48),
             )?;
         }
         Ok(())
@@ -1438,7 +1514,11 @@ impl App {
                 left: 0,
                 top: self.px(if self.app_mode { 0 } else { 178 }),
                 right: self.px(2000),
-                bottom: self.px(if self.app_mode { 76 } else { 230 }),
+                bottom: self.px(if self.app_mode {
+                    self.sidebar_metrics().header
+                } else {
+                    230
+                }),
             };
             InvalidateRect(self.window, &strip, 0);
         }
@@ -1663,8 +1743,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         if GetMonitorInfoW(monitor, &mut info) != 0 {
             let dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
             let limits = &mut *(l as *mut MINMAXINFO);
-            limits.ptMinTrackSize.x =
-                ((320. * dpi) as i32).min(info.rcWork.right - info.rcWork.left);
+            limits.ptMinTrackSize.x = ((crate::sidebar_layout::RAIL_WIDTH as f64 * dpi) as i32)
+                .min(info.rcWork.right - info.rcWork.left);
             limits.ptMinTrackSize.y =
                 ((452. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
         }
@@ -1726,6 +1806,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_MOUSEWHEEL
             | WM_MOUSEMOVE
             | WM_MOUSELEAVE
+            | WM_ENTERSIZEMOVE
             | WM_EXITSIZEMOVE
             | crate::dock::MESSAGE
             | crate::minimize::MESSAGE
@@ -1744,9 +1825,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         return 0;
     }
     if msg == WM_COMMAND && w & 0xffff == DIAGNOSTICS && l != 0 {
-        let paused = (*ptr).try_borrow().map(|a| !a.auto_enroll).unwrap_or(true);
+        let (paused, mode) = (*ptr)
+            .try_borrow()
+            .map(|a| (!a.auto_enroll, a.sidebar_mode))
+            .unwrap_or((true, crate::sidebar_layout::Mode::Previews));
         if (w >> 16) as u32 == BN_CLICKED {
-            panel_menu(h, paused, true);
+            panel_menu(h, paused, true, mode);
         }
         return 0;
     }
@@ -1769,8 +1853,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             })
             .unwrap_or(false);
         if blank {
-            let paused = (*ptr).try_borrow().map(|a| !a.auto_enroll).unwrap_or(true);
-            panel_menu(h, paused, l == -1);
+            let (paused, mode) = (*ptr)
+                .try_borrow()
+                .map(|a| (!a.auto_enroll, a.sidebar_mode))
+                .unwrap_or((true, crate::sidebar_layout::Mode::Previews));
+            panel_menu(h, paused, l == -1, mode);
             return 0;
         }
         if let Ok(mut a) = (*ptr).try_borrow_mut() {
@@ -1807,6 +1894,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     "Sidebar minimized; use Resume to reserve the edge and enroll again.".into();
             }
             if w != SIZE_MINIMIZED as usize {
+                if app.resizing_sidebar {
+                    let mut r = RECT::default();
+                    GetWindowRect(h, &mut r);
+                    let width = ((r.right - r.left) as f64 / app.scale).round() as i32;
+                    let mode = crate::sidebar_layout::resized_mode(app.sidebar_mode, width);
+                    app.apply_sidebar_mode(mode);
+                }
                 app.layout();
             }
             0
@@ -1892,7 +1986,26 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             app.queue_minimize(w as u64, l as u32);
             0
         }
+        WM_ENTERSIZEMOVE => {
+            app.resizing_sidebar = true;
+            0
+        }
         WM_EXITSIZEMOVE => {
+            app.resizing_sidebar = false;
+            if app.sidebar_mode == crate::sidebar_layout::Mode::Icons {
+                let mut r = RECT::default();
+                GetWindowRect(h, &mut r);
+                SetWindowPos(
+                    h,
+                    null_mut(),
+                    0,
+                    0,
+                    app.px(crate::sidebar_layout::RAIL_WIDTH),
+                    r.bottom - r.top,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            app.remember_preview_width();
             if let Err(e) = app.place_dock() {
                 app.show_error(e);
             }
@@ -2143,6 +2256,9 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         window: null_mut(),
         visuals: crate::appearance::Style::new(true),
         app_mode: true,
+        sidebar_mode: crate::sidebar_layout::Mode::Previews,
+        preview_width: crate::sidebar_layout::PREVIEW_WIDTH,
+        resizing_sidebar: false,
         tiles: Vec::new(),
         app_focus: std::collections::HashMap::new(),
         mini_order: std::collections::HashMap::new(),
@@ -2304,7 +2420,12 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
     Ok(())
 }
 
-unsafe fn panel_menu(h: HWND, paused: bool, anchor_button: bool) {
+unsafe fn panel_menu(
+    h: HWND,
+    paused: bool,
+    anchor_button: bool,
+    mode: crate::sidebar_layout::Mode,
+) {
     use crate::dialogs::Item;
     let items = vec![
         Item::Action(
@@ -2317,6 +2438,26 @@ unsafe fn panel_menu(h: HWND, paused: bool, anchor_button: bool) {
             .into(),
             false,
         ),
+        Item::Submenu(
+            "Layout".into(),
+            vec![
+                Item::Action(
+                    SIDEBAR_PREVIEWS as u32,
+                    "Preview tiles".into(),
+                    mode == crate::sidebar_layout::Mode::Previews,
+                ),
+                Item::Action(
+                    SIDEBAR_ICONS as u32,
+                    "Icon rail".into(),
+                    mode == crate::sidebar_layout::Mode::Icons,
+                ),
+            ],
+        ),
+        if IsWindowEnabled(GetDlgItem(h, SHOW_DESKTOP as i32)) != 0 {
+            Item::Action(SHOW_DESKTOP as u32, "Add all windows".into(), false)
+        } else {
+            Item::Disabled("Add all windows".into())
+        },
         Item::Action(DIAGNOSTICS as u32, "Diagnostics…".into(), false),
         Item::Separator,
         Item::Action(

@@ -44,8 +44,8 @@ impl Dock {
             ..Default::default()
         };
         let width = width.clamp(
-            100,
-            ((info.rcMonitor.right - info.rcMonitor.left) / 2).max(100),
+            48,
+            ((info.rcMonitor.right - info.rcMonitor.left) / 2).max(48),
         );
         data.rc.right = data.rc.left + width;
         SHAppBarMessage(ABM_QUERYPOS, &mut data);

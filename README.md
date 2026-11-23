@@ -28,10 +28,12 @@ The prototype uses documented [DWM alpha compositing](https://learn.microsoft.co
 
 ## App tiles and spatial overview
 
+See [sidebar layout modes](tests/liveness/SIDEBAR-LAYOUT-MODES.md) for the new layout/readability manual checklist.
+
 The sidebar starts empty, docked to the left edge above normal windows. It
 reserves work area so maximized apps fit beside it. **Minimize a window** to
 enroll and park it off-screen. Each application gets one compact tile containing
-its icon, window count, and miniature remembered desktop layout. Tiles group
+its icon, window count, and a fitted miniature of its windows. Tiles group
 **managed windows only**, by executable identity; other app windows stay untouched
 until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
 
@@ -98,7 +100,7 @@ the panel's source list and add these windows. Close them when finished.
 
 The top toolbar places **Menu** on the left and **Add all windows** on the right. Add all windows invokes the native Windows Show desktop action only when the manager is empty, enrollment is active, no minimize events are pending, and eligible non-minimized windows exist. It disables immediately to block rapid repeats before enrollment arrives, and stays disabled while any window is managed. It never offers a reverse/restore-all toggle; use app tiles or individual previews to restore. If the Shell succeeds but no window is enrolled, Pause/Resume explicitly rearms the request after checking the desktop.
 
-The sidebar is a topmost appbar/tool panel: no title bar, minimize/maximize/close buttons, taskbar button, or Alt+Tab entry. Resize its right edge to change width; the reserved work area follows it. The spatial overview is an anchored borderless flyout without a taskbar/Alt+Tab entry; Diagnostics remains an ordinary modeless window. The flyout follows a visible tile during layout changes and dismisses if its tile scrolls out of view.
+The sidebar is a topmost appbar/tool panel: no title bar, minimize/maximize/close buttons, taskbar button, or Alt+Tab entry. Preview tiles start at 260 DIP; resize the right edge to change width and thumbnail row height. Drag down to 100 DIP to collapse into the icon rail (snaps to 72 DIP on release), or drag the rail wider to 180 DIP to return to previews. Menu → Layout also switches layouts and restores the previous preview width. The reserved work area follows either layout. Layout choice lasts for the current run. The spatial overview is an anchored borderless flyout without a taskbar/Alt+Tab entry; Diagnostics remains an ordinary modeless window. The flyout follows a visible tile during layout changes and dismisses if its tile scrolls out of view.
 
 - **Menu / right-click blank space**: Pause/Resume, Diagnostics, Restore all and stop, or Restore all and exit.
 - **Ctrl+Alt+F11**: show/restore and focus the panel without restoring its sources.

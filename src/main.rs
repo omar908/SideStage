@@ -36,6 +36,7 @@ mod recovery;
 #[cfg(windows)]
 mod sections;
 mod sidebar;
+mod sidebar_layout;
 #[cfg(windows)]
 mod smoke;
 #[cfg(windows)]

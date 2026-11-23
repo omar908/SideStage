@@ -19,6 +19,7 @@ pub enum Item {
     Action(u32, String, bool),
     Submenu(String, Vec<Item>),
     Separator,
+    Disabled(String),
 }
 unsafe fn menu(items: &[Item]) -> Result<HMENU, String> {
     let h = CreatePopupMenu();
@@ -33,6 +34,7 @@ unsafe fn menu(items: &[Item]) -> Result<HMENU, String> {
                 *id as usize,
                 wide(&label.replace('&', "&&")).as_ptr(),
             ),
+            Item::Disabled(label) => AppendMenuW(h, MF_STRING | MF_GRAYED, 0, wide(label).as_ptr()),
             Item::Separator => AppendMenuW(h, MF_SEPARATOR, 0, null()),
             Item::Submenu(label, children) => {
                 let child = match menu(children) {

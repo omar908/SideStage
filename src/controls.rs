@@ -26,3 +26,6 @@ pub const GROUP_MENU: usize = 1005;
 pub const APP_TOGGLE: usize = 1006;
 
 pub const SHOW_DESKTOP: usize = 115;
+
+pub const SIDEBAR_PREVIEWS: usize = 116;
+pub const SIDEBAR_ICONS: usize = 117;
