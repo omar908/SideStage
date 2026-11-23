@@ -20,6 +20,7 @@ const PICK: usize = 12;
 const SAVE: usize = 13;
 const REMOVE: usize = 14;
 const SATURATION: usize = 15;
+const START_SAMPLE: u32 = WM_APP + 20;
 struct State {
     current: Background,
     new: Background,
@@ -439,10 +440,21 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
     }
-    if msg == WM_COMMAND && w & 0xffff == PICK {
+    if msg == WM_COMMAND && w & 0xffff == PICK && (w >> 16) as u32 == BN_CLICKED {
+        // Start after the button's mouse-up/capture handler has fully returned.
+        PostMessageW(h, START_SAMPLE, 0, 0);
+        return 0;
+    }
+    if msg == START_SAMPLE {
+        let busy = windows_sys::core::w!("StageManager.ScreenSampling");
+        if !GetPropW(h, busy).is_null() {
+            return 0;
+        }
+        SetPropW(h, busy, 1usize as HANDLE);
         ShowWindow(h, SW_HIDE);
         windows_sys::Win32::Graphics::Dwm::DwmFlush();
         let sampled = crate::screen_sampler::sample(h);
+        RemovePropW(h, busy);
         ShowWindow(h, SW_SHOW);
         SetForegroundWindow(h);
         if let Ok(mut s) = (*ptr).try_borrow_mut() {
