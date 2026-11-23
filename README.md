@@ -30,6 +30,8 @@ The prototype uses documented [DWM alpha compositing](https://learn.microsoft.co
 
 See [sidebar layout modes](tests/liveness/SIDEBAR-LAYOUT-MODES.md) for the new layout/readability manual checklist.
 
+Spread windows now provides a scrollable, titled grid and a large selected-window preview. Hover/keyboard selection is passive; clicking a card or the detail preview keeps Open only. The detail renderer is reusable for a future hover peek, which is not enabled here. See [Spread browsing and manual checks](tests/liveness/SPREAD-BROWSING.md).
+
 The sidebar starts empty, docked to the left edge above normal windows. It
 reserves work area so maximized apps fit beside it. **Minimize a window** to
 enroll and park it off-screen. Each application gets one compact tile containing
@@ -43,9 +45,7 @@ until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
 - **Hover a preview:** highlight/select it and bring that preview forward inside
   the overview only. The real window stays in place and does not gain focus.
 - **Click a preview / Open only:** restore just that window. **Open app** restores all app members and focuses the selected window.
-- **Spread windows:** temporarily separate overlapping previews so every member
-  can be selected. Actual layout returns to remembered placement. Neither changes
-  real positions, sizes, or membership.
+- **Spread windows:** browse stable, scrollable cards with titles and a large selected-window preview. Hover or keyboard navigation selects without activation; clicking a card or detail preview opens only that member. Actual layout restores the spatial map and prior list preference. Neither view changes real positions, sizes, or membership.
 - **Open only this window:** restore/focus just the selected member, leaving other
   currently visible windows alone and other parked members parked. It stays part
   of the app tile; this is not permanent detachment. Hover to select then use the

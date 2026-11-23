@@ -1,4 +1,5 @@
 //! Modeless app overview. It posts identity-checked actions to the sidebar.
+mod spread_ui;
 use crate::{
     platform::{self, wide},
     preview::{Backend, Renderer},
@@ -34,6 +35,7 @@ const CLOSE: usize = 304;
 const STATUS: usize = 305;
 const WINDOWS: usize = 306;
 const LIST_TOGGLE: usize = 307;
+const GRID_SCROLL: usize = 308;
 struct Entry {
     data: Member,
     renderer: Option<Renderer>,
@@ -53,6 +55,10 @@ struct State {
     selected: Option<u64>,
     top: Option<u64>,
     spread: bool,
+    spread_layout: Option<crate::spread_model::Layout>,
+    spread_offset: i32,
+    spread_wheel: i32,
+    detail: crate::detail_preview::DetailPreview,
     visible: bool,
     font: HFONT,
     dpi: u32,
@@ -98,6 +104,10 @@ impl Window {
             selected: None,
             top: None,
             spread: false,
+            spread_layout: None,
+            spread_offset: 0,
+            spread_wheel: 0,
+            detail: crate::detail_preview::DetailPreview::default(),
             visible: false,
             font: null_mut(),
             dpi: 0,
@@ -144,6 +154,7 @@ impl Window {
             (OPEN, "Open app", BS_PUSHBUTTON as u32),
             (LIST_TOGGLE, "Hide list", BS_PUSHBUTTON as u32),
             (STATUS, "", SS_NOPREFIX | SS_OWNERDRAW),
+            (GRID_SCROLL, "", SBS_VERT as u32),
             (
                 WINDOWS,
                 "",
@@ -158,6 +169,7 @@ impl Window {
             let class = match id {
                 STATUS => "STATIC",
                 WINDOWS => "LISTBOX",
+                GRID_SCROLL => "SCROLLBAR",
                 _ => "BUTTON",
             };
             let child = CreateWindowExW(
@@ -166,7 +178,7 @@ impl Window {
                 wide(label).as_ptr(),
                 WS_CHILD
                     | WS_VISIBLE
-                    | if id == STATUS {
+                    | if id == STATUS || id == GRID_SCROLL {
                         style
                     } else {
                         style | WS_TABSTOP
@@ -230,6 +242,10 @@ impl Window {
             s.key = key;
             s.name = name;
             s.spread = false;
+            s.spread_offset = 0;
+            s.spread_wheel = 0;
+            s.detail.clear();
+            s.spread_layout = None;
             s.visible = true;
             s.hover = None;
             s.top = None;
@@ -353,17 +369,19 @@ impl State {
         [
             self.px(10),
             self.px(if r.right < self.px(560) { 88 } else { 52 }),
-            if self.list_visible && r.right >= self.px(700) {
+            if !self.spread && self.list_visible && r.right >= self.px(700) {
                 r.right - self.px(270)
             } else {
                 r.right - self.px(10)
             },
             r.bottom
-                - self.px(if !self.list_visible || r.right >= self.px(700) {
-                    90
-                } else {
-                    210
-                }),
+                - self.px(
+                    if self.spread || !self.list_visible || r.right >= self.px(700) {
+                        90
+                    } else {
+                        210
+                    },
+                ),
         ]
     }
     unsafe fn update(
@@ -444,6 +462,9 @@ impl State {
         self.layout(h);
     }
     unsafe fn raise_preview(&mut self, h: HWND, handle: u64) {
+        if self.spread {
+            return;
+        }
         if let Some(i) = self.entries.iter().position(|e| e.data.handle == handle) {
             let mut entry = self.entries.remove(i);
             if self.top != Some(handle)
@@ -464,6 +485,10 @@ impl State {
         let mut r = RECT::default();
         GetClientRect(h, &mut r);
         if dpi != self.dpi || self.font.is_null() {
+            if self.dpi != 0 {
+                self.spread_offset =
+                    (self.spread_offset as f64 * dpi as f64 / self.dpi as f64).round() as i32;
+            }
             self.dpi = dpi;
             let font = CreateFontW(
                 -self.px(14),
@@ -609,7 +634,11 @@ impl State {
             SendMessageW(list, LB_SETCURSEL, row as usize, 0);
         }
         // WM_SETREDRAW(TRUE) can restore WS_VISIBLE; reapply collapse after data updates.
-        let wants_visible = self.list_visible;
+        let wants_visible = self.list_visible && !self.spread;
+        ShowWindow(
+            GetDlgItem(h, LIST_TOGGLE as i32),
+            if self.spread { SW_HIDE } else { SW_SHOWNA },
+        );
         let is_visible = GetWindowLongPtrW(list, GWL_STYLE) as u32 & WS_VISIBLE != 0;
         if wants_visible != is_visible {
             ShowWindow(list, if wants_visible { SW_SHOWNA } else { SW_HIDE });
@@ -629,17 +658,24 @@ impl State {
             .map(|e| e.data.clone())
             .collect::<Vec<_>>();
         let canvas = self.canvas(h);
-        self.scene = spatial_model::arrange(&self.monitors, &members, canvas, self.spread);
-        for e in &self.entries {
-            if let Some(renderer) = &e.renderer {
-                let a = self
-                    .scene
-                    .windows
-                    .iter()
-                    .find(|(id, _)| *id == e.data.handle)
-                    .map(|(_, r)| [r[0] + 3, r[1] + 3, r[2] - 3, r[3] - 3])
-                    .unwrap_or([0; 4]);
-                renderer.layout(a, if self.visible { canvas } else { [0; 4] });
+        if self.spread {
+            self.layout_spread(h, &members, canvas);
+        } else {
+            self.detail.clear();
+            self.spread_layout = None;
+            ShowWindow(GetDlgItem(h, GRID_SCROLL as i32), SW_HIDE);
+            self.scene = spatial_model::arrange(&self.monitors, &members, canvas, self.spread);
+            for e in &self.entries {
+                if let Some(renderer) = &e.renderer {
+                    let a = self
+                        .scene
+                        .windows
+                        .iter()
+                        .find(|(id, _)| *id == e.data.handle)
+                        .map(|(_, r)| [r[0] + 3, r[1] + 3, r[2] - 3, r[3] - 3])
+                        .unwrap_or([0; 4]);
+                    renderer.layout(a, if self.visible { canvas } else { [0; 4] });
+                }
             }
         }
         EnableWindow(GetDlgItem(h, OPEN as i32), self.selected.is_some().into());
@@ -650,7 +686,15 @@ impl State {
             .find(|e| Some(e.data.handle) == self.selected)
             .map(|e| e.data.title.as_str())
             .unwrap_or("No managed windows in this app");
-        SetWindowTextW(GetDlgItem(h,STATUS as i32),wide(&format!("{title}\n{} — selected window\nClick a name or preview to open only. Open app restores all.", self.name)).as_ptr());
+        let help = if self.spread {
+            "Scroll to browse. Hover or arrows select; click/Enter opens only."
+        } else {
+            "Click a name or preview to open only. Open app restores all."
+        };
+        SetWindowTextW(
+            GetDlgItem(h, STATUS as i32),
+            wide(&format!("{title}\n{} — selected window\n{help}", self.name)).as_ptr(),
+        );
         if self.backend == Backend::Wgc && self.visible {
             SetTimer(h, 1, 100, None);
         } else {
@@ -675,7 +719,9 @@ impl State {
         paint.backing(footer, self.visuals.panel());
         // Light glass padding; child controls paint their own text alpha.
         for id in [SPREAD, OPEN, ONLY, LIST_TOGGLE, STATUS, WINDOWS] {
-            if id == WINDOWS && !self.list_visible {
+            if (id == WINDOWS && (!self.list_visible || self.spread))
+                || (id == LIST_TOGGLE && self.spread)
+            {
                 continue;
             }
             let mut r = RECT::default();
@@ -694,6 +740,11 @@ impl State {
         SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);
+        if self.spread {
+            let opaque = self.paint_spread(&paint);
+            paint.finish(&opaque);
+            return;
+        }
         let canvas = self.canvas(h);
         let saved = SaveDC(dc);
         IntersectClipRect(dc, canvas[0], canvas[1], canvas[2], canvas[3]);
@@ -765,7 +816,7 @@ impl State {
         }
         RestoreDC(dc, saved);
         paint.finish(&opaque);
-        if self.list_visible {
+        if self.list_visible && !self.spread {
             RedrawWindow(
                 GetDlgItem(h, WINDOWS as i32),
                 null(),
@@ -782,6 +833,7 @@ unsafe fn hide(h: HWND, state: &RefCell<State>) {
         }
         s.visible = false;
         s.list_press = None;
+        s.detail.clear();
         for e in &mut s.entries {
             e.renderer = None;
         }
@@ -843,6 +895,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         hide(h, &*ptr);
         return 0;
     }
+    if msg == WM_GETDLGCODE && (*ptr).try_borrow().is_ok_and(|s| s.spread) {
+        return DLGC_WANTARROWS as isize;
+    }
     if msg == DM_GETDEFID {
         return (ONLY | ((DC_HASDEFID as usize) << 16)) as isize;
     }
@@ -894,7 +949,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 ScreenToClient(h, &mut local);
                 (
                     if spatial_model::contains(s.canvas(h), local.x, local.y) {
-                        spatial_model::hit(&s.scene.windows, local.x, local.y).and_then(|id| {
+                        s.hit_at(h, local.x, local.y).and_then(|id| {
                             s.entries
                                 .iter()
                                 .find(|e| e.data.handle == id)
@@ -960,6 +1015,27 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             return DefWindowProcW(h, msg, w, l);
         };
         match msg {
+            WM_MOUSEWHEEL if s.spread => {
+                s.spread_wheel += ((w >> 16) as u16) as i16 as i32;
+                let steps = s.spread_wheel / 120;
+                s.spread_wheel %= 120;
+                let target = s.spread_offset - steps * s.px(100);
+                s.scroll_spread(h, target);
+                return 0;
+            }
+            WM_VSCROLL if s.spread && l as HWND == GetDlgItem(h, GRID_SCROLL as i32) => {
+                s.scroll_command(h, (w & 0xffff) as i32);
+                return 0;
+            }
+            WM_KEYDOWN if s.spread => {
+                if w == 13 {
+                    if let Some(e) = s.entries.iter().find(|e| Some(e.data.handle) == s.selected) {
+                        action = Some((OPEN_ONLY, e.data.handle, e.data.token));
+                    }
+                } else if s.navigate_spread(h, w as u16) {
+                    return 0;
+                }
+            }
             WM_SIZE => {
                 s.layout(h);
                 return 0;
@@ -978,7 +1054,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 let x = (l as u16) as i16 as i32;
                 let y = ((l >> 16) as u16) as i16 as i32;
                 let hovered = if spatial_model::contains(s.canvas(h), x, y) {
-                    spatial_model::hit(&s.scene.windows, x, y)
+                    s.hit_at(h, x, y)
                 } else {
                     None
                 };
@@ -996,7 +1072,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 let x = (l as u16) as i16 as i32;
                 let y = ((l >> 16) as u16) as i16 as i32;
                 if spatial_model::contains(s.canvas(h), x, y) {
-                    if let Some(id) = spatial_model::hit(&s.scene.windows, x, y) {
+                    if let Some(id) = s.hit_at(h, x, y) {
                         if let Some(e) = s.entries.iter().find(|e| e.data.handle == id) {
                             action = Some((OPEN_ONLY, id, e.data.token));
                         }
@@ -1041,6 +1117,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 }
                 SPREAD => {
                     s.spread = !s.spread;
+                    s.spread_offset = 0;
+                    s.spread_wheel = 0;
+                    s.top = None;
                     SetWindowTextW(
                         GetDlgItem(h, SPREAD as i32),
                         wide(if s.spread {
@@ -1051,6 +1130,18 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                         .as_ptr(),
                     );
                     s.layout(h);
+                    if s.spread {
+                        if let Some(grid) = &s.spread_layout {
+                            if let Some(id) = s.selected {
+                                let offset = grid.reveal(id);
+                                s.scroll_spread(h, offset);
+                            }
+                        }
+                        SetFocus(h);
+                    } else if let Some(id) = s.selected {
+                        s.raise_preview(h, id);
+                        s.layout(h);
+                    }
                     return 0;
                 }
                 OPEN | ONLY => {
@@ -1249,6 +1340,73 @@ mod list_tests {
                 ready: true,
             },
         ]
+    }
+    #[test]
+    fn spread_hover_scroll_and_detail_click_keep_selection_passive_until_open_only() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            let h = window.handle;
+            let mut members = (1..=40)
+                .map(|id| Member {
+                    handle: id,
+                    token: id * 10,
+                    title: format!("Explorer {id}"),
+                    frame: [0, 0, 1200, 800],
+                    focused: false,
+                    ready: false,
+                })
+                .collect::<Vec<_>>();
+            {
+                let mut s = window.state.borrow_mut();
+                s.update(h, members.clone(), vec![[0, 0, 1920, 1080]], Backend::Dwm);
+                // Hidden HWND and unready fake sources avoid desktop manipulation/capture.
+                s.visible = true;
+                s.spread = true;
+                s.selected = Some(40);
+                s.layout(h);
+            }
+            let point = {
+                let s = window.state.borrow();
+                let card = &s.spread_layout.as_ref().unwrap().cards[0];
+                (card.area[0] + 5, card.area[1] + 5)
+            };
+            let focus = GetFocus();
+            let packed = |x: i32, y: i32| (((y as u16 as u32) << 16) | x as u16 as u32) as isize;
+            SendMessageW(h, WM_MOUSEMOVE, 0, packed(point.0, point.1));
+            assert_eq!(GetFocus(), focus);
+            assert_eq!(window.state.borrow().selected, Some(1));
+            assert!(window.state.borrow().actions.is_empty());
+            SendMessageW(
+                h,
+                WM_KEYDOWN,
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_END as usize,
+                0,
+            );
+            assert_eq!(window.state.borrow().selected, Some(40));
+            let scroll = window.state.borrow().spread_offset;
+            assert!(scroll > 0);
+            members.reverse();
+            members[0].title = "Renamed Explorer".into();
+            window
+                .state
+                .borrow_mut()
+                .update(h, members, vec![[0, 0, 1920, 1080]], Backend::Dwm);
+            assert_eq!(window.state.borrow().spread_offset, scroll);
+            assert!(window.state.borrow().actions.is_empty());
+            let point = {
+                let s = window.state.borrow();
+                let a = s.spread_layout.as_ref().unwrap().detail;
+                (a[0] + 5, a[1] + 5)
+            };
+            SendMessageW(h, WM_LBUTTONUP, 0, packed(point.0, point.1));
+            let actions = window.take_actions();
+            assert_eq!(actions.len(), 1);
+            assert_eq!(
+                (actions[0].action, actions[0].handle, actions[0].token),
+                (OPEN_ONLY, 40, 400)
+            );
+            assert!(!window.state.borrow().visible);
+        }
     }
     #[test]
     fn blur_peer_follows_hidden_flyout_bounds_and_is_hidden_on_dismissal() {

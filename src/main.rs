@@ -16,6 +16,8 @@ mod demo;
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod detail_preview;
+#[cfg(windows)]
 mod diagnostics;
 #[cfg(windows)]
 mod dialogs;
@@ -44,6 +46,7 @@ mod smoke;
 #[cfg(windows)]
 mod spatial;
 mod spatial_model;
+mod spread_model;
 #[cfg(windows)]
 mod ui;
 
