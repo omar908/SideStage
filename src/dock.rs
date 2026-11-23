@@ -30,7 +30,9 @@ impl Dock {
             last_side: None,
         })
     }
-    /// Actual Shell reservation, independent of the painted hidden window.
+    /// Accepted UX: the full configured strip is reserved desktop space and
+    /// is the hover target. Keep it stable while the one-pixel hint expands
+    /// into the overlay; it is independent of the painted window footprint.
     pub fn hover_bounds(&self) -> Option<crate::spatial_model::Rect> {
         self.last_side.map(|_| {
             [
