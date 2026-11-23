@@ -78,6 +78,8 @@ pub unsafe fn popup(owner: HWND, items: &[Item], point: POINT) -> Result<u32, St
     PostMessageW(owner, WM_NULL, 0, 0);
     Ok(choice as u32)
 }
+type Validator = fn(&str) -> Result<(), String>;
+
 pub struct Answer {
     pub name: String,
     pub selected: Vec<usize>,
@@ -91,6 +93,7 @@ struct State {
     font: HFONT,
     count: usize,
     picker: bool,
+    validate: Option<Validator>,
     done: Option<Option<Answer>>,
     dpi: u32,
 }
@@ -173,6 +176,18 @@ pub unsafe fn prompt(
     initial: &str,
     items: Option<&[String]>,
 ) -> Result<Option<Answer>, String> {
+    text_prompt(owner, title, initial, items, "Group name", None, None)
+}
+/// Reuse the native prompt with a field-specific hint and validation policy.
+pub unsafe fn text_prompt(
+    owner: HWND,
+    title: &str,
+    initial: &str,
+    items: Option<&[String]>,
+    field: &str,
+    hint: Option<&str>,
+    validate: Option<Validator>,
+) -> Result<Option<Answer>, String> {
     let instance = GetModuleHandleW(null());
     let class = wide("StageManagerPrototype.GroupPrompt");
     let wc = WNDCLASSW {
@@ -187,6 +202,7 @@ pub unsafe fn prompt(
         return Err(platform::err("Register group prompt"));
     }
     let state = Box::new(RefCell::new(State {
+        validate,
         edit: null_mut(),
         list: null_mut(),
         hint: null_mut(),
@@ -246,7 +262,7 @@ pub unsafe fn prompt(
             null(),
         )
     };
-    create(10, "STATIC", "Group name", SS_NOPREFIX);
+    create(10, "STATIC", field, SS_NOPREFIX);
     {
         let mut s = state.borrow_mut();
         s.edit = create(
@@ -258,7 +274,9 @@ pub unsafe fn prompt(
         s.hint = create(
             12,
             "STATIC",
-            if items.is_some() {
+            if let Some(hint) = hint {
+                hint
+            } else if items.is_some() {
                 "Selected windows will join this group. Click a row to include/exclude it; their layouts stay unchanged."
             } else {
                 "Use a unique name (up to 64 characters)."
@@ -396,14 +414,18 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 let name = String::from_utf16_lossy(&text[..n.max(0) as usize])
                     .trim()
                     .to_string();
-                if name.is_empty()
+                let error = if let Some(validate) = s.validate {
+                    validate(&name).err()
+                } else if name.is_empty()
                     || name.chars().count() > 64
                     || name.chars().any(char::is_control)
                 {
-                    SetWindowTextW(
-                        s.hint,
-                        wide("Enter a name between 1 and 64 characters.").as_ptr(),
-                    );
+                    Some("Enter a name between 1 and 64 characters.".into())
+                } else {
+                    None
+                };
+                if let Some(error) = error {
+                    SetWindowTextW(s.hint, wide(&error).as_ptr());
                     return 0;
                 }
                 let selected = (0..s.count)

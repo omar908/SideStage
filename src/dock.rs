@@ -10,6 +10,7 @@ pub struct Dock {
     window: HWND,
     registered: bool,
     last: RECT,
+    last_side: Option<crate::panel_geometry::Side>,
 }
 impl Dock {
     pub fn new(window: HWND) -> Result<Self, String> {
@@ -26,6 +27,7 @@ impl Dock {
             window,
             registered: true,
             last: RECT::default(),
+            last_side: None,
         })
     }
     pub unsafe fn place(
@@ -33,6 +35,7 @@ impl Dock {
         monitor: HMONITOR,
         width: i32,
         reserved: Option<i32>,
+        side: crate::panel_geometry::Side,
     ) -> Result<(), String> {
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -44,28 +47,65 @@ impl Dock {
         let mut data = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,
             hWnd: self.window,
-            uEdge: ABE_LEFT,
+            uEdge: if side == crate::panel_geometry::Side::Left {
+                ABE_LEFT
+            } else {
+                ABE_RIGHT
+            },
             rc: info.rcMonitor,
             ..Default::default()
         };
         let (displayed, width) =
             panel_widths(width, reserved, info.rcMonitor.right - info.rcMonitor.left);
-        data.rc.right = data.rc.left + width;
+        let strip = side.strip(
+            [data.rc.left, data.rc.top, data.rc.right, data.rc.bottom],
+            width,
+        );
+        data.rc = RECT {
+            left: strip[0],
+            top: strip[1],
+            right: strip[2],
+            bottom: strip[3],
+        };
         SHAppBarMessage(ABM_QUERYPOS, &mut data);
-        data.rc.right = data.rc.left + width;
-        if [data.rc.left, data.rc.top, data.rc.right, data.rc.bottom]
-            != [
+        let strip = side.strip(
+            [data.rc.left, data.rc.top, data.rc.right, data.rc.bottom],
+            width,
+        );
+        data.rc = RECT {
+            left: strip[0],
+            top: strip[1],
+            right: strip[2],
+            bottom: strip[3],
+        };
+        if self.last_side != Some(side)
+            || [data.rc.left, data.rc.top, data.rc.right, data.rc.bottom]
+                != [
+                    self.last.left,
+                    self.last.top,
+                    self.last.right,
+                    self.last.bottom,
+                ]
+        {
+            SHAppBarMessage(ABM_SETPOS, &mut data);
+            self.last = data.rc;
+            self.last_side = Some(side);
+        }
+        let a = side.strip(
+            [
                 self.last.left,
                 self.last.top,
                 self.last.right,
                 self.last.bottom,
-            ]
-        {
-            SHAppBarMessage(ABM_SETPOS, &mut data);
-            self.last = data.rc;
-        }
-        let mut visible = self.last;
-        visible.right = visible.left + displayed;
+            ],
+            displayed,
+        );
+        let visible = RECT {
+            left: a[0],
+            top: a[1],
+            right: a[2],
+            bottom: a[3],
+        };
         let mut current = RECT::default();
         GetWindowRect(self.window, &mut current);
         if [current.left, current.top, current.right, current.bottom]
@@ -74,8 +114,8 @@ impl Dock {
             SetWindowPos(
                 self.window,
                 HWND_TOPMOST,
-                self.last.left,
-                self.last.top,
+                visible.left,
+                visible.top,
                 visible.right - visible.left,
                 self.last.bottom - self.last.top,
                 SWP_NOACTIVATE,
@@ -118,7 +158,7 @@ mod shell_tests {
     #[test]
     fn auto_hide_overlay_and_edge_keep_the_same_reservation_across_scaling() {
         for scale in [1., 1.5, 2.25, 3.] {
-            let edge = crate::auto_hide::edge_pixels(scale);
+            let edge = crate::panel_geometry::Target::default().pixels(scale);
             let expanded = (260. * scale) as i32;
             let monitor = (1920. * scale) as i32;
             assert_eq!(panel_widths(expanded, None, monitor), (expanded, expanded));

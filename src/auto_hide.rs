@@ -5,11 +5,6 @@ pub struct State {
     pub hidden: bool,
     outside_since: Option<u64>,
 }
-/// Logical hover width, rounded only at the physical-pixel boundary.
-pub const EDGE_WIDTH: f64 = 1.5;
-pub fn edge_pixels(scale: f64) -> i32 {
-    (EDGE_WIDTH * scale).round().max(1.) as i32
-}
 pub const HIDE_DELAY_MS: u64 = 650;
 impl State {
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -48,9 +43,12 @@ mod tests {
     #[test]
     fn half_width_target_rounds_at_the_display_boundary_and_keeps_a_pixel() {
         for (scale, pixels) in [(1., 2), (1.25, 2), (1.5, 2), (2., 3), (2.25, 3), (3., 5)] {
-            assert_eq!(edge_pixels(scale), pixels);
+            assert_eq!(
+                crate::panel_geometry::Target::default().pixels(scale),
+                pixels
+            );
         }
-        assert_eq!(edge_pixels(0.1), 1);
+        assert_eq!(crate::panel_geometry::Target::default().pixels(0.1), 1);
         assert_eq!(HIDE_DELAY_MS, 650);
     }
     #[test]

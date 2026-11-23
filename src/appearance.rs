@@ -372,6 +372,14 @@ impl<'a> Paint<'a> {
     }
     pub unsafe fn edge_hint(&self, rect: RECT) {
         let s = self.surface.borrow();
+        let a = crate::panel_geometry::Side::from_window(self.h)
+            .strip([rect.left, rect.top, rect.right, rect.bottom], 1);
+        let rect = RECT {
+            left: a[0],
+            top: a[1],
+            right: a[2],
+            bottom: a[3],
+        };
         draw_edge_hint(
             self.dc,
             self.buffer,
@@ -653,6 +661,7 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                         GetDpiForWindow(h).max(96),
                         if s.high_contrast { s.text } else { 0x00ffffff },
                         enabled,
+                        crate::panel_geometry::Side::from_window(h),
                         !s.high_contrast,
                     );
                 } else {
@@ -846,12 +855,14 @@ unsafe fn draw_sidebar_toggle(
     dpi: u32,
     color: COLORREF,
     enabled: bool,
+    side: crate::panel_geometry::Side,
     halo: bool,
 ) {
     let unit = dpi as f64 / 96.;
     let px = |v: f64| (v * unit).round() as i32;
     let left = (r.left + r.right - px(18.)) / 2;
     let top = (r.top + r.bottom - px(16.)) / 2;
+    let x = |v: f64| left + side.local_x(px(v), px(18.));
     let brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     for (color, width) in [(rgb(1, 1, 1), px(4.).max(1)), (color, px(1.).max(1))] {
         if !halo && width > px(1.).max(1) {
@@ -860,16 +871,16 @@ unsafe fn draw_sidebar_toggle(
         let pen = CreatePen(PS_SOLID, width, color);
         let old = SelectObject(dc, pen);
         Rectangle(dc, left, top, left + px(18.), top + px(16.));
-        MoveToEx(dc, left + px(6.), top, null_mut());
-        LineTo(dc, left + px(6.), top + px(16.));
+        MoveToEx(dc, x(6.), top, null_mut());
+        LineTo(dc, x(6.), top + px(16.));
         let tip = if enabled { 16. } else { 9. };
         let tail = if enabled { 9. } else { 16. };
         let wing = if enabled { 13. } else { 12. };
-        MoveToEx(dc, left + px(tail), top + px(8.), null_mut());
-        LineTo(dc, left + px(tip), top + px(8.));
-        MoveToEx(dc, left + px(wing), top + px(5.), null_mut());
-        LineTo(dc, left + px(tip), top + px(8.));
-        LineTo(dc, left + px(wing), top + px(11.));
+        MoveToEx(dc, x(tail), top + px(8.), null_mut());
+        LineTo(dc, x(tip), top + px(8.));
+        MoveToEx(dc, x(wing), top + px(5.), null_mut());
+        LineTo(dc, x(tip), top + px(8.));
+        LineTo(dc, x(wing), top + px(11.));
         SelectObject(dc, old);
         DeleteObject(pen);
     }

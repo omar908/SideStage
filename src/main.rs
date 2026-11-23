@@ -27,6 +27,7 @@ mod groups;
 #[cfg(windows)]
 mod minimize;
 mod model;
+mod panel_geometry;
 mod parking;
 #[cfg(windows)]
 mod platform;

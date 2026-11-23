@@ -1,6 +1,7 @@
 mod apps_ui;
 mod auto_hide_ui;
 mod group_actions;
+mod panel_menu;
 use crate::controls::*;
 use crate::{
     platform::{self, wide, Candidate, Handle, Monitor},
@@ -55,6 +56,7 @@ struct App {
     visuals: crate::appearance::Style,
     app_mode: bool,
     sidebar_mode: crate::sidebar_layout::Mode,
+    panel: crate::panel_geometry::Options,
     preview_width: i32,
     resizing_sidebar: bool,
     auto_hide: crate::auto_hide::State,
@@ -121,6 +123,7 @@ impl App {
         (n as f64 * self.scale).round() as i32
     }
     unsafe fn create_controls(&mut self) -> Result<(), String> {
+        self.publish_panel_options();
         self.diagnostics = Some(crate::diagnostics::Window::new(self.window)?);
         for (id, class, label, style) in [
             (SOURCE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL),
@@ -338,17 +341,24 @@ impl App {
         let i = SendMessageW(self.control(MONITOR), CB_GETCURSEL, 0, 0) as usize;
         if let Some(m) = self.monitors.get(i) {
             let r = m.area;
+            let mut current = RECT::default();
+            GetWindowRect(self.window, &mut current);
+            let start = self.panel.side.strip(
+                [r.left, r.top, r.right, r.bottom],
+                (current.right - current.left).min(r.right - r.left),
+            );
             // First cross the monitor boundary, then read the target window DPI.
             SetWindowPos(
                 self.window,
                 null_mut(),
-                r.left + 8,
+                start[0],
                 r.top + 8,
                 0,
                 0,
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
             self.scale = GetDpiForWindow(self.window).max(96) as f64 / 96.;
+            self.publish_panel_options();
             let width = self
                 .px(if self.sidebar_mode == crate::sidebar_layout::Mode::Icons {
                     crate::sidebar_layout::RAIL_WIDTH
@@ -359,7 +369,9 @@ impl App {
             SetWindowPos(
                 self.window,
                 null_mut(),
-                r.left + 8,
+                self.panel
+                    .side
+                    .strip([r.left, r.top, r.right, r.bottom], width)[0],
                 r.top + 8,
                 width,
                 (r.bottom - r.top - 16).max(200),
@@ -754,6 +766,22 @@ impl App {
     }
     unsafe fn command(&mut self, id: usize, notification: u32) {
         let result = match id {
+            DOCK_LEFT | DOCK_RIGHT | TARGET_PIXEL | TARGET_NARROW | TARGET_STANDARD
+            | TARGET_WIDE => {
+                use crate::panel_geometry::{Side, Target};
+                let mut options = self.panel;
+                match id {
+                    DOCK_LEFT => options.side = Side::Left,
+                    DOCK_RIGHT => options.side = Side::Right,
+                    TARGET_PIXEL => options.target = Target::VisiblePixel,
+                    TARGET_NARROW => options.target = Target::Narrow,
+                    TARGET_STANDARD => options.target = Target::Standard,
+                    TARGET_WIDE => options.target = Target::Wide,
+                    _ => {}
+                }
+                self.set_panel_options(options);
+                Ok(())
+            }
             SIDEBAR_AUTO_HIDE => {
                 self.set_auto_hide(!self.auto_hide.enabled);
                 Ok(())
@@ -949,7 +977,7 @@ impl App {
     unsafe fn place_dock(&mut self) -> Result<(), String> {
         let mut r = RECT::default();
         GetWindowRect(self.window, &mut r);
-        let edge = crate::auto_hide::edge_pixels(self.scale);
+        let edge = self.panel.target.pixels(self.scale);
         let width = if self.auto_hide.hidden {
             edge
         } else if self.auto_hide.enabled && !self.resizing_sidebar {
@@ -962,6 +990,7 @@ impl App {
                 MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST),
                 width,
                 self.auto_hide.enabled.then_some(edge),
+                self.panel.side,
             )?;
         }
         Ok(())
@@ -1774,8 +1803,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         let x = (l as u16) as i16 as i32;
         let y = ((l >> 16) as u16) as i16 as i32;
         let edge = (6. * GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
-        return if x >= r.right - edge && x < r.right && y >= r.top && y < r.bottom {
-            HTRIGHT as isize
+        let side = crate::panel_geometry::Side::from_window(h);
+        return if side.resize_hit([r.left, r.top, r.right, r.bottom], x, y, edge) {
+            if side == crate::panel_geometry::Side::Right {
+                HTLEFT as isize
+            } else {
+                HTRIGHT as isize
+            }
         } else if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_VSCROLL != 0
             && x >= r.right - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(h).max(96))
         {
@@ -1793,12 +1827,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         if GetMonitorInfoW(monitor, &mut info) != 0 {
             let dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
             let limits = &mut *(l as *mut MINMAXINFO);
-            limits.ptMinTrackSize.x = ((if panel_hidden(h) {
-                crate::auto_hide::EDGE_WIDTH
+            limits.ptMinTrackSize.x = if panel_hidden(h) {
+                (GetPropW(h, crate::panel_geometry::TARGET_PROPERTY) as usize).max(1) as i32
             } else {
-                crate::sidebar_layout::RAIL_WIDTH as f64
-            } * dpi) as i32)
-                .min(info.rcWork.right - info.rcWork.left);
+                (crate::sidebar_layout::RAIL_WIDTH as f64 * dpi).round() as i32
+            }
+            .min(info.rcWork.right - info.rcWork.left);
             limits.ptMinTrackSize.y =
                 ((452. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
         }
@@ -1873,6 +1907,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
     }
+    if msg == WM_COMMAND && w & 0xffff == TARGET_CUSTOM {
+        auto_hide_ui::custom_target(ptr, h);
+        return 0;
+    }
     if msg == WM_COMMAND && w & 0xffff == SHOW_DESKTOP {
         if (w >> 16) as u32 == BN_CLICKED {
             request_show_desktop(ptr, h);
@@ -1880,12 +1918,17 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         return 0;
     }
     if msg == WM_COMMAND && w & 0xffff == DIAGNOSTICS && l != 0 {
-        let (paused, mode, auto_hide) = (*ptr)
+        let (paused, mode, auto_hide, panel) = (*ptr)
             .try_borrow()
-            .map(|a| (!a.auto_enroll, a.sidebar_mode, a.auto_hide.enabled))
-            .unwrap_or((true, crate::sidebar_layout::Mode::Previews, false));
+            .map(|a| (!a.auto_enroll, a.sidebar_mode, a.auto_hide.enabled, a.panel))
+            .unwrap_or((
+                true,
+                crate::sidebar_layout::Mode::Previews,
+                false,
+                crate::panel_geometry::Options::default(),
+            ));
         if (w >> 16) as u32 == BN_CLICKED {
-            panel_menu(h, paused, true, mode, auto_hide);
+            panel_menu::show(h, paused, true, mode, auto_hide, panel);
         }
         return 0;
     }
@@ -1908,11 +1951,16 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             })
             .unwrap_or(false);
         if blank {
-            let (paused, mode, auto_hide) = (*ptr)
+            let (paused, mode, auto_hide, panel) = (*ptr)
                 .try_borrow()
-                .map(|a| (!a.auto_enroll, a.sidebar_mode, a.auto_hide.enabled))
-                .unwrap_or((true, crate::sidebar_layout::Mode::Previews, false));
-            panel_menu(h, paused, l == -1, mode, auto_hide);
+                .map(|a| (!a.auto_enroll, a.sidebar_mode, a.auto_hide.enabled, a.panel))
+                .unwrap_or((
+                    true,
+                    crate::sidebar_layout::Mode::Previews,
+                    false,
+                    crate::panel_geometry::Options::default(),
+                ));
+            panel_menu::show(h, paused, l == -1, mode, auto_hide, panel);
             return 0;
         }
         if let Ok(mut a) = (*ptr).try_borrow_mut() {
@@ -1963,6 +2011,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         WM_DPICHANGED => {
             let r = *(l as *const RECT);
             app.update_font();
+            app.publish_panel_options();
             SetWindowPos(
                 h,
                 null_mut(),
@@ -2333,6 +2382,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         visuals: crate::appearance::Style::new(true),
         app_mode: true,
         sidebar_mode: crate::sidebar_layout::Mode::Previews,
+        panel: crate::panel_geometry::Options::default(),
         preview_width: crate::sidebar_layout::PREVIEW_WIDTH,
         resizing_sidebar: false,
         auto_hide: crate::auto_hide::State::default(),
@@ -2499,76 +2549,6 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         }
     }
     Ok(())
-}
-
-unsafe fn panel_menu(
-    h: HWND,
-    paused: bool,
-    anchor_button: bool,
-    mode: crate::sidebar_layout::Mode,
-    auto_hide: bool,
-) {
-    use crate::dialogs::Item;
-    let items = vec![
-        Item::Action(
-            AUTO as u32,
-            if paused {
-                "Resume enrollment"
-            } else {
-                "Pause enrollment"
-            }
-            .into(),
-            false,
-        ),
-        Item::Action(SIDEBAR_AUTO_HIDE as u32, "Auto-hide".into(), auto_hide),
-        Item::Submenu(
-            "Layout".into(),
-            vec![
-                Item::Action(
-                    SIDEBAR_PREVIEWS as u32,
-                    "Preview tiles".into(),
-                    mode == crate::sidebar_layout::Mode::Previews,
-                ),
-                Item::Action(
-                    SIDEBAR_ICONS as u32,
-                    "Icon rail".into(),
-                    mode == crate::sidebar_layout::Mode::Icons,
-                ),
-            ],
-        ),
-        if IsWindowEnabled(GetDlgItem(h, SHOW_DESKTOP as i32)) != 0 {
-            Item::Action(SHOW_DESKTOP as u32, "Add all windows".into(), false)
-        } else {
-            Item::Disabled("Add all windows".into())
-        },
-        Item::Action(DIAGNOSTICS as u32, "Diagnostics…".into(), false),
-        Item::Separator,
-        Item::Action(
-            RESTORE_ALL as u32,
-            "Restore all and stop    Ctrl+Alt+F12".into(),
-            false,
-        ),
-        Item::Action(9001, "Restore all and exit".into(), false),
-    ];
-    let mut at = POINT::default();
-    GetCursorPos(&mut at);
-    if anchor_button {
-        let mut r = RECT::default();
-        GetWindowRect(GetDlgItem(h, DIAGNOSTICS as i32), &mut r);
-        at = POINT {
-            x: r.left,
-            y: r.bottom,
-        };
-    }
-    SetForegroundWindow(h);
-    if let Ok(action) = crate::dialogs::popup(h, &items, at) {
-        if action == 9001 {
-            PostMessageW(h, WM_CLOSE, 0, 0);
-        } else if action != 0 {
-            PostMessageW(h, WM_COMMAND, action as usize, 0);
-        }
-    }
-    PostMessageW(h, WM_NULL, 0, 0);
 }
 
 unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) {

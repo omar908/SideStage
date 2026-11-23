@@ -358,6 +358,18 @@ mod flyout_tests {
         );
     }
     #[test]
+    fn right_dock_flyout_opens_inward_with_normal_and_auto_hide_reservations() {
+        for work_right in [1660, 1919] {
+            let r = flyout_bounds(
+                [1660, 700, 1920, 860],
+                [0, 0, work_right, 1040],
+                (900, 640),
+                8,
+            );
+            assert_eq!(r, [752, 400, 1652, 1040]);
+        }
+    }
+    #[test]
     fn remains_inside_work_area_when_no_side_has_room() {
         assert_eq!(
             flyout_bounds([0, 0, 300, 400], [0, 0, 300, 400], (900, 640), 8),

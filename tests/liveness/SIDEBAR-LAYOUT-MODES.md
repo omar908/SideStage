@@ -1,6 +1,6 @@
 # Sidebar layout modes
 
-Status: implemented, automated checks completed; manual acceptance pending.
+Status: implemented, automated checks completed; manual acceptance pending. See [docking options](DOCKING-OPTIONS.md) for Left/Right and configurable hover targets.
 
 ## Behavior
 

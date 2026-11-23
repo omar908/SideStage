@@ -1,6 +1,39 @@
 //! Sidebar visibility only; source windows and stage actions remain independent.
 use super::*;
 impl App {
+    pub(super) unsafe fn publish_panel_options(&self) {
+        use crate::panel_geometry::*;
+        if self.panel.side == Side::Right {
+            SetPropW(self.window, SIDE_PROPERTY, 1usize as HANDLE);
+        } else {
+            RemovePropW(self.window, SIDE_PROPERTY);
+        }
+        SetPropW(
+            self.window,
+            TARGET_PROPERTY,
+            self.panel.target.pixels(self.scale) as usize as HANDLE,
+        );
+    }
+    pub(super) unsafe fn set_panel_options(&mut self, options: crate::panel_geometry::Options) {
+        if let Some(w) = &self.overview {
+            w.hide();
+        }
+        self.panel = options;
+        self.publish_panel_options();
+        self.auto_hide.hold_open();
+        if self.auto_hide.enabled {
+            self.apply_panel_visibility();
+        } else {
+            if self.dock.is_none() {
+                self.move_to_monitor();
+            }
+            if let Err(e) = self.place_dock() {
+                self.notice = e;
+            }
+            self.layout();
+        }
+    }
+
     pub(super) unsafe fn set_auto_hide(&mut self, enabled: bool) {
         if enabled == self.auto_hide.enabled {
             return;
@@ -46,7 +79,7 @@ impl App {
         let mut r = RECT::default();
         GetWindowRect(self.window, &mut r);
         let width = if self.auto_hide.hidden {
-            crate::auto_hide::edge_pixels(self.scale)
+            self.panel.target.pixels(self.scale)
         } else {
             self.px(self.expanded_width)
         };
@@ -101,6 +134,47 @@ impl App {
             .is_some()
         {
             self.apply_panel_visibility();
+        }
+    }
+}
+
+/// Run modal prompts without holding the App borrow; the owner can keep pumping.
+pub(super) unsafe fn custom_target(ptr: *const RefCell<App>, owner: HWND) {
+    let initial = {
+        let Ok(mut app) = (*ptr).try_borrow_mut() else {
+            return;
+        };
+        app.reveal_panel();
+        app.panel.target.logical().to_string()
+    };
+    SetPropW(
+        owner,
+        windows_sys::core::w!("StageManager.MenuOpen"),
+        1usize as HANDLE,
+    );
+    let result = crate::dialogs::text_prompt(
+        owner,
+        "Auto-hide hover target",
+        &initial,
+        None,
+        "Width in logical pixels",
+        Some("Enter 0.5 to 32 (for example 1.5). Windows scaling applies."),
+        Some(|v| crate::panel_geometry::Target::parse(v).map(|_| ())),
+    );
+    RemovePropW(owner, windows_sys::core::w!("StageManager.MenuOpen"));
+    if let Ok(mut app) = (*ptr).try_borrow_mut() {
+        app.auto_hide.hold_open();
+        match result {
+            Ok(Some(answer)) => match crate::panel_geometry::Target::parse(&answer.name) {
+                Ok(target) => {
+                    let mut options = app.panel;
+                    options.target = target;
+                    app.set_panel_options(options);
+                }
+                Err(e) => app.show_error(e),
+            },
+            Ok(None) => {}
+            Err(e) => app.show_error(e),
         }
     }
 }

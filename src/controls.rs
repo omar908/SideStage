@@ -31,3 +31,11 @@ pub const SIDEBAR_PREVIEWS: usize = 116;
 pub const SIDEBAR_ICONS: usize = 117;
 
 pub const SIDEBAR_AUTO_HIDE: usize = 118;
+
+pub const DOCK_LEFT: usize = 119;
+pub const DOCK_RIGHT: usize = 120;
+pub const TARGET_PIXEL: usize = 121;
+pub const TARGET_NARROW: usize = 122;
+pub const TARGET_STANDARD: usize = 123;
+pub const TARGET_WIDE: usize = 124;
+pub const TARGET_CUSTOM: usize = 125;
