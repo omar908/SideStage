@@ -121,6 +121,26 @@ impl App {
         EnableWindow(self.control(SHOW_DESKTOP), enabled.into());
     }
     pub(super) unsafe fn layout_app_tiles(&mut self) {
+        if self.auto_hide.hidden {
+            for (_, h) in &self.controls {
+                ShowWindow(*h, SW_HIDE);
+            }
+            for b in self.app_controls.values() {
+                b.hide();
+            }
+            for g in self.group_controls.values() {
+                g.hide();
+            }
+            for p in &self.previews {
+                p.chrome.layout([0, -10000, 1, -9990], [0; 4]);
+                p.chrome.menu.hide();
+                p.thumbnail.layout([0; 4], [0; 4]);
+            }
+            self.tiles.clear();
+            self.update_desktop_button();
+            InvalidateRect(self.window, null(), 0);
+            return;
+        }
         let mut apps = std::collections::BTreeMap::new();
         for p in &self.previews {
             apps.entry((p.chrome.app_name.to_lowercase(), p.chrome.app_key.clone()))
@@ -159,6 +179,7 @@ impl App {
         for id in [AUTO, RESTORE_ALL] {
             ShowWindow(self.control(id), SW_HIDE);
         }
+        ShowWindow(self.control(DIAGNOSTICS), SW_SHOWNA);
         SetWindowTextW(self.control(DIAGNOSTICS), wide("Menu").as_ptr());
         MoveWindow(
             self.control(DIAGNOSTICS),
@@ -168,17 +189,25 @@ impl App {
             self.px(28),
             1,
         );
+        SetWindowTextW(
+            self.control(SHOW_DESKTOP),
+            wide(if rail { "+ All" } else { "Add all windows" }).as_ptr(),
+        );
         MoveWindow(
             self.control(SHOW_DESKTOP),
-            v[2] - self.px(140),
-            self.px(10),
-            self.px(130),
+            if rail {
+                self.px(2)
+            } else {
+                v[2] - self.px(140)
+            },
+            self.px(if rail { 44 } else { 10 }),
+            self.px(if rail { 52 } else { 130 }),
             self.px(28),
             1,
         );
         ShowWindow(
             self.control(SHOW_DESKTOP),
-            if rail || v[2] < self.px(240) {
+            if !rail && v[2] < self.px(240) {
                 SW_HIDE
             } else {
                 SW_SHOWNA
@@ -344,13 +373,18 @@ impl App {
         let mut opaque = Vec::new();
         let mut client = RECT::default();
         GetClientRect(self.window, &mut client);
-        let header = RECT {
-            left: self.px(10),
-            top: self.px(4),
-            right: client.right - self.px(10),
-            bottom: self.px(self.sidebar_metrics().header - 4),
-        };
-        paint.backing(header, self.visuals.panel());
+        if self.auto_hide.hidden {
+            let edge = RECT {
+                left: 0,
+                top: 0,
+                right: client.right,
+                bottom: client.bottom,
+            };
+            paint.opaque(edge, self.visuals.border());
+            paint.finish(&[edge]);
+            return;
+        }
+        // Header text/buttons use outlines directly on the clear background.
         SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);

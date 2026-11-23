@@ -8,10 +8,10 @@ Status: implemented, automated checks completed; manual acceptance pending.
 - Menu → Layout → Icon rail: 72 DIP at rest with app icons, window counts, an active outline and name/status tooltips. Click opens the app; right-click opens the existing flyout. These are the same native app buttons and actions used by Preview tiles, with captions retained for accessibility. Enter/Space keep native button behavior.
 - Dragging the right edge to 100 DIP or less collapses previews into the rail, which snaps to 72 DIP on release. Widening the rail to 108 DIP returns to previews. The gap between thresholds prevents flicker. Both thresholds use logical units at the current display scale. Add all windows stays in Menu when a preview layout is too narrow for its toolbar button.
 - Switching layouts dismisses the flyout, resets scrolling and preserves managed windows. Returning to previews restores the prior width. Choice is in memory for this run.
-- Add all windows remains available in Menu in both layouts, with the existing empty-sidebar and rapid-click safeguards. The separate toolbar action is hidden in the rail.
+- Add all windows remains available in Menu in both layouts, with the existing empty-sidebar and rapid-click safeguards. The rail has a + All button below Menu, wired to the same native command and safeguards.
 - Transparent labels use a thin contrasting text halo; preview/flyout frames use light and dark inner rings beside the normal/selected border. Windows contrast themes retain their palette. Source images and small icon badges remain opaque.
 - The rail hides sidebar thumbnails; opening its flyout still uses the selected preview backend. No new source polling timer or global input hook is added.
-- Auto-hide and hover peek are deferred.
+- Auto-hide is off by default. Enable with Menu → Auto-hide or shrink to 48 DIP on release. It retains the current layout, reserves a 3-DIP edge and reveals an overlay without source actions or focus changes. Leave the panel for about 650 ms to hide; menus, flyouts, captures and resizing hold it open. A 100-ms visibility timer runs only while enabled. Ctrl+Alt+F11 also reveals it; Stop disables it. Hover peek is deferred.
 
 ## Manual checklist
 
@@ -22,7 +22,9 @@ Status: implemented, automated checks completed; manual acceptance pending.
 5. Switch back. Prior preview width returns, previews remain clickable, and source placement/size is unchanged by switching modes. Repeat while an app is active, with a flyout open, and with no managed windows.
 6. In the empty rail use Menu → Add all windows; repeat clicks remain guarded. Test native keyboard button activation and scrolling with more apps than fit.
 7. Maximize an app, switch to another app so the maximized one is parked, resize the sidebar (including rail transitions), and return using the app header and Open only. Its maximized bounds should follow the current work area without toggling maximize manually. Also leave the maximized managed window shown, focus an unmanaged app, resize, then return through the sidebar. Check both widening and narrowing; restoring down should retain its normal rectangle.
-8. Remove a source, close its final window, pause/resume, Restore all/stop and exit normally. Latest source layouts should remain preserved.
+8. In both layouts enable Auto-hide through Menu, then repeat by shrinking the rail to 48 DIP. Leave/hover the edge repeatedly. Check no source window or foreground focus changes on reveal; maximized windows retain the same work area while the panel hides/reveals. Keep a menu and a flyout open with the pointer outside the panel: neither should disappear. Resize, scroll, use + All, and disable Auto-hide. Repeat at 100% and 225% if available. Check Ctrl+Alt+F11, Stop and monitor selection; the sidebar must remain recoverable.
+9. Check white/black-outlined Menu and Add all (+ All) controls in Windows light/dark mode on bright/busy backgrounds. No header blur should remain, including when Add all is disabled. Contrast themes should still follow Windows colors.
+10. Remove a source, close its final window, pause/resume, Restore all/stop and exit normally. Latest source layouts should remain preserved.
 
 ## Automated coverage
 

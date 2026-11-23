@@ -24,7 +24,7 @@ pub struct Metrics {
 pub fn metrics(mode: Mode, width: i32) -> Metrics {
     if mode == Mode::Icons {
         Metrics {
-            header: 48,
+            header: 84,
             step: 64,
             body: 58,
         }

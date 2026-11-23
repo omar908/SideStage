@@ -28,7 +28,12 @@ impl Dock {
             last: RECT::default(),
         })
     }
-    pub unsafe fn place(&mut self, monitor: HMONITOR, width: i32) -> Result<(), String> {
+    pub unsafe fn place(
+        &mut self,
+        monitor: HMONITOR,
+        width: i32,
+        reserved: Option<i32>,
+    ) -> Result<(), String> {
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -43,10 +48,8 @@ impl Dock {
             rc: info.rcMonitor,
             ..Default::default()
         };
-        let width = width.clamp(
-            48,
-            ((info.rcMonitor.right - info.rcMonitor.left) / 2).max(48),
-        );
+        let (displayed, width) =
+            panel_widths(width, reserved, info.rcMonitor.right - info.rcMonitor.left);
         data.rc.right = data.rc.left + width;
         SHAppBarMessage(ABM_QUERYPOS, &mut data);
         data.rc.right = data.rc.left + width;
@@ -61,22 +64,19 @@ impl Dock {
             SHAppBarMessage(ABM_SETPOS, &mut data);
             self.last = data.rc;
         }
+        let mut visible = self.last;
+        visible.right = visible.left + displayed;
         let mut current = RECT::default();
         GetWindowRect(self.window, &mut current);
         if [current.left, current.top, current.right, current.bottom]
-            != [
-                self.last.left,
-                self.last.top,
-                self.last.right,
-                self.last.bottom,
-            ]
+            != [visible.left, visible.top, visible.right, visible.bottom]
         {
             SetWindowPos(
                 self.window,
                 HWND_TOPMOST,
                 self.last.left,
                 self.last.top,
-                self.last.right - self.last.left,
+                visible.right - visible.left,
                 self.last.bottom - self.last.top,
                 SWP_NOACTIVATE,
             );
@@ -100,6 +100,11 @@ impl Drop for Dock {
     }
 }
 
+fn panel_widths(width: i32, reserved: Option<i32>, monitor_width: i32) -> (i32, i32) {
+    let displayed = width.clamp(1, (monitor_width / 2).max(1));
+    (displayed, reserved.unwrap_or(displayed).clamp(1, displayed))
+}
+
 /// Shell panel: no caption/taskbar entry, but retain an invisible resize frame.
 pub fn window_styles() -> (u32, u32) {
     (
@@ -110,6 +115,21 @@ pub fn window_styles() -> (u32, u32) {
 #[cfg(test)]
 mod shell_tests {
     use super::*;
+    #[test]
+    fn auto_hide_overlay_and_edge_keep_the_same_reservation_across_scaling() {
+        for scale in [1., 1.5, 2.25, 3.] {
+            let edge = (3. * scale) as i32;
+            let expanded = (260. * scale) as i32;
+            let monitor = (1920. * scale) as i32;
+            assert_eq!(panel_widths(expanded, None, monitor), (expanded, expanded));
+            assert_eq!(
+                panel_widths(expanded, Some(edge), monitor),
+                (expanded, edge)
+            );
+            assert_eq!(panel_widths(edge, Some(edge), monitor), (edge, edge));
+        }
+        assert_eq!(panel_widths(9000, Some(3), 800), (400, 3));
+    }
     #[test]
     fn panel_stays_out_of_app_switching_without_caption_buttons() {
         let (ex, style) = window_styles();

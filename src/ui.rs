@@ -1,4 +1,5 @@
 mod apps_ui;
+mod auto_hide_ui;
 mod group_actions;
 use crate::controls::*;
 use crate::{
@@ -56,6 +57,8 @@ struct App {
     sidebar_mode: crate::sidebar_layout::Mode,
     preview_width: i32,
     resizing_sidebar: bool,
+    auto_hide: crate::auto_hide::State,
+    expanded_width: i32,
     tiles: Vec<apps_ui::Tile>,
     app_focus: std::collections::HashMap<String, u64>,
     mini_order: std::collections::HashMap<String, Vec<(u64, u64, bool)>>,
@@ -366,6 +369,7 @@ impl App {
         }
     }
     unsafe fn set_sidebar_mode(&mut self, mode: crate::sidebar_layout::Mode) {
+        self.set_auto_hide(false);
         if self.sidebar_mode == mode {
             return;
         }
@@ -731,6 +735,10 @@ impl App {
     }
     unsafe fn command(&mut self, id: usize, notification: u32) {
         let result = match id {
+            SIDEBAR_AUTO_HIDE => {
+                self.set_auto_hide(!self.auto_hide.enabled);
+                Ok(())
+            }
             SIDEBAR_PREVIEWS => {
                 self.set_sidebar_mode(crate::sidebar_layout::Mode::Previews);
                 Ok(())
@@ -815,6 +823,7 @@ impl App {
             REMOVE => self.remove_card(self.selected),
             RESTORE => self.activate_selected(),
             RESTORE_ALL => {
+                self.set_auto_hide(false);
                 self.pause_enrollment();
                 let r = self.finish_all();
                 if r.is_ok() {
@@ -919,12 +928,21 @@ impl App {
         }
     }
     unsafe fn place_dock(&mut self) -> Result<(), String> {
+        let mut r = RECT::default();
+        GetWindowRect(self.window, &mut r);
+        let edge = self.px(crate::auto_hide::EDGE_WIDTH);
+        let width = if self.auto_hide.hidden {
+            edge
+        } else if self.auto_hide.enabled && !self.resizing_sidebar {
+            self.px(self.expanded_width)
+        } else {
+            (r.right - r.left).max(self.px(36))
+        };
         if let Some(dock) = &mut self.dock {
-            let mut r = RECT::default();
-            GetWindowRect(self.window, &mut r);
             dock.place(
                 MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST),
-                (r.right - r.left).max(48),
+                width,
+                self.auto_hide.enabled.then_some(edge),
             )?;
         }
         Ok(())
@@ -1712,13 +1730,26 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     }
     if msg == WM_NCCALCSIZE {
         // Keep only the native scroll-bar gutter; the resize frame is invisible.
-        if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_VSCROLL != 0 {
+        if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_VSCROLL != 0 && !panel_hidden(h) {
             let rect = &mut *(l as *mut RECT);
             rect.right -= GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(h).max(96));
         }
         return 0;
     }
+    if msg == WM_ENTERMENULOOP {
+        SetPropW(
+            h,
+            windows_sys::core::w!("StageManager.MenuOpen"),
+            1usize as HANDLE,
+        );
+    }
+    if msg == WM_EXITMENULOOP {
+        RemovePropW(h, windows_sys::core::w!("StageManager.MenuOpen"));
+    }
     if msg == WM_NCHITTEST {
+        if panel_hidden(h) {
+            return HTCLIENT as isize;
+        }
         let mut r = RECT::default();
         GetWindowRect(h, &mut r);
         let x = (l as u16) as i16 as i32;
@@ -1743,7 +1774,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         if GetMonitorInfoW(monitor, &mut info) != 0 {
             let dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
             let limits = &mut *(l as *mut MINMAXINFO);
-            limits.ptMinTrackSize.x = ((crate::sidebar_layout::RAIL_WIDTH as f64 * dpi) as i32)
+            limits.ptMinTrackSize.x = ((if panel_hidden(h) {
+                crate::auto_hide::EDGE_WIDTH as f64
+            } else {
+                36.
+            } * dpi) as i32)
                 .min(info.rcWork.right - info.rcWork.left);
             limits.ptMinTrackSize.y =
                 ((452. * dpi) as i32).min(info.rcWork.bottom - info.rcWork.top);
@@ -1755,6 +1790,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         KillTimer(h, 1);
         KillTimer(h, 2);
         KillTimer(h, 3);
+        KillTimer(h, 4);
         UnregisterHotKey(h, HOTKEY);
         UnregisterHotKey(h, SHOW_PANEL_HOTKEY);
         PostQuitMessage(0);
@@ -1825,12 +1861,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         return 0;
     }
     if msg == WM_COMMAND && w & 0xffff == DIAGNOSTICS && l != 0 {
-        let (paused, mode) = (*ptr)
+        let (paused, mode, auto_hide) = (*ptr)
             .try_borrow()
-            .map(|a| (!a.auto_enroll, a.sidebar_mode))
-            .unwrap_or((true, crate::sidebar_layout::Mode::Previews));
+            .map(|a| (!a.auto_enroll, a.sidebar_mode, a.auto_hide.enabled))
+            .unwrap_or((true, crate::sidebar_layout::Mode::Previews, false));
         if (w >> 16) as u32 == BN_CLICKED {
-            panel_menu(h, paused, true, mode);
+            panel_menu(h, paused, true, mode, auto_hide);
         }
         return 0;
     }
@@ -1853,11 +1889,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             })
             .unwrap_or(false);
         if blank {
-            let (paused, mode) = (*ptr)
+            let (paused, mode, auto_hide) = (*ptr)
                 .try_borrow()
-                .map(|a| (!a.auto_enroll, a.sidebar_mode))
-                .unwrap_or((true, crate::sidebar_layout::Mode::Previews));
-            panel_menu(h, paused, l == -1, mode);
+                .map(|a| (!a.auto_enroll, a.sidebar_mode, a.auto_hide.enabled))
+                .unwrap_or((true, crate::sidebar_layout::Mode::Previews, false));
+            panel_menu(h, paused, l == -1, mode, auto_hide);
             return 0;
         }
         if let Ok(mut a) = (*ptr).try_borrow_mut() {
@@ -1917,7 +1953,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 r.bottom - r.top,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            app.layout();
+            if app.auto_hide.enabled {
+                app.apply_panel_visibility();
+            } else {
+                app.layout();
+            }
             0
         }
         WM_DISPLAYCHANGE => {
@@ -1992,6 +2032,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_EXITSIZEMOVE => {
             app.resizing_sidebar = false;
+            let mut resized = RECT::default();
+            GetWindowRect(h, &mut resized);
+            let width = ((resized.right - resized.left) as f64 / app.scale).round() as i32;
+            if width <= crate::auto_hide::SHRINK_THRESHOLD {
+                app.expanded_width = crate::sidebar_layout::RAIL_WIDTH;
+                app.set_auto_hide(true);
+            }
             if app.sidebar_mode == crate::sidebar_layout::Mode::Icons {
                 let mut r = RECT::default();
                 GetWindowRect(h, &mut r);
@@ -2004,6 +2051,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     r.bottom - r.top,
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
                 );
+            }
+            if app.auto_hide.enabled {
+                app.expanded_width = if app.sidebar_mode == crate::sidebar_layout::Mode::Icons {
+                    crate::sidebar_layout::RAIL_WIDTH
+                } else {
+                    width.max(108)
+                };
             }
             app.remember_preview_width();
             if let Err(e) = app.place_dock() {
@@ -2116,7 +2170,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_TIMER => {
-            if w == 3 {
+            if w == 4 {
+                app.auto_hide_tick();
+            } else if w == 3 {
                 app.process_minimize();
             } else if w == 2 {
                 app.capture_tick();
@@ -2127,6 +2183,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_HOTKEY => {
             if w == SHOW_PANEL_HOTKEY as usize {
+                app.reveal_panel();
                 // Restore only this panel; keep source-window experiments intact.
                 ShowWindow(
                     h,
@@ -2144,6 +2201,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_MOUSEMOVE => {
+            if app.auto_hide.hidden {
+                app.reveal_panel();
+                return 0;
+            }
             if app.app_mode {
                 let x = (l as u16) as i16 as i32;
                 let y = ((l >> 16) as u16) as i16 as i32;
@@ -2259,6 +2320,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         sidebar_mode: crate::sidebar_layout::Mode::Previews,
         preview_width: crate::sidebar_layout::PREVIEW_WIDTH,
         resizing_sidebar: false,
+        auto_hide: crate::auto_hide::State::default(),
+        expanded_width: crate::sidebar_layout::PREVIEW_WIDTH,
         tiles: Vec::new(),
         app_focus: std::collections::HashMap::new(),
         mini_order: std::collections::HashMap::new(),
@@ -2425,6 +2488,7 @@ unsafe fn panel_menu(
     paused: bool,
     anchor_button: bool,
     mode: crate::sidebar_layout::Mode,
+    auto_hide: bool,
 ) {
     use crate::dialogs::Item;
     let items = vec![
@@ -2438,6 +2502,7 @@ unsafe fn panel_menu(
             .into(),
             false,
         ),
+        Item::Action(SIDEBAR_AUTO_HIDE as u32, "Auto-hide".into(), auto_hide),
         Item::Submenu(
             "Layout".into(),
             vec![
@@ -2517,4 +2582,8 @@ unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) {
         app.layout();
     }
     PostMessageW(h, WM_NULL, 0, 0);
+}
+
+unsafe fn panel_hidden(h: HWND) -> bool {
+    !GetPropW(h, windows_sys::core::w!("StageManager.AutoHidden")).is_null()
 }

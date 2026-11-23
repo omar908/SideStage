@@ -601,7 +601,12 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(
                 dc,
-                if d.itemState & ODS_DISABLED != 0 {
+                if !s.high_contrast
+                    && (d.CtlID == crate::controls::SHOW_DESKTOP as u32
+                        || d.CtlID == crate::controls::DIAGNOSTICS as u32)
+                {
+                    0x00ffffff
+                } else if d.itemState & ODS_DISABLED != 0 {
                     s.muted
                 } else if d.itemState & ODS_SELECTED != 0 {
                     s.selection
@@ -1142,8 +1147,14 @@ mod tests {
                     (ODT_STATIC, label, 0),
                     (ODT_BUTTON, button, 0),
                     (ODT_BUTTON, button, ODS_SELECTED),
+                    (ODT_BUTTON, button, ODS_DISABLED),
                 ] {
                     let item = DRAWITEMSTRUCT {
+                        CtlID: if kind == ODT_BUTTON {
+                            crate::controls::SHOW_DESKTOP as u32
+                        } else {
+                            0
+                        },
                         CtlType: kind,
                         itemID: 0,
                         itemState: state,

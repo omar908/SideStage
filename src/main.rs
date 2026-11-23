@@ -1,5 +1,6 @@
 #[cfg(windows)]
 mod appearance;
+mod auto_hide;
 #[cfg(windows)]
 mod backdrop;
 #[cfg(windows)]

@@ -29,3 +29,5 @@ pub const SHOW_DESKTOP: usize = 115;
 
 pub const SIDEBAR_PREVIEWS: usize = 116;
 pub const SIDEBAR_ICONS: usize = 117;
+
+pub const SIDEBAR_AUTO_HIDE: usize = 118;
