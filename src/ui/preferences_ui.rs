@@ -18,6 +18,7 @@ impl App {
             auto_hide: self.auto_hide.enabled,
             hover_peek: self.hover_peek,
             background: self.background,
+            background_swatches: self.background_swatches.clone(),
             backend: self.backend,
             monitor,
             list_visible: self

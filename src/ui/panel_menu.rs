@@ -66,19 +66,10 @@ pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
                 Item::Action(
                     BACKGROUND_COLOR as u32,
                     background
-                        .map(|c| format!("Custom color… ({})", c.hex()))
-                        .unwrap_or_else(|| "Custom color…".into()),
+                        .map(|c| format!("Edit color and opacity… ({}, {}%)", c.hex(), c.opacity))
+                        .unwrap_or_else(|| "Edit color and opacity…".into()),
                     background.is_some(),
                 ),
-                if let Some(c) = background {
-                    Item::Action(
-                        BACKGROUND_OPACITY as u32,
-                        format!("Opacity… ({}%)", c.opacity),
-                        false,
-                    )
-                } else {
-                    Item::Disabled("Opacity (choose a custom color first)".into())
-                },
             ],
         ),
         Item::Submenu(

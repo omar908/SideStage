@@ -163,11 +163,11 @@ fn panel_widths(width: i32, reserved: Option<i32>, monitor_width: i32) -> (i32, 
     )
 }
 
-/// Shell panel: no caption/taskbar entry, but retain an invisible resize frame.
+/// Shell panel: no caption/taskbar entry, but resize through explicit non-client hit testing.
 pub fn window_styles() -> (u32, u32) {
     (
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-        WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN | WS_VSCROLL,
+        WS_POPUP | WS_CLIPCHILDREN | WS_VSCROLL,
     )
 }
 #[cfg(test)]
@@ -199,6 +199,6 @@ mod shell_tests {
             style & (WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX),
             0
         );
-        assert_ne!(style & WS_THICKFRAME, 0);
+        assert_eq!(style & WS_THICKFRAME, 0);
     }
 }

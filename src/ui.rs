@@ -65,6 +65,7 @@ struct App {
     overview_list_visible: bool,
     hover_peek: bool,
     background: Option<crate::panel_background::Background>,
+    background_swatches: Vec<crate::panel_background::Background>,
     peek: Option<crate::peek::Window>,
     peek_policy: crate::peek_model::Policy,
     preview_width: i32,
@@ -1833,7 +1834,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             .window = h;
     }
     if msg == WM_NCCALCSIZE {
-        // Keep only the native scroll-bar gutter; the resize frame is invisible.
+        // Borderless client; resizing is handled by explicit edge hit testing.
         if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_VSCROLL != 0 && !panel_hidden(h) {
             let rect = &mut *(l as *mut RECT);
             rect.right -= GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(h).max(96));
@@ -1965,8 +1966,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
     }
-    if msg == WM_COMMAND && matches!(w & 0xffff, BACKGROUND_COLOR | BACKGROUND_OPACITY) {
-        background_ui::edit(ptr, h, w & 0xffff == BACKGROUND_COLOR);
+    if msg == WM_COMMAND && w & 0xffff == BACKGROUND_COLOR {
+        background_ui::edit(ptr, h);
         return 0;
     }
     if msg == WM_COMMAND && w & 0xffff == TARGET_CUSTOM {
@@ -2464,6 +2465,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         overview_list_visible: prefs.list_visible,
         hover_peek: prefs.hover_peek,
         background: prefs.background,
+        background_swatches: prefs.background_swatches,
         peek: None,
         peek_policy: crate::peek_model::Policy::default(),
         preview_width: prefs.preview_width,

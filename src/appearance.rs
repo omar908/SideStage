@@ -258,6 +258,15 @@ impl Style {
             }
         }
     }
+    pub unsafe fn sidebar_background(&self) -> crate::panel_background::Background {
+        let s = self.surface.borrow();
+        let color = brush_color(s.panel);
+        s.custom_background
+            .unwrap_or(crate::panel_background::Background {
+                color: ((color & 255) << 16) | (color & 0xff00) | ((color >> 16) & 255),
+                opacity: if s.glass && !s.high_contrast { 12 } else { 100 },
+            })
+    }
     pub unsafe fn set_sidebar_background(
         &self,
         background: Option<crate::panel_background::Background>,

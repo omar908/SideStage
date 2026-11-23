@@ -20,18 +20,6 @@ impl Background {
         }
         u32::from_str_radix(text, 16).map_err(|_| "Invalid hex color.".into())
     }
-    pub fn parse_opacity(text: &str) -> Result<u8, String> {
-        let v = text
-            .trim()
-            .trim_end_matches('%')
-            .parse::<u8>()
-            .map_err(|_| "Enter opacity from 0 to 100 percent.".to_string())?;
-        if v > 100 {
-            Err("Enter opacity from 0 to 100 percent.".into())
-        } else {
-            Ok(v)
-        }
-    }
     pub fn hex(self) -> String {
         format!("#{:06X}", self.color)
     }
@@ -63,12 +51,24 @@ mod tests {
         for s in ["#fff", "#1234567", "red", "#GG0000", ""] {
             assert!(Background::parse_color(s).is_err());
         }
-        for s in ["0", "50", "100%"] {
-            assert!(Background::parse_opacity(s).is_ok());
+        assert!(Background {
+            color: 0xffffff,
+            opacity: 100
         }
-        for s in ["-1", "101", "25.5", "NaN", ""] {
-            assert!(Background::parse_opacity(s).is_err());
+        .validate()
+        .is_ok());
+        assert!(Background {
+            color: 0x1000000,
+            opacity: 25
         }
+        .validate()
+        .is_err());
+        assert!(Background {
+            color: 0,
+            opacity: 101
+        }
+        .validate()
+        .is_err());
     }
     #[test]
     fn background_alpha_is_premultiplied_without_changing_foreground_opacity() {

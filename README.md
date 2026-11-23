@@ -102,7 +102,7 @@ Hover an individual sidebar window preview for about 500 ms to inspect a larger,
 
 ## Panel background
 
-The sidebar now draws its default soft fill and border consistently with auto-hide on or off. Use **Menu → Panel background** to choose a custom **#RRGGBB** color and **0–100% opacity**, or reset to **Default soft look**. Background opacity does not fade previews or text. These choices save with other preferences. See [panel appearance checks](tests/liveness/PANEL-BACKGROUND.md).
+The sidebar now draws its default soft fill and border consistently with auto-hide on or off. Use **Menu → Panel background** to open a visual color editor with **Current/New** comparison, a **draggable color marker**, **saturation and opacity sliders**, optional **HEX** entry, a screen **eyedropper**, and up to **12 saved color/opacity swatches**, or reset to **Default soft look**. Background opacity does not fade previews or text. These choices save with other preferences. See [panel appearance checks](tests/liveness/PANEL-BACKGROUND.md).
 
 ## Saved preferences
 
