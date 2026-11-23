@@ -136,7 +136,6 @@ impl App {
         let held = self.resizing_sidebar
             || !GetPropW(self.window, windows_sys::core::w!("StageManager.MenuOpen")).is_null()
             || self.overview.as_ref().is_some_and(|w| w.visible())
-            || self.peek.as_ref().is_some_and(|w| w.visible())
             || capture == self.window
             || (!capture.is_null() && IsChild(self.window, capture) != 0);
         if self

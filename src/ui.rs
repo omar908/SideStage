@@ -1,5 +1,6 @@
 mod apps_ui;
 mod auto_hide_ui;
+mod background_ui;
 mod group_actions;
 mod panel_menu;
 mod peek_ui;
@@ -63,6 +64,7 @@ struct App {
     preferred_monitor: Option<String>,
     overview_list_visible: bool,
     hover_peek: bool,
+    background: Option<crate::panel_background::Background>,
     peek: Option<crate::peek::Window>,
     peek_policy: crate::peek_model::Policy,
     preview_width: i32,
@@ -132,6 +134,7 @@ impl App {
     }
     unsafe fn create_controls(&mut self) -> Result<(), String> {
         self.publish_panel_options();
+        self.visuals.set_sidebar_background(self.background);
         self.diagnostics = Some(crate::diagnostics::Window::new(self.window)?);
         for (id, class, label, style) in [
             (SOURCE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL),
@@ -804,6 +807,11 @@ impl App {
                 self.set_panel_options(options);
                 Ok(())
             }
+            BACKGROUND_DEFAULT => {
+                self.background = None;
+                self.visuals.set_sidebar_background(None);
+                Ok(())
+            }
             HOVER_PEEK => {
                 self.hover_peek = !self.hover_peek;
                 self.cancel_peek();
@@ -927,7 +935,8 @@ impl App {
         self.layout();
         if matches!(
             id,
-            HOVER_PEEK
+            BACKGROUND_DEFAULT
+                | HOVER_PEEK
                 | SIDEBAR_AUTO_HIDE
                 | SIDEBAR_PREVIEWS
                 | SIDEBAR_ICONS
@@ -1947,7 +1956,6 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_EXITSIZEMOVE
             | crate::dock::MESSAGE
             | crate::minimize::MESSAGE
-            | crate::peek::OPEN
             | crate::spatial::PREFS_CHANGED
             | crate::spatial::ACTION
     ) {
@@ -1956,6 +1964,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
+    }
+    if msg == WM_COMMAND && matches!(w & 0xffff, BACKGROUND_COLOR | BACKGROUND_OPACITY) {
+        background_ui::edit(ptr, h, w & 0xffff == BACKGROUND_COLOR);
+        return 0;
     }
     if msg == WM_COMMAND && w & 0xffff == TARGET_CUSTOM {
         auto_hide_ui::custom_target(ptr, h);
@@ -1973,26 +1985,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
     }
     if msg == WM_COMMAND && w & 0xffff == DIAGNOSTICS && l != 0 {
-        let (paused, mode, auto_hide, panel, hover_peek) = (*ptr)
+        let snapshot = (*ptr)
             .try_borrow()
-            .map(|a| {
-                (
-                    !a.auto_enroll,
-                    a.sidebar_mode,
-                    a.auto_hide.enabled,
-                    a.panel,
-                    a.hover_peek,
-                )
-            })
-            .unwrap_or((
-                true,
-                crate::sidebar_layout::Mode::Previews,
-                false,
-                crate::panel_geometry::Options::default(),
-                true,
-            ));
+            .map(|a| a.menu_snapshot())
+            .unwrap_or_default();
         if (w >> 16) as u32 == BN_CLICKED {
-            panel_menu::show(h, paused, true, mode, auto_hide, panel, hover_peek);
+            panel_menu::show(h, true, snapshot);
         }
         return 0;
     }
@@ -2015,25 +2013,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             })
             .unwrap_or(false);
         if blank {
-            let (paused, mode, auto_hide, panel, hover_peek) = (*ptr)
+            let snapshot = (*ptr)
                 .try_borrow()
-                .map(|a| {
-                    (
-                        !a.auto_enroll,
-                        a.sidebar_mode,
-                        a.auto_hide.enabled,
-                        a.panel,
-                        a.hover_peek,
-                    )
-                })
-                .unwrap_or((
-                    true,
-                    crate::sidebar_layout::Mode::Previews,
-                    false,
-                    crate::panel_geometry::Options::default(),
-                    true,
-                ));
-            panel_menu::show(h, paused, l == -1, mode, auto_hide, panel, hover_peek);
+                .map(|a| a.menu_snapshot())
+                .unwrap_or_default();
+            panel_menu::show(h, l == -1, snapshot);
             return 0;
         }
         if let Ok(mut a) = (*ptr).try_borrow_mut() {
@@ -2124,25 +2108,6 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
-            }
-            0
-        }
-        crate::peek::OPEN => {
-            let request = app.peek.as_ref().and_then(|w| w.take_action());
-            app.cancel_peek();
-            if let Some(request) = request {
-                if app
-                    .previews
-                    .iter()
-                    .any(|p| p.source.handle == request.handle && p.chrome.token == request.token)
-                {
-                    let result = app.open_only(request.handle);
-                    app.notice = match result {
-                        Ok(()) => "Opened one window.".into(),
-                        Err(e) => e,
-                    };
-                    app.layout();
-                }
             }
             0
         }
@@ -2498,6 +2463,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         preferred_monitor: prefs.monitor.clone(),
         overview_list_visible: prefs.list_visible,
         hover_peek: prefs.hover_peek,
+        background: prefs.background,
         peek: None,
         peek_policy: crate::peek_model::Policy::default(),
         preview_width: prefs.preview_width,

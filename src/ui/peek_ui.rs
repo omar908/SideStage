@@ -13,7 +13,7 @@ impl App {
             self.cancel_peek();
             return;
         }
-        if self.sidebar_hover.is_some() || self.peek.as_ref().is_some_and(|p| p.visible()) {
+        if self.sidebar_hover.is_some() {
             SetTimer(self.window, 5, 50, None);
         } else {
             self.cancel_peek();
@@ -62,7 +62,6 @@ impl App {
             self.cancel_peek();
             return;
         }
-        let inside = self.peek.as_ref().is_some_and(|w| w.contains(p));
         let target = if WindowFromPoint(p) == self.window {
             let mut at = p;
             ScreenToClient(self.window, &mut at);
@@ -83,7 +82,6 @@ impl App {
         let decision = self.peek_policy.update(
             windows_sys::Win32::System::SystemInformation::GetTickCount64(),
             target,
-            inside,
             false,
             escape,
         );

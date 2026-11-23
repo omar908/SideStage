@@ -16,7 +16,6 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
 };
-pub const OPEN: u32 = WM_APP + 10;
 struct State {
     owner: HWND,
     visuals: Style,
@@ -24,7 +23,6 @@ struct State {
     member: Option<Member>,
     backend: Backend,
     font: HFONT,
-    action: Option<spatial_model::Request>,
 }
 pub struct Window {
     pub handle: HWND,
@@ -51,13 +49,12 @@ impl Window {
             member: None,
             backend: Backend::Dwm,
             font: null_mut(),
-            action: None,
         }));
         let handle = CreateWindowExW(
             window_styles(),
             class.as_ptr(),
             platform::wide("Window preview").as_ptr(),
-            WS_POPUP,
+            WS_POPUP | WS_DISABLED,
             0,
             0,
             1,
@@ -72,15 +69,6 @@ impl Window {
         }
         state.borrow_mut().visuals.attach(handle);
         Ok(Self { handle, state })
-    }
-    pub unsafe fn visible(&self) -> bool {
-        IsWindowVisible(self.handle) != 0
-    }
-    pub unsafe fn contains(&self, p: POINT) -> bool {
-        let mut r = RECT::default();
-        self.visible()
-            && GetWindowRect(self.handle, &mut r) != 0
-            && spatial_model::contains([r.left, r.top, r.right, r.bottom], p.x, p.y)
     }
     pub unsafe fn show(
         &self,
@@ -117,7 +105,6 @@ impl Window {
             let mut s = self.state.borrow_mut();
             s.member = Some(member);
             s.backend = backend;
-            s.action = None;
         }
         SetWindowPos(
             self.handle,
@@ -137,9 +124,6 @@ impl Window {
         s.detail.clear();
         s.member = None;
         ShowWindow(self.handle, SW_HIDE);
-    }
-    pub fn take_action(&self) -> Option<spatial_model::Request> {
-        self.state.borrow_mut().action.take()
     }
 }
 pub fn window_styles() -> u32 {
@@ -214,7 +198,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         return DefWindowProcW(h, msg, w, l);
     }
     if msg == WM_MOUSEACTIVATE {
-        return MA_NOACTIVATE as isize;
+        return MA_NOACTIVATEANDEAT as isize;
+    }
+    if msg == WM_NCHITTEST {
+        return HTTRANSPARENT as isize;
     }
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
     if ptr.is_null() {
@@ -247,18 +234,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             InvalidateRect(h, null(), 0);
             0
         }
-        WM_LBUTTONUP => {
-            if let Some(m) = &s.member {
-                s.action = Some(spatial_model::Request {
-                    action: crate::spatial::OPEN_ONLY,
-                    handle: m.handle,
-                    token: m.token,
-                });
-                PostMessageW(s.owner, OPEN, 0, 0);
-            }
-            0
-        }
-        WM_RBUTTONUP | WM_CLOSE => {
+        WM_LBUTTONUP | WM_RBUTTONUP => 0,
+        WM_CLOSE => {
             s.detail.clear();
             s.member = None;
             KillTimer(h, 1);
@@ -272,13 +249,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 mod tests {
     use super::*;
     #[test]
-    fn native_overlay_refuses_activation_and_clicks_keep_identity_for_shared_open_only() {
+    fn native_overlay_refuses_activation_and_input() {
         unsafe {
             let before = GetForegroundWindow();
             let window = Window::new(null_mut()).unwrap();
             assert_eq!(
                 SendMessageW(window.handle, WM_MOUSEACTIVATE, 0, 0),
-                MA_NOACTIVATE as isize
+                MA_NOACTIVATEANDEAT as isize
             );
             assert_eq!(GetForegroundWindow(), before);
             window.state.borrow_mut().member = Some(Member {
@@ -290,11 +267,16 @@ mod tests {
                 ready: false,
             });
             SendMessageW(window.handle, WM_LBUTTONUP, 0, 0);
-            let action = window.take_action().unwrap();
             assert_eq!(
-                (action.action, action.handle, action.token),
-                (crate::spatial::OPEN_ONLY, 42, 123)
+                SendMessageW(window.handle, WM_NCHITTEST, 0, 0),
+                HTTRANSPARENT as isize
             );
+            assert_ne!(
+                GetWindowLongW(window.handle, GWL_STYLE) as u32 & WS_DISABLED,
+                0
+            );
+            assert_eq!(GetForegroundWindow(), before);
+            assert!(window.state.borrow().member.is_some());
             window.hide();
             assert!(window.state.borrow().member.is_none());
             assert_eq!(IsWindowVisible(window.handle), 0);

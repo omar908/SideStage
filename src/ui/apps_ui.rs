@@ -416,7 +416,8 @@ impl App {
             paint.finish(&[]);
             return;
         }
-        // Header text/buttons use outlines directly on the clear background.
+        paint.sidebar_frame(client);
+        // Header text/buttons keep their outlines over the shared panel fill.
         SetTextColor(dc, self.visuals.text());
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);

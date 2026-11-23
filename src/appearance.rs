@@ -53,6 +53,8 @@ struct Surface {
     wants_glass: bool,
     dark: bool,
     high_contrast: bool,
+    sidebar: bool,
+    custom_background: Option<crate::panel_background::Background>,
     blur: Option<crate::backdrop::Layer>,
     blur_attempted: bool,
     blur_error: Option<String>,
@@ -108,6 +110,8 @@ impl Surface {
         };
         Self {
             high_contrast: high,
+            sidebar: false,
+            custom_background: None,
             background: CreateSolidBrush(background),
             panel: CreateSolidBrush(panel),
             border: CreateSolidBrush(border),
@@ -254,6 +258,25 @@ impl Style {
             }
         }
     }
+    pub unsafe fn set_sidebar_background(
+        &self,
+        background: Option<crate::panel_background::Background>,
+    ) {
+        let mut s = self.surface.borrow_mut();
+        s.sidebar = true;
+        s.custom_background = background;
+        s.backings_enabled = background.is_none();
+        s.blur.take();
+        s.blur_attempted = background.is_some();
+        if !self.h.is_null() {
+            RedrawWindow(
+                self.h,
+                null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE,
+            );
+        }
+    }
     pub unsafe fn attach(&mut self, h: HWND) {
         self.h = h;
         self.power = RegisterPowerSettingNotification(
@@ -360,6 +383,9 @@ impl<'a> Paint<'a> {
         if buffer != 0 {
             BufferedPaintSetAlpha(buffer, null(), if s.glass { 0 } else { 255 });
         }
+        if s.sidebar {
+            fill_sidebar(dc, buffer, client, &s);
+        }
         Self {
             surface: cell,
             backings: RefCell::new(Vec::new()),
@@ -368,6 +394,42 @@ impl<'a> Paint<'a> {
             ps,
             buffer,
             glass: s.glass,
+        }
+    }
+    pub unsafe fn sidebar_frame(&self, rect: RECT) {
+        let s = self.surface.borrow();
+        if !self.glass || s.high_contrast {
+            FrameRect(self.dc, &rect, s.border);
+            return;
+        }
+        for edge in [
+            RECT {
+                bottom: rect.top + 1,
+                ..rect
+            },
+            RECT {
+                top: rect.bottom - 1,
+                ..rect
+            },
+            RECT {
+                right: rect.left + 1,
+                ..rect
+            },
+            RECT {
+                left: rect.right - 1,
+                ..rect
+            },
+        ] {
+            draw_alpha_fill(
+                self.dc,
+                self.buffer,
+                edge,
+                s.custom_background
+                    .unwrap_or(crate::panel_background::Background {
+                        color: 0x808080,
+                        opacity: 28,
+                    }),
+            );
         }
     }
     pub unsafe fn edge_hint(&self, rect: RECT) {
@@ -542,6 +604,8 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             let wants = s.wants_glass;
             let mut next = Surface::new(wants);
             next.backings_enabled = s.backings_enabled;
+            next.sidebar = s.sidebar;
+            next.custom_background = s.custom_background;
             if next.glass {
                 next.blur = s.blur.take();
                 next.blur_attempted = s.blur_attempted;
@@ -602,6 +666,9 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             );
             if ghost {
                 BufferedPaintSetAlpha(buffer, null(), 0);
+                if s.sidebar {
+                    fill_sidebar(dc, buffer, d.rcItem, &s);
+                }
             }
             let primary = d.CtlID == 303;
             if (!ghost && d.CtlID != crate::controls::APP_TOGGLE as u32)
@@ -804,6 +871,40 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
         _ => None,
     }
 }
+unsafe fn draw_alpha_fill(
+    dc: HDC,
+    buffer: isize,
+    r: RECT,
+    background: crate::panel_background::Background,
+) {
+    if r.right <= r.left || r.bottom <= r.top {
+        return;
+    }
+    let [red, green, blue, alpha] = background.premultiplied();
+    let brush = CreateSolidBrush(rgb(red, green, blue));
+    FillRect(dc, &r, brush);
+    DeleteObject(brush);
+    if buffer != 0 {
+        BufferedPaintSetAlpha(buffer, &r, alpha);
+    }
+}
+unsafe fn fill_sidebar(dc: HDC, buffer: isize, r: RECT, s: &Surface) {
+    if s.high_contrast {
+        return;
+    }
+    let color = brush_color(s.panel);
+    let default_color = ((color & 255) << 16) | (color & 0xff00) | ((color >> 16) & 255);
+    let mut background = s
+        .custom_background
+        .unwrap_or(crate::panel_background::Background {
+            color: default_color,
+            opacity: 12,
+        });
+    if !s.glass || buffer == 0 {
+        background.opacity = 100;
+    }
+    draw_alpha_fill(dc, buffer, r, background);
+}
 /// Consistent, larger three-line menu icon in both sidebar layouts.
 unsafe fn draw_menu_icon(dc: HDC, r: RECT, dpi: u32, color: COLORREF, halo: bool) {
     let px = |v: f64| (v * dpi as f64 / 96.).round() as i32;
@@ -897,7 +998,9 @@ unsafe fn opaque_drawn_pixels(buffer: isize, r: RECT) {
                 (r.right - r.left).max(0).min(stride) as usize,
             );
             for pixel in row {
-                if pixel.rgbRed != 0 || pixel.rgbGreen != 0 || pixel.rgbBlue != 0 {
+                if pixel.rgbReserved == 0
+                    && (pixel.rgbRed != 0 || pixel.rgbGreen != 0 || pixel.rgbBlue != 0)
+                {
                     pixel.rgbReserved = 255;
                 }
             }
@@ -1502,6 +1605,51 @@ mod tests {
             for row in pixels.chunks(260 * 4) {
                 assert_eq!(&row[..4], &[48, 48, 48, 96]);
                 assert!(row[4..7 * 4].as_chunks::<4>().0.iter().all(|p| p[3] == 0));
+            }
+            for opacity in [0, 40, 100] {
+                let background = crate::panel_background::Background {
+                    color: 0x123456,
+                    opacity,
+                };
+                {
+                    let mut s = surface.borrow_mut();
+                    s.sidebar = true;
+                    s.custom_background = Some(background);
+                }
+                std::ptr::write_bytes(bits as *mut u8, 0, 260 * 32 * 4);
+                let item = DRAWITEMSTRUCT {
+                    CtlType: ODT_BUTTON,
+                    CtlID: crate::controls::DIAGNOSTICS as u32,
+                    hwndItem: button,
+                    hDC: dc,
+                    rcItem: RECT {
+                        left: 0,
+                        top: 0,
+                        right: 260,
+                        bottom: 32,
+                    },
+                    ..Default::default()
+                };
+                assert_eq!(
+                    handle(owner, WM_DRAWITEM, 0, &item as *const _ as isize),
+                    Some(1)
+                );
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts(bits as *const u8, 260 * 32 * 4);
+                let [r, g, b, a] = background.premultiplied();
+                assert_eq!(
+                    &pixels[..4],
+                    &[b, g, r, a],
+                    "toolbar background must retain its configured opacity"
+                );
+                assert!(
+                    pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[3] == 255 && p[0] > 223 && p[1] > 223 && p[2] > 223),
+                    "icon strokes stay opaque"
+                );
             }
             surface.borrow_mut().high_contrast = true;
             assert!(!text_outline_enabled(list));

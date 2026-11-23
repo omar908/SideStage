@@ -10,11 +10,9 @@ pub struct Policy {
     candidate: Option<Key>,
     since: u64,
     shown: Option<Key>,
-    outside: Option<u64>,
     dismissed: Option<Key>,
 }
 pub const HOVER_MS: u64 = 500;
-pub const GRACE_MS: u64 = 220;
 impl Policy {
     pub fn reset(&mut self) {
         *self = Self::default();
@@ -29,14 +27,12 @@ impl Policy {
         &mut self,
         now: u64,
         target: Option<Key>,
-        inside: bool,
         blocked: bool,
         escape: bool,
     ) -> Option<Decision> {
         if blocked || escape {
             let hide = self.shown.take().is_some();
             self.candidate = None;
-            self.outside = None;
             if escape {
                 self.dismissed = target;
             }
@@ -49,7 +45,6 @@ impl Policy {
             return None;
         }
         if let Some(key) = target {
-            self.outside = None;
             if self.shown == Some(key) {
                 return None;
             }
@@ -65,19 +60,11 @@ impl Policy {
                 self.candidate = None;
                 return Some(Decision::Show(key));
             }
-        } else if self.shown.is_some() {
-            if inside {
-                self.outside = None;
-            } else {
-                let since = *self.outside.get_or_insert(now);
-                if now.saturating_sub(since) >= GRACE_MS {
-                    self.shown = None;
-                    self.outside = None;
-                    return Some(Decision::Hide);
-                }
-            }
         } else {
             self.candidate = None;
+            if self.shown.take().is_some() {
+                return Some(Decision::Hide);
+            }
         }
         None
     }
@@ -86,52 +73,53 @@ impl Policy {
 mod tests {
     use super::*;
     #[test]
-    fn dwell_then_grace_keeps_preview_open_under_pointer() {
+    fn dwell_then_departure_hides_immediately() {
         let mut p = Policy::default();
-        assert_eq!(p.update(0, Some((1, 10)), false, false, false), None);
-        assert_eq!(p.update(499, Some((1, 10)), false, false, false), None);
+        assert_eq!(p.update(0, Some((1, 10)), false, false), None);
+        assert_eq!(p.update(499, Some((1, 10)), false, false), None);
         assert_eq!(
-            p.update(500, Some((1, 10)), false, false, false),
+            p.update(500, Some((1, 10)), false, false),
             Some(Decision::Show((1, 10)))
         );
-        assert_eq!(p.update(600, None, true, false, false), None);
-        p.update(700, None, false, false, false);
-        assert_eq!(p.update(919, None, false, false, false), None);
+        assert_eq!(p.update(501, None, false, false), Some(Decision::Hide));
+        assert!(!p.running());
+        p.update(502, Some((1, 10)), false, false);
+        assert_eq!(p.update(1001, Some((1, 10)), false, false), None);
         assert_eq!(
-            p.update(920, None, false, false, false),
-            Some(Decision::Hide)
+            p.update(1002, Some((1, 10)), false, false),
+            Some(Decision::Show((1, 10)))
         );
     }
     #[test]
     fn switching_identity_restarts_dwell_and_escape_requires_leaving_target() {
         let mut p = Policy::default();
-        p.update(0, Some((1, 10)), false, false, false);
-        p.update(300, Some((1, 11)), false, false, false);
-        assert_eq!(p.update(500, Some((1, 11)), false, false, false), None);
+        p.update(0, Some((1, 10)), false, false);
+        p.update(300, Some((1, 11)), false, false);
+        assert_eq!(p.update(500, Some((1, 11)), false, false), None);
         assert_eq!(
-            p.update(800, Some((1, 11)), false, false, false),
+            p.update(800, Some((1, 11)), false, false),
             Some(Decision::Show((1, 11)))
         );
         assert_eq!(
-            p.update(900, Some((1, 11)), false, false, true),
+            p.update(900, Some((1, 11)), false, true),
             Some(Decision::Hide)
         );
-        assert_eq!(p.update(2000, Some((1, 11)), false, false, false), None);
-        p.update(2100, None, false, false, false);
-        p.update(2200, Some((1, 11)), false, false, false);
+        assert_eq!(p.update(2000, Some((1, 11)), false, false), None);
+        p.update(2100, None, false, false);
+        p.update(2200, Some((1, 11)), false, false);
         assert_eq!(
-            p.update(2700, Some((1, 11)), false, false, false),
+            p.update(2700, Some((1, 11)), false, false),
             Some(Decision::Show((1, 11)))
         );
     }
     #[test]
     fn blocked_or_departed_hover_cannot_open_a_preview() {
         let mut p = Policy::default();
-        p.update(0, Some((1, 10)), false, false, false);
-        p.update(200, None, false, false, false);
+        p.update(0, Some((1, 10)), false, false);
+        p.update(200, None, false, false);
         assert!(!p.running());
-        p.update(300, Some((1, 10)), false, false, false);
-        p.update(900, Some((1, 10)), false, true, false);
+        p.update(300, Some((1, 10)), false, false);
+        p.update(900, Some((1, 10)), true, false);
         assert!(!p.running());
     }
 }

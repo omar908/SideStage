@@ -98,11 +98,15 @@ the panel's source list and add these windows. Close them when finished.
 
 ## Hover peek
 
-Hover an individual sidebar window preview for about 500 ms to inspect a larger, non-activating preview. Moving into it keeps it open; leaving has a short dismissal grace period. Escape dismisses; clicking opens only that window. App headers and icon rail icons do not open a peek or full flyout on hover. Use **Menu → Hover peek** to disable/enable it; the choice is saved. See [hover peek and manual checks](tests/liveness/HOVER-PEEK.md).
+Hover an individual sidebar window preview for about 500 ms to inspect a larger, non-activating preview. Leaving the original mini-preview dismisses it immediately. The enlarged peek does not accept input; click the original mini-preview to open only that window. Escape also dismisses. App headers and icon rail icons do not open a peek or full flyout on hover. Use **Menu → Hover peek** to disable/enable it; the choice is saved. See [hover peek and manual checks](tests/liveness/HOVER-PEEK.md).
+
+## Panel background
+
+The sidebar now draws its default soft fill and border consistently with auto-hide on or off. Use **Menu → Panel background** to choose a custom **#RRGGBB** color and **0–100% opacity**, or reset to **Default soft look**. Background opacity does not fade previews or text. These choices save with other preferences. See [panel appearance checks](tests/liveness/PANEL-BACKGROUND.md).
 
 ## Saved preferences
 
-The last preview width, preview/icon layout, docking side, auto-hide setting, hover target, hover peek setting, selected monitor, preview backend and flyout list visibility are stored in %LOCALAPPDATA%\StageManagerPrototype\preferences.json. Changes save automatically; the file is independent of executable folders and recovery.json. Older builds did not save these choices, so set them once in this build. Width is stored in logical units and fitted to the available monitor; a missing monitor falls back to an available one. Spread still opens through its existing button rather than changing the default spatial overview. See [preference checks](tests/liveness/PREFERENCES.md).
+The last preview width, preview/icon layout, docking side, auto-hide setting, hover target, hover peek setting, custom background color/opacity, selected monitor, preview backend and flyout list visibility are stored in %LOCALAPPDATA%\StageManagerPrototype\preferences.json. Changes save automatically; the file is independent of executable folders and recovery.json. Older builds did not save these choices, so set them once in this build. Width is stored in logical units and fitted to the available monitor; a missing monitor falls back to an available one. Spread still opens through its existing button rather than changing the default spatial overview. See [preference checks](tests/liveness/PREFERENCES.md).
 
 ## Finding and stopping the shell panel
 
