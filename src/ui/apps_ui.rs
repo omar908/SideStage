@@ -188,7 +188,7 @@ impl App {
             self.control(DIAGNOSTICS),
             self.px(if rail { 2 } else { 6 }),
             self.px(10),
-            self.px(if rail { 24 } else { 50 }),
+            self.px(24),
             self.px(28),
             1,
         );
@@ -210,7 +210,7 @@ impl App {
                     windows_sys::core::w!("StageManager.AutoHideEnabled"),
                 );
             }
-            let x = self.px(if rail { 28 } else { 60 });
+            let x = self.px(if rail { 28 } else { 36 });
             b.layout(
                 [
                     x,
@@ -412,8 +412,8 @@ impl App {
                 right: client.right,
                 bottom: client.bottom,
             };
-            paint.opaque(edge, self.visuals.border());
-            paint.finish(&[edge]);
+            paint.edge_hint(edge);
+            paint.finish(&[]);
             return;
         }
         // Header text/buttons use outlines directly on the clear background.

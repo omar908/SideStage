@@ -370,6 +370,20 @@ impl<'a> Paint<'a> {
             glass: s.glass,
         }
     }
+    pub unsafe fn edge_hint(&self, rect: RECT) {
+        let s = self.surface.borrow();
+        draw_edge_hint(
+            self.dc,
+            self.buffer,
+            rect,
+            !self.glass || s.high_contrast,
+            if s.high_contrast {
+                s.text
+            } else {
+                rgb(128, 128, 128)
+            },
+        );
+    }
     pub unsafe fn opaque(&self, rect: RECT, brush: HBRUSH) {
         FillRect(self.dc, &rect, brush);
     }
@@ -620,23 +634,36 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             } else {
                 null_mut()
             };
-            if d.CtlID == crate::controls::SIDEBAR_AUTO_HIDE as u32 {
+            if d.CtlID == crate::controls::SIDEBAR_AUTO_HIDE as u32
+                || d.CtlID == crate::controls::DIAGNOSTICS as u32
+            {
+                let toggle = d.CtlID == crate::controls::SIDEBAR_AUTO_HIDE as u32;
                 let enabled = !GetPropW(
                     d.hwndItem,
                     windows_sys::core::w!("StageManager.AutoHideEnabled"),
                 )
                 .is_null();
-                if enabled {
+                if toggle && enabled {
                     FrameRect(dc, &d.rcItem, s.accent);
                 }
-                draw_sidebar_toggle(
-                    dc,
-                    d.rcItem,
-                    GetDpiForWindow(h).max(96),
-                    if s.high_contrast { s.text } else { 0x00ffffff },
-                    enabled,
-                    !s.high_contrast,
-                );
+                if toggle {
+                    draw_sidebar_toggle(
+                        dc,
+                        d.rcItem,
+                        GetDpiForWindow(h).max(96),
+                        if s.high_contrast { s.text } else { 0x00ffffff },
+                        enabled,
+                        !s.high_contrast,
+                    );
+                } else {
+                    draw_menu_icon(
+                        dc,
+                        d.rcItem,
+                        GetDpiForWindow(h).max(96),
+                        if s.high_contrast { s.text } else { 0x00ffffff },
+                        !s.high_contrast,
+                    );
+                }
                 if !old.is_null() {
                     SelectObject(dc, old);
                 }
@@ -707,19 +734,9 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 return Some(1);
             }
             let mut label = vec![0; GetWindowTextLengthW(d.hwndItem).max(0) as usize + 1];
-            let compact_menu = d.CtlID == crate::controls::DIAGNOSTICS as u32
-                && d.rcItem.right - d.rcItem.left
-                    < (32. * GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
-            let len = if compact_menu {
-                label = wide("≡");
-                1
-            } else {
-                GetWindowTextW(d.hwndItem, label.as_mut_ptr(), label.len() as i32)
-            };
+            let len = GetWindowTextW(d.hwndItem, label.as_mut_ptr(), label.len() as i32);
             let mut rect = d.rcItem;
-            let inset = ((if compact_menu { 2. } else { 8. }) * GetDpiForWindow(h).max(96) as f64
-                / 96.)
-                .round() as i32;
+            let inset = (8. * GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
             rect.left += inset;
             rect.right -= inset;
             let flags = DT_SINGLELINE
@@ -772,6 +789,50 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
         _ => None,
     }
 }
+/// Consistent, larger three-line menu icon in both sidebar layouts.
+unsafe fn draw_menu_icon(dc: HDC, r: RECT, dpi: u32, color: COLORREF, halo: bool) {
+    let px = |v: f64| (v * dpi as f64 / 96.).round() as i32;
+    let left = (r.left + r.right - px(20.)) / 2;
+    let top = (r.top + r.bottom - px(14.)) / 2;
+    for (color, width) in [(rgb(1, 1, 1), px(5.).max(1)), (color, px(2.).max(1))] {
+        if !halo && width > px(2.).max(1) {
+            continue;
+        }
+        let pen = CreatePen(PS_SOLID, width, color);
+        let old = SelectObject(dc, pen);
+        for y in [0., 7., 14.] {
+            MoveToEx(dc, left, top + px(y), null_mut());
+            LineTo(dc, left + px(20.), top + px(y));
+        }
+        SelectObject(dc, old);
+        DeleteObject(pen);
+    }
+}
+/// One physical pixel is visible; the rest of the reserved hover target stays clear.
+unsafe fn draw_edge_hint(dc: HDC, buffer: isize, r: RECT, solid: bool, color: COLORREF) {
+    if r.right <= r.left || r.bottom <= r.top {
+        return;
+    }
+    let line = RECT {
+        right: r.left + 1,
+        ..r
+    };
+    let color = if solid {
+        color
+    } else {
+        rgb(
+            ((color & 255) * 96 / 255) as u8,
+            (((color >> 8) & 255) * 96 / 255) as u8,
+            (((color >> 16) & 255) * 96 / 255) as u8,
+        )
+    };
+    let brush = CreateSolidBrush(color);
+    FillRect(dc, &line, brush);
+    DeleteObject(brush);
+    if buffer != 0 {
+        BufferedPaintSetAlpha(buffer, &line, if solid { 255 } else { 96 });
+    }
+}
 /// A native panel outline/divider and direction arrow, with the same halo as text.
 unsafe fn draw_sidebar_toggle(
     dc: HDC,
@@ -795,9 +856,9 @@ unsafe fn draw_sidebar_toggle(
         Rectangle(dc, left, top, left + px(18.), top + px(16.));
         MoveToEx(dc, left + px(6.), top, null_mut());
         LineTo(dc, left + px(6.), top + px(16.));
-        let tip = if enabled { 9. } else { 16. };
-        let tail = if enabled { 16. } else { 9. };
-        let wing = if enabled { 12. } else { 13. };
+        let tip = if enabled { 16. } else { 9. };
+        let tail = if enabled { 9. } else { 16. };
+        let wing = if enabled { 13. } else { 12. };
         MoveToEx(dc, left + px(tail), top + px(8.), null_mut());
         LineTo(dc, left + px(tip), top + px(8.));
         MoveToEx(dc, left + px(wing), top + px(5.), null_mut());
@@ -1346,6 +1407,57 @@ mod tests {
                 } else {
                     prior = pixels.to_vec();
                 }
+            }
+            // Both Menu button widths use the same drawn icon, retaining a clear background.
+            for width in [24, 50] {
+                let item = DRAWITEMSTRUCT {
+                    CtlType: ODT_BUTTON,
+                    CtlID: crate::controls::DIAGNOSTICS as u32,
+                    hwndItem: button,
+                    hDC: dc,
+                    rcItem: RECT {
+                        left: 0,
+                        top: 0,
+                        right: width,
+                        bottom: 28,
+                    },
+                    ..Default::default()
+                };
+                std::ptr::write_bytes(bits as *mut u8, 0, 260 * 32 * 4);
+                assert_eq!(
+                    handle(owner, WM_DRAWITEM, 0, &item as *const _ as isize),
+                    Some(1)
+                );
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts(bits as *const u8, 260 * 32 * 4);
+                assert!(pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] == 255 && p[0] > 223 && p[1] > 223 && p[2] > 223));
+                assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
+            }
+            // The hint is one physical pixel wide, with valid premultiplied alpha.
+            std::ptr::write_bytes(bits as *mut u8, 0, 260 * 32 * 4);
+            let bounds = RECT {
+                left: 0,
+                top: 0,
+                right: 7,
+                bottom: 32,
+            };
+            let mut edge_dc = null_mut();
+            let edge_buffer =
+                BeginBufferedPaint(dc, &bounds, BPBF_TOPDOWNDIB, null(), &mut edge_dc);
+            assert_ne!(edge_buffer, 0);
+            FillRect(edge_dc, &bounds, GetStockObject(BLACK_BRUSH) as HBRUSH);
+            BufferedPaintSetAlpha(edge_buffer, null(), 0);
+            draw_edge_hint(edge_dc, edge_buffer, bounds, false, rgb(128, 128, 128));
+            EndBufferedPaint(edge_buffer, 1);
+            GdiFlush();
+            let pixels = std::slice::from_raw_parts(bits as *const u8, 260 * 32 * 4);
+            for row in pixels.chunks(260 * 4) {
+                assert_eq!(&row[..4], &[48, 48, 48, 96]);
+                assert!(row[4..7 * 4].as_chunks::<4>().0.iter().all(|p| p[3] == 0));
             }
             surface.borrow_mut().high_contrast = true;
             assert!(!text_outline_enabled(list));

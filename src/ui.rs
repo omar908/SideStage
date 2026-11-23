@@ -60,6 +60,7 @@ struct App {
     auto_hide: crate::auto_hide::State,
     expanded_width: i32,
     auto_hide_button: Option<crate::sections::Button>,
+    menu_button: Option<crate::sections::Button>,
     tiles: Vec<apps_ui::Tile>,
     app_focus: std::collections::HashMap<String, u64>,
     mini_order: std::collections::HashMap<String, Vec<(u64, u64, bool)>>,
@@ -125,7 +126,7 @@ impl App {
             (ADD, "BUTTON", "Add and park", BS_PUSHBUTTON as u32),
             (VIEW,"BUTTON","View…",BS_PUSHBUTTON as u32),
             (GROUPS,"BUTTON","Groups…",BS_PUSHBUTTON as u32),
-            (DIAGNOSTICS,"BUTTON","Diagnostics…",BS_PUSHBUTTON as u32),
+
             (SHOW_DESKTOP,"BUTTON","Add all windows",BS_PUSHBUTTON as u32),
             (DIAG_METRICS,"STATIC","",SS_NOPREFIX),
             (DIAG_STATUS,"STATIC","",SS_NOPREFIX),
@@ -203,6 +204,9 @@ impl App {
             );
         }
         SendMessageW(self.control(BACKEND), CB_SETCURSEL, 0, 0);
+        let menu = crate::sections::Button::new(self.window, DIAGNOSTICS, "Menu", self.font)?;
+        self.controls.push((DIAGNOSTICS, menu.handle));
+        self.menu_button = Some(menu);
         self.auto_hide_button = Some(crate::sections::Button::new(
             self.window,
             SIDEBAR_AUTO_HIDE,
@@ -2329,6 +2333,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         auto_hide: crate::auto_hide::State::default(),
         expanded_width: crate::sidebar_layout::PREVIEW_WIDTH,
         auto_hide_button: None,
+        menu_button: None,
         tiles: Vec::new(),
         app_focus: std::collections::HashMap::new(),
         mini_order: std::collections::HashMap::new(),
