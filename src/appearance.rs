@@ -615,13 +615,13 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(
                 dc,
-                if !s.high_contrast
+                if d.itemState & ODS_DISABLED != 0 {
+                    s.muted
+                } else if !s.high_contrast
                     && (d.CtlID == crate::controls::SHOW_DESKTOP as u32
                         || d.CtlID == crate::controls::DIAGNOSTICS as u32)
                 {
                     0x00ffffff
-                } else if d.itemState & ODS_DISABLED != 0 {
-                    s.muted
                 } else if d.itemState & ODS_SELECTED != 0 {
                     s.selection
                 } else {
@@ -782,6 +782,12 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 } else if d.itemState & ODS_FOCUS != 0 {
                     opaque_frame(buffer, dc, d.rcItem);
                 }
+                if ghost
+                    && d.CtlID == crate::controls::SHOW_DESKTOP as u32
+                    && d.itemState & ODS_DISABLED != 0
+                {
+                    fade_buffer(buffer, d.rcItem, 160);
+                }
                 EndBufferedPaint(buffer, 1);
             }
             Some(1)
@@ -887,6 +893,25 @@ unsafe fn opaque_drawn_pixels(buffer: isize, r: RECT) {
         }
     } else {
         BufferedPaintSetAlpha(buffer, null(), 255);
+    }
+}
+/// Dim text and its halo together, keeping premultiplied color valid.
+unsafe fn fade_buffer(buffer: isize, r: RECT, alpha: u16) {
+    let mut bits = null_mut();
+    let mut stride = 0;
+    if GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0 && !bits.is_null() && stride > 0 {
+        for y in 0..(r.bottom - r.top).max(0) {
+            let row = std::slice::from_raw_parts_mut(
+                bits.offset(y as isize * stride as isize),
+                (r.right - r.left).max(0).min(stride) as usize,
+            );
+            for p in row {
+                p.rgbRed = (p.rgbRed as u16 * alpha / 255) as u8;
+                p.rgbGreen = (p.rgbGreen as u16 * alpha / 255) as u8;
+                p.rgbBlue = (p.rgbBlue as u16 * alpha / 255) as u8;
+                p.rgbReserved = (p.rgbReserved as u16 * alpha / 255) as u8;
+            }
+        }
     }
 }
 unsafe fn clipped(dc: HDC, rect: RECT) -> Option<RECT> {
@@ -1332,6 +1357,14 @@ mod tests {
                     );
                     GdiFlush();
                     let pixels = std::slice::from_raw_parts(bits as *const u8, 260 * 32 * 4);
+                    if state & ODS_DISABLED != 0 && kind == ODT_BUTTON {
+                        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+                        assert!(
+                            pixels.as_chunks::<4>().0.iter().all(|p| p[3] <= 160),
+                            "disabled action and halo must be dimmed"
+                        );
+                        continue;
+                    }
                     let opaque = |p: &&[u8; 4]| p[3] == 255;
                     assert!(
                         pixels

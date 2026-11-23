@@ -61,6 +61,7 @@ struct App {
     expanded_width: i32,
     auto_hide_button: Option<crate::sections::Button>,
     menu_button: Option<crate::sections::Button>,
+    desktop_button: Option<crate::sections::Button>,
     tiles: Vec<apps_ui::Tile>,
     app_focus: std::collections::HashMap<String, u64>,
     mini_order: std::collections::HashMap<String, Vec<(u64, u64, bool)>>,
@@ -127,7 +128,7 @@ impl App {
             (VIEW,"BUTTON","View…",BS_PUSHBUTTON as u32),
             (GROUPS,"BUTTON","Groups…",BS_PUSHBUTTON as u32),
 
-            (SHOW_DESKTOP,"BUTTON","Add all windows",BS_PUSHBUTTON as u32),
+
             (DIAG_METRICS,"STATIC","",SS_NOPREFIX),
             (DIAG_STATUS,"STATIC","",SS_NOPREFIX),
             (DIAG_SELECTED,"STATIC","No window selected",SS_NOPREFIX),
@@ -207,6 +208,10 @@ impl App {
         let menu = crate::sections::Button::new(self.window, DIAGNOSTICS, "Menu", self.font)?;
         self.controls.push((DIAGNOSTICS, menu.handle));
         self.menu_button = Some(menu);
+        let desktop =
+            crate::sections::Button::new(self.window, SHOW_DESKTOP, "Add all windows", self.font)?;
+        self.controls.push((SHOW_DESKTOP, desktop.handle));
+        self.desktop_button = Some(desktop);
         self.auto_hide_button = Some(crate::sections::Button::new(
             self.window,
             SIDEBAR_AUTO_HIDE,
@@ -944,7 +949,7 @@ impl App {
     unsafe fn place_dock(&mut self) -> Result<(), String> {
         let mut r = RECT::default();
         GetWindowRect(self.window, &mut r);
-        let edge = self.px(crate::auto_hide::EDGE_WIDTH);
+        let edge = crate::auto_hide::edge_pixels(self.scale);
         let width = if self.auto_hide.hidden {
             edge
         } else if self.auto_hide.enabled && !self.resizing_sidebar {
@@ -1789,7 +1794,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
             let limits = &mut *(l as *mut MINMAXINFO);
             limits.ptMinTrackSize.x = ((if panel_hidden(h) {
-                crate::auto_hide::EDGE_WIDTH as f64
+                crate::auto_hide::EDGE_WIDTH
             } else {
                 crate::sidebar_layout::RAIL_WIDTH as f64
             } * dpi) as i32)
@@ -2334,6 +2339,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         expanded_width: crate::sidebar_layout::PREVIEW_WIDTH,
         auto_hide_button: None,
         menu_button: None,
+        desktop_button: None,
         tiles: Vec::new(),
         app_focus: std::collections::HashMap::new(),
         mini_order: std::collections::HashMap::new(),
@@ -2582,6 +2588,9 @@ unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) {
             return;
         }
         EnableWindow(app.control(SHOW_DESKTOP), 0);
+        if let Some(b) = &app.desktop_button {
+            b.hint("Adding open windows. Please wait.");
+        }
     }
     // COM can pump messages. Keep App unborrowed so minimize events are not discarded.
     let result = crate::desktop::invoke();

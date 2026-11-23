@@ -8,6 +8,27 @@ impl Gate {
     pub fn eligible(&self, managed: usize, queued: usize, enrollment: bool) -> bool {
         managed == 0 && queued == 0 && enrollment && !self.inflight && !self.waiting
     }
+    pub fn hint(
+        &self,
+        managed: usize,
+        queued: usize,
+        enrollment: bool,
+        open: bool,
+    ) -> &'static str {
+        if managed > 0 {
+            "Add all windows is available when the sidebar is empty."
+        } else if queued > 0 || self.inflight {
+            "Adding open windows. Please wait."
+        } else if !enrollment {
+            "Resume enrollment to add open windows."
+        } else if self.waiting {
+            "Waiting for windows to be added. If none appear, pause and resume to retry."
+        } else if !open {
+            "No eligible open windows to add."
+        } else {
+            "Add all open windows to the sidebar."
+        }
+    }
     pub fn begin(&mut self, managed: usize, queued: usize, enrollment: bool, open: bool) -> bool {
         if !open || !self.eligible(managed, queued, enrollment) {
             return false;
@@ -64,6 +85,18 @@ pub unsafe fn invoke() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hints_explain_the_current_gate_without_enabling_an_action() {
+        let mut gate = Gate::default();
+        assert!(gate.hint(1, 0, true, true).contains("empty"));
+        assert!(gate.hint(0, 0, false, true).contains("Resume"));
+        assert!(gate.hint(0, 0, true, false).contains("No eligible"));
+        assert!(gate.begin(0, 0, true, true));
+        assert!(gate.hint(0, 0, true, true).contains("Please wait"));
+        gate.complete(true);
+        assert!(gate.hint(0, 0, true, true).contains("Waiting"));
+        assert!(!gate.eligible(0, 0, true));
+    }
     #[test]
     fn repeat_clicks_are_blocked_before_minimize_events_arrive() {
         let mut gate = Gate::default();

@@ -115,10 +115,18 @@ impl App {
         let eligible = self.desktop_gate.eligible(
             self.previews.len(),
             self.pending_minimize.len(),
-            self.auto_enroll && self.hotkey,
+            self.auto_enroll && self.hotkey && self.session.healthy(),
         );
         let enabled = eligible && crate::desktop::has_open_windows();
         EnableWindow(self.control(SHOW_DESKTOP), enabled.into());
+        if let Some(b) = &self.desktop_button {
+            b.hint(self.desktop_gate.hint(
+                self.previews.len(),
+                self.pending_minimize.len(),
+                self.auto_enroll && self.hotkey && self.session.healthy(),
+                enabled,
+            ));
+        }
     }
     pub(super) unsafe fn layout_app_tiles(&mut self) {
         if self.auto_hide.hidden {
@@ -221,30 +229,21 @@ impl App {
                 [0, 0, v[2], self.px(84)],
             );
         }
-        SetWindowTextW(
-            self.control(SHOW_DESKTOP),
-            wide(if rail { "+ All" } else { "Add all windows" }).as_ptr(),
+        let all = crate::sidebar_layout::add_all_layout(
+            self.sidebar_mode,
+            (v[2] as f64 / self.scale).round() as i32,
         );
-        MoveWindow(
-            self.control(SHOW_DESKTOP),
-            if rail {
-                self.px(2)
+        if let Some(b) = &self.desktop_button {
+            b.label(if all.short {
+                "+ All"
             } else {
-                v[2] - self.px(140)
-            },
-            self.px(if rail { 44 } else { 10 }),
-            self.px(if rail { 52 } else { 130 }),
-            self.px(28),
-            1,
-        );
-        ShowWindow(
-            self.control(SHOW_DESKTOP),
-            if !rail && v[2] < self.px(240) {
-                SW_HIDE
-            } else {
-                SW_SHOWNA
-            },
-        );
+                "Add all windows"
+            });
+            b.layout(
+                all.rect.map(|n| self.px(n)),
+                [0, 0, v[2], self.px(self.sidebar_metrics().header)],
+            );
+        }
         self.update_desktop_button();
         for id in [VIEW, GROUPS] {
             ShowWindow(self.control(id), SW_HIDE);
@@ -448,7 +447,12 @@ impl App {
                     if self.auto_enroll { "" } else { " · Paused" }
                 )
             });
-        if self.sidebar_mode != crate::sidebar_layout::Mode::Icons {
+        if crate::sidebar_layout::add_all_layout(
+            self.sidebar_mode,
+            (client.right as f64 / self.scale).round() as i32,
+        )
+        .show_counts
+        {
             draw(
                 &title,
                 [

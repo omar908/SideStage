@@ -45,11 +45,11 @@ impl App {
         }
         let mut r = RECT::default();
         GetWindowRect(self.window, &mut r);
-        let width = self.px(if self.auto_hide.hidden {
-            crate::auto_hide::EDGE_WIDTH
+        let width = if self.auto_hide.hidden {
+            crate::auto_hide::edge_pixels(self.scale)
         } else {
-            self.expanded_width
-        });
+            self.px(self.expanded_width)
+        };
         SetWindowPos(
             self.window,
             null_mut(),

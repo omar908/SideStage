@@ -118,7 +118,7 @@ mod shell_tests {
     #[test]
     fn auto_hide_overlay_and_edge_keep_the_same_reservation_across_scaling() {
         for scale in [1., 1.5, 2.25, 3.] {
-            let edge = (3. * scale) as i32;
+            let edge = crate::auto_hide::edge_pixels(scale);
             let expanded = (260. * scale) as i32;
             let monitor = (1920. * scale) as i32;
             assert_eq!(panel_widths(expanded, None, monitor), (expanded, expanded));

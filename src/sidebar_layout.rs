@@ -16,6 +16,33 @@ pub fn resized_mode(mode: Mode, width: i32) -> Mode {
         _ => mode,
     }
 }
+pub struct AddAllLayout {
+    pub short: bool,
+    pub rect: Rect,
+    pub show_counts: bool,
+}
+/// Header rows stay fixed when the compact action replaces the count line.
+pub fn add_all_layout(mode: Mode, width: i32) -> AddAllLayout {
+    if mode == Mode::Icons {
+        AddAllLayout {
+            short: true,
+            rect: [2, 44, (width - 2).min(54), 72],
+            show_counts: false,
+        }
+    } else if width < 240 {
+        AddAllLayout {
+            short: true,
+            rect: [6, 44, (width - 6).min(136), 72],
+            show_counts: false,
+        }
+    } else {
+        AddAllLayout {
+            short: false,
+            rect: [width - 140, 10, width - 10, 38],
+            show_counts: true,
+        }
+    }
+}
 pub struct Metrics {
     pub header: i32,
     pub step: i32,
@@ -95,6 +122,28 @@ mod tests {
         assert!(s.windows[1].1[0] > s.windows[0].1[0]);
         assert!(s.windows[1].1[1] > s.windows[0].1[1]);
         assert_eq!(m[0].frame, before);
+    }
+    #[test]
+    fn compact_action_replaces_counts_without_moving_the_first_preview() {
+        let header = metrics(Mode::Previews, 260).header;
+        for width in [91, 108, 160, 220, 239, 240, 320] {
+            let all = add_all_layout(Mode::Previews, width);
+            assert_eq!(metrics(Mode::Previews, width).header, header);
+            assert!(
+                all.rect[0] >= 0
+                    && all.rect[2] <= width
+                    && all.rect[1] >= 0
+                    && all.rect[3] <= header
+            );
+            assert!(all.rect[2] > all.rect[0]);
+            assert_eq!(all.show_counts, !all.short);
+            if all.short {
+                assert_eq!([all.rect[1], all.rect[3]], [44, 72]);
+            }
+        }
+        let rail = add_all_layout(Mode::Icons, 55);
+        assert_eq!([rail.rect[1], rail.rect[3]], [44, 72]);
+        assert!(rail.short && !rail.show_counts);
     }
     #[test]
     fn drag_thresholds_do_not_flicker_and_are_independent_of_display_scale() {

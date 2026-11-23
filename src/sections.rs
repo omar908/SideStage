@@ -9,9 +9,9 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::Gdi::{InvalidateRect, HFONT},
+    Graphics::Gdi::{InvalidateRect, MapWindowPoints, HFONT},
     System::LibraryLoader::GetModuleHandleW,
-    UI::{Controls::*, WindowsAndMessaging::*},
+    UI::{Controls::*, Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
 };
 pub struct Button {
     pub handle: HWND,
@@ -82,6 +82,15 @@ impl Button {
                 ..Default::default()
             };
             SendMessageW(tooltip, TTM_ADDTOOLW, 0, &info as *const _ as isize);
+            if id == SHOW_DESKTOP {
+                let rect_tool = TTTOOLINFOW {
+                    uFlags: TTF_SUBCLASS,
+                    uId: h as usize + 1,
+                    ..info
+                };
+                SendMessageW(tooltip, TTM_ADDTOOLW, 0, &rect_tool as *const _ as isize);
+                SendMessageW(tooltip, TTM_SETMAXTIPWIDTH, 0, 320);
+            }
         }
         Ok(Self {
             handle: h,
@@ -97,25 +106,74 @@ impl Button {
         let n = GetWindowTextW(self.handle, text.as_mut_ptr(), text.len() as i32);
         if String::from_utf16_lossy(&text[..n.max(0) as usize]) != label {
             SetWindowTextW(self.handle, wide(&label).as_ptr());
-            let text = wide(&label.replace("&&", "&"));
+            self.hint(&label.replace("&&", "&"));
+        }
+    }
+    pub unsafe fn hint(&self, hint: &str) {
+        let text = wide(hint);
+        if *self.tip_text.borrow() != text {
             if !self.tooltip.is_null() {
-                let info = TTTOOLINFOW {
-                    cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
-                    uFlags: TTF_IDISHWND | TTF_SUBCLASS,
-                    hwnd: self.owner,
-                    uId: self.handle as usize,
-                    lpszText: text.as_ptr() as _,
-                    ..Default::default()
-                };
-                SendMessageW(
-                    self.tooltip,
-                    TTM_UPDATETIPTEXTW,
-                    0,
-                    &info as *const _ as isize,
-                );
+                for id in [self.handle as usize, self.handle as usize + 1] {
+                    if id != self.handle as usize
+                        && GetDlgCtrlID(self.handle) != SHOW_DESKTOP as i32
+                    {
+                        continue;
+                    }
+                    let info = TTTOOLINFOW {
+                        cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
+                        hwnd: self.owner,
+                        uFlags: if id == self.handle as usize {
+                            TTF_IDISHWND | TTF_SUBCLASS
+                        } else {
+                            TTF_SUBCLASS
+                        },
+                        uId: id,
+                        lpszText: text.as_ptr() as _,
+                        ..Default::default()
+                    };
+                    SendMessageW(
+                        self.tooltip,
+                        TTM_UPDATETIPTEXTW,
+                        0,
+                        &info as *const _ as isize,
+                    );
+                }
             }
             *self.tip_text.borrow_mut() = text;
         }
+        self.refresh_disabled_hint();
+    }
+    unsafe fn refresh_disabled_hint(&self) {
+        if self.tooltip.is_null() || GetDlgCtrlID(self.handle) != SHOW_DESKTOP as i32 {
+            return;
+        }
+        // Disabled buttons do not receive mouse messages. A parent-relative tool
+        // supplies the same explanation over their visible rectangle instead.
+        let mut rect = RECT::default();
+        if IsWindowEnabled(self.handle) == 0
+            && GetWindowLongPtrW(self.handle, GWL_STYLE) as u32 & WS_VISIBLE != 0
+        {
+            GetWindowRect(self.handle, &mut rect);
+            MapWindowPoints(
+                null_mut(),
+                self.owner,
+                &mut rect as *mut RECT as *mut POINT,
+                2,
+            );
+        }
+        let info = TTTOOLINFOW {
+            cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
+            hwnd: self.owner,
+            uId: self.handle as usize + 1,
+            rect,
+            ..Default::default()
+        };
+        SendMessageW(
+            self.tooltip,
+            TTM_NEWTOOLRECTW,
+            0,
+            &info as *const _ as isize,
+        );
     }
     pub unsafe fn rail(&self, source: Option<(u64, HICON)>, count: usize, active: bool) {
         let token = source.map(|s| s.0).unwrap_or(0);
@@ -165,6 +223,7 @@ impl Button {
             MoveWindow(self.handle, a[0], a[1], a[2] - a[0], a[3] - a[1], 1);
         }
         ShowWindow(self.handle, if visible { SW_SHOWNA } else { SW_HIDE });
+        self.refresh_disabled_hint();
     }
     pub unsafe fn hide(&self) {
         ShowWindow(self.handle, SW_HIDE);
@@ -215,6 +274,88 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disabled_action_hint_is_registered_on_the_parent_and_cleared_on_enable() {
+        unsafe {
+            let owner = CreateWindowExW(
+                0,
+                windows_sys::core::w!("STATIC"),
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                300,
+                300,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!owner.is_null());
+            let button = Button::new(owner, SHOW_DESKTOP, "+ All", null_mut()).unwrap();
+            button.layout([6, 44, 90, 72], [0, 0, 300, 300]);
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button.handle, 0);
+            button.hint("Available when the sidebar is empty.");
+            let mut info = TTTOOLINFOW {
+                cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
+                hwnd: owner,
+                uId: button.handle as usize + 1,
+                ..Default::default()
+            };
+            assert_ne!(
+                SendMessageW(
+                    button.tooltip,
+                    TTM_GETTOOLINFOW,
+                    0,
+                    &mut info as *mut _ as isize
+                ),
+                0
+            );
+            assert_eq!(
+                [
+                    info.rect.left,
+                    info.rect.top,
+                    info.rect.right,
+                    info.rect.bottom
+                ],
+                [6, 44, 90, 72]
+            );
+            assert_eq!(info.uFlags & TTF_IDISHWND, 0);
+            assert_ne!(info.uFlags & TTF_SUBCLASS, 0);
+            let mut text = [0u16; 256];
+            info.lpszText = text.as_mut_ptr();
+            SendMessageW(
+                button.tooltip,
+                TTM_GETTEXTW,
+                text.len(),
+                &mut info as *mut _ as isize,
+            );
+            let len = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+            assert_eq!(
+                String::from_utf16_lossy(&text[..len]),
+                "Available when the sidebar is empty."
+            );
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button.handle, 1);
+            button.hint("Add all open windows.");
+            SendMessageW(
+                button.tooltip,
+                TTM_GETTOOLINFOW,
+                0,
+                &mut info as *mut _ as isize,
+            );
+            assert_eq!(
+                [
+                    info.rect.left,
+                    info.rect.top,
+                    info.rect.right,
+                    info.rect.bottom
+                ],
+                [0; 4]
+            );
+            drop(button);
+            DestroyWindow(owner);
+        }
+    }
     #[test]
     fn rail_keeps_the_same_native_action_caption_and_owns_its_icon() {
         unsafe {
