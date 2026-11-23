@@ -34,6 +34,8 @@ mod parking;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
+mod preferences;
+#[cfg(windows)]
 mod preview;
 #[cfg(windows)]
 mod recovery;

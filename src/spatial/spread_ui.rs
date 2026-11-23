@@ -135,14 +135,33 @@ impl State {
                     self.visuals.text(),
                 );
             }
+            if let Some(title) = grid.title_region(card, self.px(2), self.px(18)) {
+                paint.text(
+                    &entry.data.title,
+                    rect(title),
+                    DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX | DT_EDITCONTROL,
+                    self.visuals.text(),
+                );
+            }
+        }
+        RestoreDC(dc, saved);
+        if grid.more_above() {
             paint.text(
-                &entry.data.title,
-                rect(card.title),
-                DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX,
+                "↑ More above",
+                rect(grid.above),
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 self.visuals.text(),
             );
         }
-        RestoreDC(dc, saved);
+        if grid.more_below() {
+            paint.text(
+                "↓ More below",
+                rect(grid.below),
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                self.visuals.text(),
+            );
+        }
+
         opaque
     }
     pub(super) unsafe fn scroll_spread(&mut self, h: HWND, target: i32) {

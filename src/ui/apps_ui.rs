@@ -745,6 +745,10 @@ impl App {
             .ok_or("Scroll the app tile into view before opening its overview")?;
         if self.overview.is_none() {
             self.overview = Some(crate::spatial::Window::new(self.window)?);
+            self.overview
+                .as_ref()
+                .unwrap()
+                .set_list_visible(self.overview_list_visible);
         }
         self.overview
             .as_ref()

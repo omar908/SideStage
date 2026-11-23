@@ -24,6 +24,7 @@ use windows_sys::Win32::{
     },
 };
 pub const ACTION: u32 = WM_APP + 5;
+pub const PREFS_CHANGED: u32 = WM_APP + 9;
 pub const OPEN_APP: usize = 1;
 pub const OPEN_ONLY: usize = 2;
 pub const PARK_ONE: usize = 3;
@@ -214,6 +215,14 @@ impl Window {
         result.state.borrow_mut().dpi = 0;
         result.state.borrow_mut().layout(handle);
         Ok(result)
+    }
+    pub fn list_visible(&self) -> bool {
+        self.state.borrow().list_visible
+    }
+    pub unsafe fn set_list_visible(&self, value: bool) {
+        let mut s = self.state.borrow_mut();
+        s.list_visible = value;
+        s.layout(self.handle);
     }
     pub fn take_actions(&self) -> Vec<spatial_model::Request> {
         self.state
@@ -1103,6 +1112,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 LIST_TOGGLE => {
                     if (w >> 16) as u32 == BN_CLICKED {
                         s.list_visible = !s.list_visible;
+                        PostMessageW(s.owner, PREFS_CHANGED, 0, 0);
                         s.list_press = None;
                         let list = GetDlgItem(h, WINDOWS as i32);
                         if !s.list_visible && GetFocus() == list {

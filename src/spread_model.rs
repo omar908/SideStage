@@ -9,6 +9,8 @@ pub struct Card {
 pub struct Layout {
     pub detail: Rect,
     pub viewport: Rect,
+    pub above: Rect,
+    pub below: Rect,
     pub scrollbar: Rect,
     pub cards: Vec<Card>,
     pub columns: usize,
@@ -32,11 +34,19 @@ pub fn arrange(members: &[Member], canvas: Rect, scale: f64, offset: i32) -> Lay
         grid[1] = (split + gap / 2).min(canvas[3]);
     }
     let scrollbar = [(grid[2] - px(16.)).max(grid[0]), grid[1], grid[2], grid[3]];
-    let viewport = [
+    let hint_height = px(24.).min(((grid[3] - grid[1]).max(0) / 4).max(0));
+    let above = [
         grid[0],
         grid[1],
         (scrollbar[0] - px(4.)).max(grid[0]),
-        grid[3],
+        grid[1] + hint_height,
+    ];
+    let below = [grid[0], grid[3] - hint_height, above[2], grid[3]];
+    let viewport = [
+        grid[0],
+        above[3],
+        (scrollbar[0] - px(4.)).max(grid[0]),
+        below[1],
     ];
     let width = (viewport[2] - viewport[0]).max(1);
     let height = (viewport[3] - viewport[1]).max(0);
@@ -78,6 +88,8 @@ pub fn arrange(members: &[Member], canvas: Rect, scale: f64, offset: i32) -> Lay
     Layout {
         detail,
         viewport,
+        above,
+        below,
         scrollbar,
         cards,
         columns,
@@ -88,6 +100,18 @@ pub fn arrange(members: &[Member], canvas: Rect, scale: f64, offset: i32) -> Lay
     }
 }
 impl Layout {
+    pub fn title_region(&self, card: &Card, padding: i32, min_height: i32) -> Option<Rect> {
+        let mut r = spatial_model::intersection(card.title, self.viewport);
+        r[1] += padding;
+        r[3] -= padding;
+        (r[2] > r[0] && r[3] - r[1] >= min_height).then_some(r)
+    }
+    pub fn more_above(&self) -> bool {
+        self.offset > 0
+    }
+    pub fn more_below(&self) -> bool {
+        self.offset < self.max_scroll
+    }
     pub fn hit(&self, x: i32, y: i32) -> Option<u64> {
         if !spatial_model::contains(self.viewport, x, y) {
             return None;
@@ -140,6 +164,34 @@ mod tests {
                 ready: true,
             })
             .collect()
+    }
+    #[test]
+    fn partially_scrolled_titles_stay_inside_viewport_with_halo_room() {
+        for offset in [0, 1, 20, 100, 175, 240] {
+            let grid = arrange(&members(40), [0, 0, 880, 500], 1., offset);
+            for card in &grid.cards {
+                if let Some(r) = grid.title_region(card, 2, 18) {
+                    assert!(r[1] >= grid.viewport[1] + 2 && r[3] <= grid.viewport[3] - 2);
+                    assert!(r[1] >= grid.above[3] && r[3] <= grid.below[1]);
+                }
+            }
+        }
+    }
+    #[test]
+    fn overflow_cues_follow_scroll_limits_without_shifting_the_grid() {
+        let m = members(100);
+        let top = arrange(&m, [0, 0, 880, 500], 1., 0);
+        let middle = arrange(&m, [0, 0, 880, 500], 1., top.max_scroll / 2);
+        let bottom = arrange(&m, [0, 0, 880, 500], 1., top.max_scroll);
+        assert!(!top.more_above() && top.more_below());
+        assert!(middle.more_above() && middle.more_below());
+        assert!(bottom.more_above() && !bottom.more_below());
+        assert_eq!(top.viewport, middle.viewport);
+        assert_eq!(top.viewport, bottom.viewport);
+        assert_eq!(top.hit(top.above[0] + 5, top.above[1] + 5), None);
+        assert_eq!(bottom.hit(bottom.below[0] + 5, bottom.below[1] + 5), None);
+        let short = arrange(&members(1), [0, 0, 880, 500], 1., 0);
+        assert!(!short.more_above() && !short.more_below());
     }
     #[test]
     fn more_windows_scroll_instead_of_shrinking_cards() {

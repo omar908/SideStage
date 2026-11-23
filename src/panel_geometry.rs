@@ -1,12 +1,14 @@
 //! Shared docking-edge geometry and DPI-aware hover target policy.
 use crate::spatial_model::Rect;
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Side {
     #[default]
     Left,
     Right,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "logical_pixels", rename_all = "snake_case")]
 pub enum Target {
     VisiblePixel,
     #[default]
@@ -15,7 +17,8 @@ pub enum Target {
     Wide,
     Custom(f64),
 }
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Options {
     pub side: Side,
     pub target: Target,

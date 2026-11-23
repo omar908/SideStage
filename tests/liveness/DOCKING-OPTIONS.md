@@ -8,7 +8,7 @@ Status: accepted after manual testing of Left/Right docking, hover presets and s
 - Menu → Auto-hide hover target → Visible line only (exactly one physical pixel), Narrow (1.5 logical pixels, default), Standard (3), Wide (6), Custom (0.5–32 logical pixels).
 - Logical widths are converted once at the DPI boundary and rounded to at least one physical pixel. Visible line only stays exactly one physical pixel at every scaling level. The faint line stays one physical pixel with all presets.
 - Custom uses the existing native prompt with numeric validation. Invalid values keep the prompt open; Cancel keeps the previous target. Select Narrow to return to the default.
-- Settings apply for the current prototype run. Restart defaults to Left/Narrow. Auto-hide remains off by default and its delay is unchanged (650 ms).
+- Settings save automatically across restarts and executable folders. First-run defaults are Left/Narrow with auto-hide off; its delay is unchanged (650 ms).
 - Side/target changes preserve the preview/icon layout, working placements, enrollment state and source actions. An open flyout closes when options change. Auto-hide remains enabled if it was enabled.
 - Top docking is deferred; it needs a horizontal layout rather than a mirrored sidebar.
 

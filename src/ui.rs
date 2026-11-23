@@ -2,6 +2,7 @@ mod apps_ui;
 mod auto_hide_ui;
 mod group_actions;
 mod panel_menu;
+mod preferences_ui;
 use crate::controls::*;
 use crate::{
     platform::{self, wide, Candidate, Handle, Monitor},
@@ -57,6 +58,9 @@ struct App {
     app_mode: bool,
     sidebar_mode: crate::sidebar_layout::Mode,
     panel: crate::panel_geometry::Options,
+    preference_store: Option<crate::preferences::Store>,
+    preferred_monitor: Option<String>,
+    overview_list_visible: bool,
     preview_width: i32,
     resizing_sidebar: bool,
     auto_hide: crate::auto_hide::State,
@@ -224,6 +228,12 @@ impl App {
         self.refresh_monitors();
         self.refresh_windows();
         self.update_font();
+        SendMessageW(
+            self.control(BACKEND),
+            CB_SETCURSEL,
+            usize::from(self.backend == Backend::Wgc),
+            0,
+        );
         self.hotkey = RegisterHotKey(
             self.window,
             HOTKEY,
@@ -335,7 +345,12 @@ impl App {
                 wide(&format!("Place panel: {}", m.label)).as_ptr() as isize,
             );
         }
-        SendMessageW(self.control(MONITOR), CB_SETCURSEL, 0, 0);
+        let index = self
+            .preferred_monitor
+            .as_ref()
+            .and_then(|name| self.monitors.iter().position(|m| &m.label == name))
+            .unwrap_or(0);
+        SendMessageW(self.control(MONITOR), CB_SETCURSEL, index, 0);
     }
     unsafe fn move_to_monitor(&mut self) {
         let i = SendMessageW(self.control(MONITOR), CB_GETCURSEL, 0, 0) as usize;
@@ -897,6 +912,22 @@ impl App {
             Err(e) => e,
         };
         self.layout();
+        if matches!(
+            id,
+            SIDEBAR_AUTO_HIDE
+                | SIDEBAR_PREVIEWS
+                | SIDEBAR_ICONS
+                | DOCK_LEFT
+                | DOCK_RIGHT
+                | TARGET_PIXEL
+                | TARGET_NARROW
+                | TARGET_STANDARD
+                | TARGET_WIDE
+                | BACKEND
+                | MONITOR
+        ) {
+            self.save_preferences();
+        }
     }
     unsafe fn remove_card(&mut self, index: usize) -> Result<(), String> {
         if index >= self.previews.len() {
@@ -1899,6 +1930,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_EXITSIZEMOVE
             | crate::dock::MESSAGE
             | crate::minimize::MESSAGE
+            | crate::spatial::PREFS_CHANGED
             | crate::spatial::ACTION
     ) {
         return DefWindowProcW(h, msg, w, l);
@@ -2053,6 +2085,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             }
             0
         }
+        crate::spatial::PREFS_CHANGED => {
+            app.save_preferences();
+            0
+        }
         crate::spatial::ACTION => {
             let requests = app
                 .overview
@@ -2124,6 +2160,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 };
             }
             app.remember_preview_width();
+            app.save_preferences();
             if let Err(e) = app.place_dock() {
                 app.show_error(e);
             }
@@ -2369,6 +2406,14 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 }
 
 pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), String> {
+    let (preference_store, prefs, preferences_notice) = if benchmark {
+        (None, crate::preferences::Preferences::default(), None)
+    } else {
+        let (store, prefs, notice) =
+            crate::preferences::Store::open(path.with_file_name("preferences.json"));
+        (Some(store), prefs, notice)
+    };
+    let startup_auto_hide = prefs.auto_hide;
     let session = Session::new(path)?;
     let guard_handle = unsafe {
         OpenProcess(
@@ -2381,12 +2426,19 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         window: null_mut(),
         visuals: crate::appearance::Style::new(true),
         app_mode: true,
-        sidebar_mode: crate::sidebar_layout::Mode::Previews,
-        panel: crate::panel_geometry::Options::default(),
-        preview_width: crate::sidebar_layout::PREVIEW_WIDTH,
+        sidebar_mode: prefs.layout,
+        panel: prefs.docking,
+        preference_store,
+        preferred_monitor: prefs.monitor.clone(),
+        overview_list_visible: prefs.list_visible,
+        preview_width: prefs.preview_width,
         resizing_sidebar: false,
         auto_hide: crate::auto_hide::State::default(),
-        expanded_width: crate::sidebar_layout::PREVIEW_WIDTH,
+        expanded_width: if prefs.layout == crate::sidebar_layout::Mode::Icons {
+            crate::sidebar_layout::RAIL_WIDTH
+        } else {
+            prefs.preview_width
+        },
         auto_hide_button: None,
         menu_button: None,
         desktop_button: None,
@@ -2413,7 +2465,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         candidates: Vec::new(),
         monitors: Vec::new(),
         previews: Vec::new(),
-        backend: Backend::Dwm,
+        backend: prefs.backend,
         selected: 0,
         active: None,
         active_group: None,
@@ -2436,7 +2488,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         benchmark_sample: None,
         peak_memory: 0,
         metrics: "Measuring app + guard...".into(),
-        notice: "Minimize a window to add it here.".into(),
+        notice: preferences_notice.unwrap_or_else(|| "Minimize a window to add it here.".into()),
         hotkey: false,
         scale: 1.,
     }));
@@ -2479,6 +2531,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
             let mut state = app.borrow_mut();
             if let Err(e) = state.start_enrollment() {
                 state.show_error(e);
+            } else if startup_auto_hide {
+                state.set_auto_hide(true);
             }
         }
         if let Some(pid) = demo_pid {

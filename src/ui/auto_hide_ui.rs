@@ -27,6 +27,7 @@ impl App {
             }
             self.layout();
         }
+        self.save_preferences();
     }
 
     pub(super) unsafe fn set_auto_hide(&mut self, enabled: bool) {

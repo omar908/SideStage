@@ -1,6 +1,7 @@
 //! Pure sidebar layout and app-bounds fitting; source placement never changes.
 use crate::spatial_model::{self, Member, Rect, Scene};
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]
     Previews,
