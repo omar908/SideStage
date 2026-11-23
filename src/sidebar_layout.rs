@@ -12,7 +12,7 @@ pub const RAIL_WIDTH: i32 = 72;
 pub fn resized_mode(mode: Mode, width: i32) -> Mode {
     match mode {
         Mode::Previews if width <= 100 => Mode::Icons,
-        Mode::Icons if width >= 180 => Mode::Previews,
+        Mode::Icons if width >= 108 => Mode::Previews,
         _ => mode,
     }
 }
@@ -101,8 +101,8 @@ mod tests {
         for scale in [1., 1.5, 2.25, 3.] {
             let dip = |width: f64| ((width * scale) / scale).round() as i32;
             assert_eq!(resized_mode(Mode::Previews, dip(100.)), Mode::Icons);
-            assert_eq!(resized_mode(Mode::Icons, dip(120.)), Mode::Icons);
-            assert_eq!(resized_mode(Mode::Icons, dip(180.)), Mode::Previews);
+            assert_eq!(resized_mode(Mode::Icons, dip(104.)), Mode::Icons);
+            assert_eq!(resized_mode(Mode::Icons, dip(108.)), Mode::Previews);
             assert_eq!(resized_mode(Mode::Previews, dip(120.)), Mode::Previews);
         }
     }

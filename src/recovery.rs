@@ -289,7 +289,7 @@ impl Session {
         // still uses its untouched original show state from the journal.
         crate::model::before_minimize(&mut saved);
         self.pulse();
-        platform::reveal(&saved)?;
+        platform::reveal_for_activation(&saved)?;
         Ok(())
     }
     pub fn focus(&mut self, target: u64) -> Result<(), String> {
@@ -297,6 +297,7 @@ impl Session {
             return Err("Recovery guard unavailable".into());
         }
         self.managed(target)?;
+        platform::refresh_maximized(platform::hwnd(target))?;
         unsafe {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
             let h = platform::hwnd(target);

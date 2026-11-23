@@ -6,7 +6,7 @@ Status: implemented, automated checks completed; manual acceptance pending.
 
 - Menu → Layout → Preview tiles (default): 260 DIP initially, The right edge can shrink to the 72-DIP rail width. Rows grow with available width, with a bounded height. Previews fit the union of that app's window bounds, preserving aspect, relative placement, overlap and topmost hit order. The flyout retains the full desktop map.
 - Menu → Layout → Icon rail: 72 DIP at rest with app icons, window counts, an active outline and name/status tooltips. Click opens the app; right-click opens the existing flyout. These are the same native app buttons and actions used by Preview tiles, with captions retained for accessibility. Enter/Space keep native button behavior.
-- Dragging the right edge to 100 DIP or less collapses previews into the rail, which snaps to 72 DIP on release. Widening the rail to 180 DIP returns to previews. The gap between thresholds prevents flicker. Both thresholds use logical units at the current display scale. Add all windows stays in Menu when a preview layout is too narrow for its toolbar button.
+- Dragging the right edge to 100 DIP or less collapses previews into the rail, which snaps to 72 DIP on release. Widening the rail to 108 DIP returns to previews. The gap between thresholds prevents flicker. Both thresholds use logical units at the current display scale. Add all windows stays in Menu when a preview layout is too narrow for its toolbar button.
 - Switching layouts dismisses the flyout, resets scrolling and preserves managed windows. Returning to previews restores the prior width. Choice is in memory for this run.
 - Add all windows remains available in Menu in both layouts, with the existing empty-sidebar and rapid-click safeguards. The separate toolbar action is hidden in the rail.
 - Transparent labels use a thin contrasting text halo; preview/flyout frames use light and dark inner rings beside the normal/selected border. Windows contrast themes retain their palette. Source images and small icon badges remain opaque.
@@ -21,7 +21,8 @@ Status: implemented, automated checks completed; manual acceptance pending.
 4. Switch to Icon rail. Check narrow reserved work area, icons/counts, hover names, active state, click-to-open-app and right-click flyout. Check list/Open only/Open app actions and Escape/click-outside dismissal.
 5. Switch back. Prior preview width returns, previews remain clickable, and source placement/size is unchanged by switching modes. Repeat while an app is active, with a flyout open, and with no managed windows.
 6. In the empty rail use Menu → Add all windows; repeat clicks remain guarded. Test native keyboard button activation and scrolling with more apps than fit.
-7. Remove a source, close its final window, pause/resume, Restore all/stop and exit normally. Latest source layouts should remain preserved.
+7. Maximize an app, switch to another app so the maximized one is parked, resize the sidebar (including rail transitions), and return using the app header and Open only. Its maximized bounds should follow the current work area without toggling maximize manually. Also leave the maximized managed window shown, focus an unmanaged app, resize, then return through the sidebar. Check both widening and narrowing; restoring down should retain its normal rectangle.
+8. Remove a source, close its final window, pause/resume, Restore all/stop and exit normally. Latest source layouts should remain preserved.
 
 ## Automated coverage
 
