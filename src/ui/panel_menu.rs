@@ -7,6 +7,7 @@ pub(super) unsafe fn show(
     mode: crate::sidebar_layout::Mode,
     auto_hide: bool,
     panel: crate::panel_geometry::Options,
+    hover_peek: bool,
 ) {
     use crate::dialogs::Item;
     let items = vec![
@@ -21,6 +22,7 @@ pub(super) unsafe fn show(
             false,
         ),
         Item::Action(SIDEBAR_AUTO_HIDE as u32, "Auto-hide".into(), auto_hide),
+        Item::Action(HOVER_PEEK as u32, "Hover peek".into(), hover_peek),
         Item::Submenu(
             "Docking side".into(),
             vec![

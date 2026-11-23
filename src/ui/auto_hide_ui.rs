@@ -10,6 +10,7 @@ impl App {
         }
     }
     pub(super) unsafe fn set_panel_options(&mut self, options: crate::panel_geometry::Options) {
+        self.cancel_peek();
         if let Some(w) = &self.overview {
             w.hide();
         }
@@ -55,6 +56,7 @@ impl App {
     pub(super) unsafe fn apply_panel_visibility(&mut self) {
         let style = GetWindowLongPtrW(self.window, GWL_STYLE) as u32;
         if self.auto_hide.hidden {
+            self.cancel_peek();
             SetPropW(
                 self.window,
                 windows_sys::core::w!("StageManager.AutoHidden"),
@@ -134,6 +136,7 @@ impl App {
         let held = self.resizing_sidebar
             || !GetPropW(self.window, windows_sys::core::w!("StageManager.MenuOpen")).is_null()
             || self.overview.as_ref().is_some_and(|w| w.visible())
+            || self.peek.as_ref().is_some_and(|w| w.visible())
             || capture == self.window
             || (!capture.is_null() && IsChild(self.window, capture) != 0);
         if self

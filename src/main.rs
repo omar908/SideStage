@@ -32,6 +32,9 @@ mod model;
 mod panel_geometry;
 mod parking;
 #[cfg(windows)]
+mod peek;
+mod peek_model;
+#[cfg(windows)]
 mod platform;
 #[cfg(windows)]
 mod preferences;

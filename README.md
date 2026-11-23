@@ -30,7 +30,7 @@ The prototype uses documented [DWM alpha compositing](https://learn.microsoft.co
 
 See [sidebar layout modes](tests/liveness/SIDEBAR-LAYOUT-MODES.md) for the new layout/readability manual checklist.
 
-Spread windows now provides a scrollable, titled grid and a large selected-window preview. Hover/keyboard selection is passive; clicking a card or the detail preview keeps Open only. The detail renderer is reusable for a future hover peek, which is not enabled here. See [Spread browsing and manual checks](tests/liveness/SPREAD-BROWSING.md).
+Spread windows now provides a scrollable, titled grid and a large selected-window preview. Hover/keyboard selection is passive; clicking a card or the detail preview keeps Open only. The same detail renderer is reused by passive sidebar hover peek. See [Spread browsing and manual checks](tests/liveness/SPREAD-BROWSING.md).
 
 The sidebar starts empty, docked to the left edge above normal windows. It
 reserves work area so maximized apps fit beside it. **Minimize a window** to
@@ -96,9 +96,13 @@ For recognizable, changing source windows, run this in another terminal:
 It creates four independent test windows with counters/progress bars. Refresh
 the panel's source list and add these windows. Close them when finished.
 
+## Hover peek
+
+Hover an individual sidebar window preview for about 500 ms to inspect a larger, non-activating preview. Moving into it keeps it open; leaving has a short dismissal grace period. Escape dismisses; clicking opens only that window. App headers and icon rail icons do not open a peek or full flyout on hover. Use **Menu → Hover peek** to disable/enable it; the choice is saved. See [hover peek and manual checks](tests/liveness/HOVER-PEEK.md).
+
 ## Saved preferences
 
-The last preview width, preview/icon layout, docking side, auto-hide setting, hover target, selected monitor, preview backend and flyout list visibility are stored in %LOCALAPPDATA%\StageManagerPrototype\preferences.json. Changes save automatically; the file is independent of executable folders and recovery.json. Older builds did not save these choices, so set them once in this build. Width is stored in logical units and fitted to the available monitor; a missing monitor falls back to an available one. Spread still opens through its existing button rather than changing the default spatial overview. See [preference checks](tests/liveness/PREFERENCES.md).
+The last preview width, preview/icon layout, docking side, auto-hide setting, hover target, hover peek setting, selected monitor, preview backend and flyout list visibility are stored in %LOCALAPPDATA%\StageManagerPrototype\preferences.json. Changes save automatically; the file is independent of executable folders and recovery.json. Older builds did not save these choices, so set them once in this build. Width is stored in logical units and fitted to the available monitor; a missing monitor falls back to an available one. Spread still opens through its existing button rather than changing the default spatial overview. See [preference checks](tests/liveness/PREFERENCES.md).
 
 ## Finding and stopping the shell panel
 

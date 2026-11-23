@@ -16,6 +16,7 @@ impl App {
             layout: self.sidebar_mode,
             docking: self.panel,
             auto_hide: self.auto_hide.enabled,
+            hover_peek: self.hover_peek,
             backend: self.backend,
             monitor,
             list_visible: self
