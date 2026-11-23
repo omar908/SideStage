@@ -979,7 +979,7 @@ impl App {
         GetWindowRect(self.window, &mut r);
         let edge = self.panel.target.pixels(self.scale);
         let width = if self.auto_hide.hidden {
-            edge
+            1
         } else if self.auto_hide.enabled && !self.resizing_sidebar {
             self.px(self.expanded_width)
         } else {
@@ -1828,7 +1828,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
             let limits = &mut *(l as *mut MINMAXINFO);
             limits.ptMinTrackSize.x = if panel_hidden(h) {
-                (GetPropW(h, crate::panel_geometry::TARGET_PROPERTY) as usize).max(1) as i32
+                1
             } else {
                 (crate::sidebar_layout::RAIL_WIDTH as f64 * dpi).round() as i32
             }

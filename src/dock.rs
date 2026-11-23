@@ -30,6 +30,17 @@ impl Dock {
             last_side: None,
         })
     }
+    /// Actual Shell reservation, independent of the painted hidden window.
+    pub fn hover_bounds(&self) -> Option<crate::spatial_model::Rect> {
+        self.last_side.map(|_| {
+            [
+                self.last.left,
+                self.last.top,
+                self.last.right,
+                self.last.bottom,
+            ]
+        })
+    }
     pub unsafe fn place(
         &mut self,
         monitor: HMONITOR,
@@ -142,7 +153,12 @@ impl Drop for Dock {
 
 fn panel_widths(width: i32, reserved: Option<i32>, monitor_width: i32) -> (i32, i32) {
     let displayed = width.clamp(1, (monitor_width / 2).max(1));
-    (displayed, reserved.unwrap_or(displayed).clamp(1, displayed))
+    (
+        displayed,
+        reserved
+            .unwrap_or(displayed)
+            .clamp(1, (monitor_width / 2).max(1)),
+    )
 }
 
 /// Shell panel: no caption/taskbar entry, but retain an invisible resize frame.
@@ -166,7 +182,7 @@ mod shell_tests {
                 panel_widths(expanded, Some(edge), monitor),
                 (expanded, edge)
             );
-            assert_eq!(panel_widths(edge, Some(edge), monitor), (edge, edge));
+            assert_eq!(panel_widths(1, Some(edge), monitor), (1, edge));
         }
         assert_eq!(panel_widths(9000, Some(3), 800), (400, 3));
     }

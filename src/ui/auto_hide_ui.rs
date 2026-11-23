@@ -8,11 +8,6 @@ impl App {
         } else {
             RemovePropW(self.window, SIDE_PROPERTY);
         }
-        SetPropW(
-            self.window,
-            TARGET_PROPERTY,
-            self.panel.target.pixels(self.scale) as usize as HANDLE,
-        );
     }
     pub(super) unsafe fn set_panel_options(&mut self, options: crate::panel_geometry::Options) {
         if let Some(w) = &self.overview {
@@ -64,7 +59,11 @@ impl App {
                 windows_sys::core::w!("StageManager.AutoHidden"),
                 1usize as HANDLE,
             );
-            SetWindowLongPtrW(self.window, GWL_STYLE, (style & !WS_VSCROLL) as isize);
+            SetWindowLongPtrW(
+                self.window,
+                GWL_STYLE,
+                (style & !(WS_VSCROLL | WS_THICKFRAME)) as isize,
+            );
             if let Some(w) = &self.overview {
                 w.hide();
             }
@@ -74,12 +73,16 @@ impl App {
                 self.window,
                 windows_sys::core::w!("StageManager.AutoHidden"),
             );
-            SetWindowLongPtrW(self.window, GWL_STYLE, (style | WS_VSCROLL) as isize);
+            SetWindowLongPtrW(
+                self.window,
+                GWL_STYLE,
+                (style | WS_VSCROLL | WS_THICKFRAME) as isize,
+            );
         }
         let mut r = RECT::default();
         GetWindowRect(self.window, &mut r);
         let width = if self.auto_hide.hidden {
-            self.panel.target.pixels(self.scale)
+            1
         } else {
             self.px(self.expanded_width)
         };
@@ -117,7 +120,15 @@ impl App {
         if GetWindowRect(self.window, &mut r) == 0 || GetCursorPos(&mut p) == 0 {
             return;
         }
-        let inside = p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+        let bounds = if self.auto_hide.hidden {
+            self.dock
+                .as_ref()
+                .and_then(|dock| dock.hover_bounds())
+                .unwrap_or([r.left, r.top, r.right, r.bottom])
+        } else {
+            [r.left, r.top, r.right, r.bottom]
+        };
+        let inside = crate::spatial_model::contains(bounds, p.x, p.y);
         let capture = GetCapture();
         let held = self.resizing_sidebar
             || !GetPropW(self.window, windows_sys::core::w!("StageManager.MenuOpen")).is_null()

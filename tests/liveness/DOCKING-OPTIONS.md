@@ -14,7 +14,7 @@ Status: implemented; manual acceptance pending.
 
 ## Shared implementation
 
-The pure panel_geometry module owns Side, target presets, validation, strip/overlay geometry, resize hit regions and icon mirroring. Native properties publish the selected side and physical target width for reentrant Windows sizing/painting callbacks without borrowing App. Dock owns only appbar reservation/placement. The existing auto-hide policy handles timing on either side, and the existing flyout placement already chooses the available side. The options menu is extracted from the root window procedure; custom input reuses the native prompt with a validation callback and no modal App borrow. Stage actions and recovery remain shared.
+The pure panel_geometry module owns Side, target presets, validation, strip/overlay geometry, resize hit regions and icon mirroring. A native property publishes the selected side for reentrant Windows sizing/painting callbacks without borrowing App. The hidden window is always one physical pixel wide, without a resize frame; the Shell reservation separately defines the hover bounds. The existing visibility timer checks those bounds instead of relying on the painted window footprint. Dock owns only appbar reservation/placement. The existing auto-hide policy handles timing on either side, and the existing flyout placement already chooses the available side. The options menu is extracted from the root window procedure; custom input reuses the native prompt with a validation callback and no modal App borrow. Stage actions and recovery remain shared.
 
 ## Manual checklist
 
@@ -22,7 +22,7 @@ The pure panel_geometry module owns Side, target presets, validation, strip/over
 2. Switch Right in both preview and icon modes, then back Left. Resize from the inward-facing edge, including switching between previews and rail. App/window actions and scrolling should behave the same.
 3. Open the flyout near the top/bottom on either side; it should open into the desktop, remain inside the monitor work area and dismiss normally. Test individual-window and app actions.
 4. Enable auto-hide on each side. Check the arrow mirrors and indicates the click action, and that the faint line appears at the outside monitor edge. Leaving/revealing must not change source focus or repeatedly resize maximized windows.
-5. Try every hover preset at 100% and 225% scaling if available. Visible line only must require the outermost physical pixel; Narrow/Standard/Wide should grow with scaling. Changing the preset must not turn auto-hide on or off.
+5. Try every hover preset at 100% and 225% scaling if available. Visible line only must require the outermost physical pixel; Narrow/Standard/Wide should grow with scaling on both sides. Approach slowly from the desktop and pause within each target: wider presets must reveal before the pointer reaches the faint line. The line must remain identical in width, opacity and position with every preset. Changing the preset must not turn auto-hide on or off.
 6. Enter custom 0.5, 2.5 and 32. Check the menu reports the value. Try blank, text, negative, NaN and values above 32: validation should keep the dialog open. Cancel, then verify the previous setting remains selected. The panel must stay open throughout the prompt.
 7. Switch sides with auto-hide enabled, reopen, and disable it. The normal panel width should return on the selected side. Check Ctrl+Alt+F11 and Restore all/stop.
 8. Maximize a managed app, park it, change docking side/width, and activate it. Its maximized bounds should match the current work area; restoring down should retain its normal size.
@@ -30,4 +30,4 @@ The pure panel_geometry module owns Side, target presets, validation, strip/over
 
 ## Automated checks
 
-Pure tests cover Left/Narrow defaults; fixed physical versus scaled logical targets; valid/invalid custom values; strip and overlay anchoring on negative and positive monitor origins; inward resize hit regions; icon mirroring; and right-docked flyouts with regular/auto-hide work areas. Existing rendering, action, recovery and auto-hide timing tests remain enabled.
+Pure tests cover Left/Narrow defaults; fixed physical versus scaled logical targets; valid/invalid custom values; strip and overlay anchoring on negative and positive monitor origins; preset hover detection independently of the fixed one-pixel hidden window; inward resize hit regions; icon mirroring; and right-docked flyouts with regular/auto-hide work areas. Existing rendering, action, recovery and auto-hide timing tests remain enabled.

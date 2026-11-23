@@ -76,9 +76,6 @@ impl Target {
 pub const SIDE_PROPERTY: windows_sys::core::PCWSTR =
     windows_sys::core::w!("StageManager.RightDock");
 #[cfg(windows)]
-pub const TARGET_PROPERTY: windows_sys::core::PCWSTR =
-    windows_sys::core::w!("StageManager.HoverPixels");
-#[cfg(windows)]
 impl Side {
     pub unsafe fn from_window(h: windows_sys::Win32::Foundation::HWND) -> Self {
         if windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(h, SIDE_PROPERTY).is_null() {
@@ -136,6 +133,45 @@ mod tests {
                     }
                     let line = side.strip(hidden, 1);
                     assert_eq!(line[2] - line[0], 1);
+                }
+            }
+        }
+    }
+    #[test]
+    fn every_preset_reveals_from_the_full_strip_with_a_fixed_one_pixel_hint_on_both_sides() {
+        use crate::{auto_hide::State, spatial_model::contains};
+        for world in [[0, 0, 1920, 1080], [-2560, -200, 0, 1400]] {
+            for side in [Side::Left, Side::Right] {
+                for scale in [1., 2.25] {
+                    for target in [
+                        Target::VisiblePixel,
+                        Target::Narrow,
+                        Target::Standard,
+                        Target::Wide,
+                        Target::Custom(12.),
+                    ] {
+                        let reservation = side.strip(world, target.pixels(scale));
+                        let visible = side.strip(reservation, 1);
+                        assert_eq!(visible[2] - visible[0], 1);
+                        assert_eq!(reservation[2] - reservation[0], target.pixels(scale));
+                        // Approach from the desktop: the target's inner edge must
+                        // reveal even when it lies beyond the painted HWND.
+                        let x = if side == Side::Left {
+                            reservation[2] - 1
+                        } else {
+                            reservation[0]
+                        };
+                        let mut state = State::default();
+                        state.set_enabled(true);
+                        state.hidden = true;
+                        assert_eq!(
+                            state.update(100, contains(reservation, x, 20), false),
+                            Some(false)
+                        );
+                        if target.pixels(scale) > 1 {
+                            assert!(!contains(visible, x, 20));
+                        }
+                    }
                 }
             }
         }
