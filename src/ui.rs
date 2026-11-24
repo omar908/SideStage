@@ -2,6 +2,7 @@ mod apps_ui;
 mod auto_hide_ui;
 mod background_ui;
 mod custom_ui;
+mod dock_ui;
 mod group_actions;
 mod group_flow;
 mod membership_ui;
@@ -87,6 +88,8 @@ struct App {
     active_app: Option<String>,
     overview: Option<crate::spatial::Window>,
     dock: Option<crate::dock::Dock>,
+    dock_check: Instant,
+    fullscreen_app: bool,
     watch: Option<crate::minimize::Watch>,
     auto_enroll: bool,
     desktop_gate: crate::desktop::Gate,
@@ -817,6 +820,7 @@ impl App {
                 self.set_panel_options(options);
                 Ok(())
             }
+            REPAIR_DOCK => self.repair_dock(),
             BACKGROUND_DEFAULT => {
                 self.background = None;
                 self.visuals.set_sidebar_background(None);
@@ -1582,6 +1586,7 @@ impl App {
             self.notice =
                 "Recovery guard stopped/intervened. Restart before more experiments.".into();
         }
+        self.check_dock();
         self.previews.retain(|p| {
             if self.benchmark.is_some() {
                 IsWindow(platform::hwnd(p.source.handle)) != 0
@@ -1971,6 +1976,22 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
         return DefWindowProcW(h, msg, w, l);
     }
+    let shell_message = crate::dock::shell_restarted_message();
+    if shell_message != 0 && msg == shell_message {
+        let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
+        if !ptr.is_null() {
+            if let Ok(mut app) = (*ptr).try_borrow_mut() {
+                if app.dock.is_some() {
+                    if let Err(e) = app.repair_dock() {
+                        app.notice = e;
+                    }
+                }
+            } else {
+                PostMessageW(h, msg, w, l);
+            }
+        }
+        return 0;
+    }
     if msg == WM_ACTIVATE || msg == WM_WINDOWPOSCHANGED {
         let mut data = windows_sys::Win32::UI::Shell::APPBARDATA {
             cbSize: std::mem::size_of::<windows_sys::Win32::UI::Shell::APPBARDATA>() as u32,
@@ -2165,6 +2186,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 }
             }
             if w == windows_sys::Win32::UI::Shell::ABN_FULLSCREENAPP as usize {
+                app.fullscreen_app = l != 0;
                 SetWindowPos(
                     h,
                     if l != 0 { HWND_NOTOPMOST } else { HWND_TOPMOST },
@@ -2589,6 +2611,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         active_app: None,
         overview: None,
         dock: None,
+        dock_check: Instant::now(),
+        fullscreen_app: false,
         watch: None,
         auto_enroll: false,
         desktop_gate: crate::desktop::Gate::default(),

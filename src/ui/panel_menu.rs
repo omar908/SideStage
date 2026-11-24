@@ -142,6 +142,7 @@ pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
         } else {
             Item::Disabled("Add all windows".into())
         },
+        Item::Action(REPAIR_DOCK as u32, "Repair sidebar docking".into(), false),
         Item::Action(DIAGNOSTICS as u32, "Diagnostics…".into(), false),
         Item::Separator,
         Item::Action(
