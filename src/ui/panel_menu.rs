@@ -55,6 +55,7 @@ pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
         ),
         Item::Action(SIDEBAR_AUTO_HIDE as u32, "Auto-hide".into(), auto_hide),
         Item::Action(HOVER_PEEK as u32, "Hover peek".into(), hover_peek),
+        Item::Action(CUSTOM_GROUPS as u32, "Custom groups…".into(), false),
         Item::Submenu(
             "Panel background".into(),
             vec![

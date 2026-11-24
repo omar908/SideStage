@@ -13,6 +13,7 @@ mod cards;
 mod color_picker;
 #[cfg(windows)]
 mod controls;
+mod custom_groups;
 #[cfg(windows)]
 mod demo;
 #[cfg(windows)]

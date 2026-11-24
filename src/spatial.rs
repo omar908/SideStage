@@ -29,6 +29,11 @@ pub const OPEN_APP: usize = 1;
 pub const OPEN_ONLY: usize = 2;
 pub const PARK_ONE: usize = 3;
 pub const REMOVE_ONE: usize = 4;
+pub const REMOVE_FROM_GROUP: usize = 5;
+pub const ADD_TO_GROUP: usize = 6;
+pub const CLOSE_ONE: usize = 7;
+pub const MANAGE_GROUP: u32 = WM_APP + 22;
+pub const ADD_GROUP_WINDOW: u32 = WM_APP + 23;
 const SPREAD: usize = 301;
 const OPEN: usize = 302;
 const ONLY: usize = 303;
@@ -578,6 +583,15 @@ impl State {
                 wide("Open only this window").as_ptr(),
             );
         }
+        SetWindowTextW(
+            GetDlgItem(h, OPEN as i32),
+            wide(if crate::custom_groups::id(&self.key).is_some() {
+                "Open group"
+            } else {
+                "Open app"
+            })
+            .as_ptr(),
+        );
         MoveWindow(
             GetDlgItem(h, STATUS as i32),
             self.px(10),
@@ -851,6 +865,12 @@ unsafe fn hide(h: HWND, state: &RefCell<State>) {
     ShowWindow(h, SW_HIDE);
 }
 unsafe fn send(h: HWND, state: &RefCell<State>, action: usize, handle: u64, token: u64) {
+    if action == ADD_TO_GROUP {
+        let owner = state.borrow().owner;
+        hide(h, state);
+        PostMessageW(owner, ADD_GROUP_WINDOW, handle as usize, token as isize);
+        return;
+    }
     let owner = {
         let mut s = state.borrow_mut();
         if s.actions.len() >= 32 {
@@ -985,7 +1005,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             }
         };
         if let Some((handle, token)) = target {
-            let items = vec![
+            let custom = crate::custom_groups::id(&(*ptr).borrow().key).is_some();
+            let mut items = vec![
                 crate::dialogs::Item::Action(
                     OPEN_ONLY as u32,
                     "Open only this window".into(),
@@ -995,10 +1016,37 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 crate::dialogs::Item::Separator,
                 crate::dialogs::Item::Action(
                     REMOVE_ONE as u32,
-                    "Remove from sidebar".into(),
+                    "Stop managing (restore window)".into(),
                     false,
                 ),
             ];
+            items.insert(
+                2,
+                crate::dialogs::Item::Action(
+                    ADD_TO_GROUP as u32,
+                    "Add to custom group…".into(),
+                    false,
+                ),
+            );
+            items.push(crate::dialogs::Item::Separator);
+            items.push(crate::dialogs::Item::Action(
+                CLOSE_ONE as u32,
+                "Close window".into(),
+                false,
+            ));
+            if token == 0 {
+                items.clear();
+            }
+            if custom {
+                items.insert(
+                    if token == 0 { 0 } else { 3 },
+                    crate::dialogs::Item::Action(
+                        REMOVE_FROM_GROUP as u32,
+                        "Remove from this group (keep managed)".into(),
+                        false,
+                    ),
+                );
+            }
             if let Ok(mut s) = (*ptr).try_borrow_mut() {
                 s.menu_open = true;
             }
@@ -1014,6 +1062,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let foreground = GetForegroundWindow();
             if foreground != h && IsChild(h, foreground) == 0 {
                 hide(h, &*ptr);
+            }
+        } else {
+            let s = (*ptr).borrow();
+            if let Some(id) = crate::custom_groups::id(&s.key) {
+                PostMessageW(s.owner, MANAGE_GROUP, id as usize, 0);
             }
         }
         return 0;

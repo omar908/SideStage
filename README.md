@@ -50,8 +50,7 @@ until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
   currently visible windows alone and other parked members parked. It stays part
   of the app tile; this is not permanent detachment. Hover to select then use the
   button, or right-click a window preview for the same action.
-- **Right-click a window preview:** also Park this window or Remove from sidebar.
-  Remove restores/unmanages that source without closing the app.
+- **Right-click a window preview:** Park this window, Add to custom group, Stop managing (restore window), or Close window. Stop managing removes all custom memberships; it does not close the application.
 
 Minimize remains per-window. Tile labels distinguish partially shown apps. The
 small **Menu** contains **Pause/Resume**, **Restore all and stop**, **Diagnostics**, and **Restore all and exit**. Right-click blank sidebar space for the same menu. Pause
@@ -63,9 +62,7 @@ overview hides it and releases its preview renderers without stopping management
 
 Manual Add and park, Refresh windows, backend/placement experiments, metrics, and
 monitor selection are now in **Diagnostics**. Both sidebar and overview use the
-selected backend; WGC remains experimental. Custom-group and layout-comparison
-code is retained as proof of concept, but those controls are hidden in this
-app-only iteration. The earlier view-only app sections are superseded by explicit
+selected backend; WGC remains experimental. Custom groups are an optional layer above automatic app grouping; the earlier layout-comparison controls remain hidden. The earlier view-only app sections are superseded by explicit
 click-to-restore-app behavior.
 
 The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Hover a name to highlight it and bring its matching preview forward inside the flyout without activating the real window or taking keyboard focus. Click confirms opening only that window, matching a preview click. Arrow keys select/highlight without activation; Enter opens only the selected window. **Hide list / Show list** replaces the redundant Close button; Escape and click-outside still dismiss. Hiding the list expands the preview into its space, and this choice is saved across runs. The selected window title appears below the overview. The scrollable list is retained for fully overlapping or similar-looking windows; its rows use explicit alpha-correct text rendering on the translucent flyout. Right-click list rows for the same per-window actions as previews.
@@ -95,6 +92,20 @@ For recognizable, changing source windows, run this in another terminal:
 
 It creates four independent test windows with counters/progress bars. Refresh
 the panel's source list and add these windows. Close them when finished.
+
+## Custom groups with saved layouts
+
+Use **Menu → Custom groups → Create group from visible windows…** to review the visible windows on the sidebar’s monitor, name the group, and capture their arrangement without moving them. You can also create a group from already managed windows. Groups appear above app tiles; minimizing continues to enroll into app grouping automatically.
+
+A window can belong to several groups, each with an independent saved layout. Click a group header or empty tile space to restore the group’s available windows at that layout. Click an individual group preview to open only that member. Right-click for the same spatial overview, window list, and Spread browsing used by app tiles.
+
+Use **Menu → Custom groups → [group name]** (or right-click empty space in its flyout) for Open group, Park group, Save current layout, Add managed windows, Rename, and Delete. Adding a member already in a group leaves its saved layout unchanged. Save current layout updates only currently shown, valid members; parked or unavailable members keep their saved placement.
+
+In the flyout, right-click a window to **Remove from this group (keep managed)**, **Add to custom group**, **Stop managing (restore window)**, or explicitly **Close window**. Deleting a group keeps its windows managed in their app tiles. Stopping management removes the window from every group; minimizing it again enrolls it normally into its app tile.
+
+Names, membership, and layouts persist in preferences. Existing windows can reconnect after restarting Stage Manager using a window-lifetime marker plus process identity; closed/replaced windows are shown as unavailable and are never relaunched or substituted. A fully off-screen saved placement is moved to an available monitor when restored. Crash/watchdog recovery still uses the original recovery journal.
+
+See [custom group manual checks](tests/liveness/CUSTOM-GROUPS.md).
 
 ## Hover peek
 

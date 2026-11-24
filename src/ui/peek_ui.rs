@@ -98,7 +98,14 @@ impl App {
                         .iter()
                         .position(|p| p.source.handle == key.0)
                         .unwrap();
-                    let tile = self.tile_for_preview(index);
+                    let mut at = p;
+                    ScreenToClient(self.window, &mut at);
+                    let tile = self
+                        .tiles
+                        .iter()
+                        .find(|tile| crate::spatial_model::contains(tile.area, at.x, at.y))
+                        .map(|tile| tile.area)
+                        .unwrap_or_else(|| self.tile_for_preview(index));
                     let v = self.viewport();
                     let mut origin = POINT::default();
                     ClientToScreen(self.window, &mut origin);

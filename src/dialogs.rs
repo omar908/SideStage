@@ -178,6 +178,12 @@ pub unsafe fn prompt(
 ) -> Result<Option<Answer>, String> {
     text_prompt(owner, title, initial, items, "Group name", None, None)
 }
+pub struct PromptLabels<'a> {
+    pub field: &'a str,
+    pub hint: Option<&'a str>,
+    pub confirm: &'a str,
+    pub readonly: bool,
+}
 /// Reuse the native prompt with a field-specific hint and validation policy.
 pub unsafe fn text_prompt(
     owner: HWND,
@@ -188,6 +194,38 @@ pub unsafe fn text_prompt(
     hint: Option<&str>,
     validate: Option<Validator>,
 ) -> Result<Option<Answer>, String> {
+    labelled_prompt(
+        owner,
+        title,
+        initial,
+        items,
+        PromptLabels {
+            field,
+            hint,
+            confirm: if items.is_some() {
+                "Create group"
+            } else {
+                "Save"
+            },
+            readonly: false,
+        },
+        validate,
+    )
+}
+pub unsafe fn labelled_prompt(
+    owner: HWND,
+    title: &str,
+    initial: &str,
+    items: Option<&[String]>,
+    labels: PromptLabels<'_>,
+    validate: Option<Validator>,
+) -> Result<Option<Answer>, String> {
+    let PromptLabels {
+        field,
+        hint,
+        confirm,
+        readonly,
+    } = labels;
     let instance = GetModuleHandleW(null());
     let class = wide("StageManagerPrototype.GroupPrompt");
     let wc = WNDCLASSW {
@@ -269,7 +307,10 @@ pub unsafe fn text_prompt(
             11,
             "EDIT",
             initial,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
+            WS_TABSTOP
+                | WS_BORDER
+                | ES_AUTOHSCROLL as u32
+                | if readonly { ES_READONLY as u32 } else { 0 },
         );
         s.hint = create(
             12,
@@ -286,11 +327,7 @@ pub unsafe fn text_prompt(
         s.ok = create(
             IDOK as usize,
             "BUTTON",
-            if items.is_some() {
-                "Create group"
-            } else {
-                "Save"
-            },
+            confirm,
             WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
         );
         s.cancel = create(
@@ -353,11 +390,13 @@ pub unsafe fn text_prompt(
         }
     }
     let answer = state.borrow_mut().done.take().flatten();
+    if was_enabled && IsWindow(owner) != 0 {
+        EnableWindow(owner, 1);
+    }
     if IsWindow(h) != 0 {
         DestroyWindow(h);
     }
     if was_enabled && IsWindow(owner) != 0 {
-        EnableWindow(owner, 1);
         SetForegroundWindow(owner);
     }
     if !state.borrow().font.is_null() {

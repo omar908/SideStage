@@ -44,3 +44,5 @@ pub const HOVER_PEEK: usize = 126;
 
 pub const BACKGROUND_DEFAULT: usize = 127;
 pub const BACKGROUND_COLOR: usize = 128;
+
+pub const CUSTOM_GROUPS: usize = 130;

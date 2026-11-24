@@ -1,6 +1,7 @@
 mod apps_ui;
 mod auto_hide_ui;
 mod background_ui;
+mod custom_ui;
 mod group_actions;
 mod panel_menu;
 mod peek_ui;
@@ -103,6 +104,8 @@ struct App {
     active: Option<u64>,
     active_group: Option<crate::groups::Id>,
     groups: crate::groups::Book,
+    custom_groups: crate::custom_groups::Book,
+    custom_renderers: std::collections::HashMap<(String, u64, u64), Renderer>,
     view: crate::groups::View,
     density: crate::groups::Density,
     rows: Vec<crate::groups::Row>,
@@ -966,6 +969,8 @@ impl App {
             session.finish(p.source.handle, p.latest_placement.as_ref())
         })?;
         self.groups.unassign(removed);
+        self.custom_groups.forget(removed);
+        self.save_preferences();
         if self.active == Some(removed) {
             self.active = None;
         }
@@ -1318,6 +1323,7 @@ impl App {
                 }
                 self.backend = next;
                 self.mini_order.clear();
+                self.custom_renderers.clear();
                 if next == Backend::Wgc && self.density.has_preview() {
                     SetTimer(self.window, 2, 100, None);
                 } else {
@@ -1339,6 +1345,10 @@ impl App {
     unsafe fn capture_tick(&self) {
         if self.backend == Backend::Wgc && self.density.has_preview() && IsIconic(self.window) == 0
         {
+            if self.app_mode {
+                InvalidateRect(self.window, null(), 0);
+                return;
+            }
             for i in 0..self.previews.len() {
                 let a = self.card_area(i);
                 let v = self.viewport();
@@ -1563,7 +1573,11 @@ impl App {
         {
             let key = p.chrome.app_key.clone();
             self.app_focus.insert(key.clone(), foreground);
-            self.active_app = Some(key);
+            if !self.active_app.as_ref().is_some_and(|key| {
+                crate::custom_groups::id(key).is_some() && self.tile_contains(key, foreground)
+            }) {
+                self.active_app = Some(key);
+            }
         }
         if self
             .previews
@@ -1959,12 +1973,17 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | crate::minimize::MESSAGE
             | crate::spatial::PREFS_CHANGED
             | crate::spatial::ACTION
+            | custom_ui::MANAGE
+            | custom_ui::ADD
     ) {
         return DefWindowProcW(h, msg, w, l);
     }
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
+    }
+    if custom_ui::handle(ptr, h, msg, w, l) {
+        return 0;
     }
     if msg == WM_COMMAND && w & 0xffff == BACKGROUND_COLOR {
         background_ui::edit(ptr, h);
@@ -2122,7 +2141,22 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 .as_ref()
                 .map(|w| w.take_actions())
                 .unwrap_or_default();
+            let overview_key = app.overview.as_ref().map(|w| w.key()).unwrap_or_default();
             for request in requests {
+                if let Some(id) = crate::custom_groups::id(&overview_key) {
+                    if request.action == crate::spatial::REMOVE_FROM_GROUP {
+                        app.custom_groups.remove(id, request.handle);
+                        app.save_preferences();
+                        continue;
+                    }
+                    if request.action == crate::spatial::OPEN_APP {
+                        app.notice = match app.open_custom(id, Some(request.handle)) {
+                            Ok(()) => "Group layout restored.".into(),
+                            Err(e) => e,
+                        };
+                        continue;
+                    }
+                }
                 if let Some(index) = app
                     .previews
                     .iter()
@@ -2133,9 +2167,22 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     let key = app.previews[index].chrome.app_key.clone();
                     let result = match request.action {
                         crate::spatial::OPEN_APP => app.activate_app(&key, Some(handle)),
-                        crate::spatial::OPEN_ONLY => app.open_only(handle),
+                        crate::spatial::OPEN_ONLY => {
+                            if let Some(id) = crate::custom_groups::id(&overview_key) {
+                                app.open_custom_only(id, handle)
+                            } else {
+                                app.open_only(handle)
+                            }
+                        }
                         crate::spatial::PARK_ONE => app.park_member(handle),
                         crate::spatial::REMOVE_ONE => app.remove_card(index),
+                        crate::spatial::CLOSE_ONE => app.session.managed(handle).and_then(|_| {
+                            if PostMessageW(platform::hwnd(handle), WM_CLOSE, 0, 0) != 0 {
+                                Ok(())
+                            } else {
+                                Err(platform::err("Close window"))
+                            }
+                        }),
                         _ => continue,
                     };
                     app.notice = match result {
@@ -2143,6 +2190,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                             crate::spatial::OPEN_APP => "App windows restored.",
                             crate::spatial::OPEN_ONLY => "Opened one window; others unchanged.",
                             crate::spatial::PARK_ONE => "Window parked.",
+                            crate::spatial::CLOSE_ONE => "Window close requested.",
                             _ => "Window restored and removed from sidebar.",
                         }
                         .into(),
@@ -2363,7 +2411,15 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let y = ((l >> 16) as u16) as i16 as i32;
             if app.app_mode {
                 if let Some((handle, _)) = app.sidebar_preview_at(x, y) {
-                    let result = app.open_only(handle);
+                    let result = if let Some(id) = app
+                        .tile_at(x, y)
+                        .as_deref()
+                        .and_then(crate::custom_groups::id)
+                    {
+                        app.open_custom_only(id, handle)
+                    } else {
+                        app.open_only(handle)
+                    };
                     app.notice = match result {
                         Ok(()) => "Opened one window; others unchanged.".into(),
                         Err(e) => e,
@@ -2507,6 +2563,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         active: None,
         active_group: None,
         groups: crate::groups::Book::default(),
+        custom_groups: prefs.custom_groups,
+        custom_renderers: Default::default(),
         view: crate::groups::View::Applications,
         density: crate::groups::Density::Preview,
         rows: Vec::new(),

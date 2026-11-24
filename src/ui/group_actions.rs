@@ -67,7 +67,7 @@ impl App {
             })
             .unwrap_or_else(|| prefix.into())
     }
-    unsafe fn track_visible(&mut self, c: Candidate) -> Result<(), String> {
+    pub(super) unsafe fn track_visible(&mut self, c: Candidate) -> Result<(), String> {
         if let Some(p) = self
             .previews
             .iter_mut()
