@@ -13,6 +13,7 @@ mod cards;
 mod color_picker;
 #[cfg(windows)]
 mod controls;
+mod custom_groups;
 #[cfg(windows)]
 mod demo;
 #[cfg(windows)]
@@ -27,6 +28,8 @@ mod dialogs;
 mod dock;
 #[cfg(windows)]
 mod geometry;
+#[cfg(windows)]
+mod group_icon;
 mod groups;
 #[cfg(windows)]
 mod minimize;

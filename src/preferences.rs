@@ -10,6 +10,7 @@ use std::{fs, io::Write, path::PathBuf};
 #[serde(default)]
 pub struct Preferences {
     pub version: u32,
+    pub custom_groups: crate::custom_groups::Book,
     pub preview_width: i32,
     pub layout: Mode,
     pub docking: Options,
@@ -25,6 +26,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             version: 1,
+            custom_groups: Default::default(),
             preview_width: crate::sidebar_layout::PREVIEW_WIDTH,
             layout: Mode::Previews,
             docking: Options::default(),
@@ -40,6 +42,7 @@ impl Default for Preferences {
 }
 impl Preferences {
     fn validate(&self) -> Result<(), String> {
+        self.custom_groups.validate()?;
         if self.version != 1 {
             return Err("Unsupported preferences version".into());
         }
@@ -179,6 +182,30 @@ mod tests {
             list_visible: false,
             ..Default::default()
         };
+        expected
+            .custom_groups
+            .create(
+                "Work",
+                vec![crate::custom_groups::Entry {
+                    title: "Fixture".into(),
+                    marker: "StageManagerPrototype.Workspace.test".into(),
+                    app_key: "fixture".into(),
+                    layout: crate::model::SavedWindow {
+                        hwnd: 1,
+                        pid: 2,
+                        process_created: 3,
+                        property: "StageManagerPrototype.session".into(),
+                        flags: 0,
+                        show: 1,
+                        min: [0; 2],
+                        max: [0; 2],
+                        normal: [20, 20, 820, 620],
+                        normal_screen: Some([20, 20, 820, 620]),
+                        frame: Some([20, 20, 820, 620]),
+                    },
+                }],
+            )
+            .unwrap();
         store.save(&expected).unwrap();
         let (_, loaded, warning) = Store::open(path.clone());
         assert!(warning.is_none());

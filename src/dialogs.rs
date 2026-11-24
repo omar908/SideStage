@@ -9,7 +9,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::{LibraryLoader::GetModuleHandleW, SystemServices::SS_NOPREFIX},
     UI::{
-        Controls::EM_SETSEL,
+        Controls::*,
         HiDpi::*,
         Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled, SetFocus},
         WindowsAndMessaging::*,
@@ -93,6 +93,7 @@ struct State {
     font: HFONT,
     count: usize,
     picker: bool,
+    allow_empty: bool,
     validate: Option<Validator>,
     done: Option<Option<Answer>>,
     dpi: u32,
@@ -115,6 +116,12 @@ impl State {
                 w,
                 (r.bottom - px(170)).max(px(40)),
                 1,
+            );
+            SendMessageW(
+                self.list,
+                LVM_SETCOLUMNWIDTH,
+                0,
+                (w - px(24)).max(40) as isize,
             );
         }
         MoveWindow(
@@ -178,6 +185,14 @@ pub unsafe fn prompt(
 ) -> Result<Option<Answer>, String> {
     text_prompt(owner, title, initial, items, "Group name", None, None)
 }
+pub struct PromptLabels<'a> {
+    pub field: &'a str,
+    pub hint: Option<&'a str>,
+    pub confirm: &'a str,
+    pub readonly: bool,
+    pub selected: Option<&'a [usize]>,
+    pub allow_empty: bool,
+}
 /// Reuse the native prompt with a field-specific hint and validation policy.
 pub unsafe fn text_prompt(
     owner: HWND,
@@ -188,6 +203,47 @@ pub unsafe fn text_prompt(
     hint: Option<&str>,
     validate: Option<Validator>,
 ) -> Result<Option<Answer>, String> {
+    labelled_prompt(
+        owner,
+        title,
+        initial,
+        items,
+        PromptLabels {
+            field,
+            hint,
+            confirm: if items.is_some() {
+                "Create group"
+            } else {
+                "Save"
+            },
+            readonly: false,
+            selected: None,
+            allow_empty: false,
+        },
+        validate,
+    )
+}
+pub unsafe fn labelled_prompt(
+    owner: HWND,
+    title: &str,
+    initial: &str,
+    items: Option<&[String]>,
+    labels: PromptLabels<'_>,
+    validate: Option<Validator>,
+) -> Result<Option<Answer>, String> {
+    let PromptLabels {
+        field,
+        hint,
+        confirm,
+        readonly,
+        selected,
+        allow_empty,
+    } = labels;
+    let init = INITCOMMONCONTROLSEX {
+        dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
+        dwICC: ICC_LISTVIEW_CLASSES,
+    };
+    InitCommonControlsEx(&init);
     let instance = GetModuleHandleW(null());
     let class = wide("StageManagerPrototype.GroupPrompt");
     let wc = WNDCLASSW {
@@ -211,6 +267,7 @@ pub unsafe fn text_prompt(
         font: null_mut(),
         count: items.map(|v| v.len()).unwrap_or(0),
         picker: items.is_some(),
+        allow_empty,
         done: None,
         dpi: 0,
     }));
@@ -269,7 +326,10 @@ pub unsafe fn text_prompt(
             11,
             "EDIT",
             initial,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
+            WS_TABSTOP
+                | WS_BORDER
+                | ES_AUTOHSCROLL as u32
+                | if readonly { ES_READONLY as u32 } else { 0 },
         );
         s.hint = create(
             12,
@@ -286,11 +346,7 @@ pub unsafe fn text_prompt(
         s.ok = create(
             IDOK as usize,
             "BUTTON",
-            if items.is_some() {
-                "Create group"
-            } else {
-                "Save"
-            },
+            confirm,
             WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
         );
         s.cancel = create(
@@ -302,18 +358,11 @@ pub unsafe fn text_prompt(
         if let Some(items) = items {
             s.list = create(
                 13,
-                "LISTBOX",
+                "SysListView32",
                 "",
-                WS_TABSTOP
-                    | WS_BORDER
-                    | WS_VSCROLL
-                    | LBS_MULTIPLESEL as u32
-                    | LBS_NOINTEGRALHEIGHT as u32,
+                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL,
             );
-            for label in items {
-                SendMessageW(s.list, LB_ADDSTRING, 0, wide(label).as_ptr() as isize);
-            }
-            SendMessageW(s.list, LB_SETSEL, 1, -1);
+            populate_checklist(s.list, items, selected);
         }
         s.dpi = 0;
         s.layout(h);
@@ -353,11 +402,13 @@ pub unsafe fn text_prompt(
         }
     }
     let answer = state.borrow_mut().done.take().flatten();
+    if was_enabled && IsWindow(owner) != 0 {
+        EnableWindow(owner, 1);
+    }
     if IsWindow(h) != 0 {
         DestroyWindow(h);
     }
     if was_enabled && IsWindow(owner) != 0 {
-        EnableWindow(owner, 1);
         SetForegroundWindow(owner);
     }
     if !state.borrow().font.is_null() {
@@ -428,10 +479,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     SetWindowTextW(s.hint, wide(&error).as_ptr());
                     return 0;
                 }
-                let selected = (0..s.count)
-                    .filter(|i| SendMessageW(s.list, LB_GETSEL, *i, 0) > 0)
-                    .collect::<Vec<_>>();
-                if s.picker && selected.is_empty() {
+                let selected = checked_rows(s.list, s.count);
+                if s.picker && !s.allow_empty && selected.is_empty() {
                     SetWindowTextW(s.hint, wide("Select at least one window.").as_ptr());
                     return 0;
                 }
@@ -464,4 +513,105 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         return 0;
     }
     DefWindowProcW(h, msg, w, l)
+}
+
+unsafe fn populate_checklist(list: HWND, items: &[String], selected: Option<&[usize]>) {
+    SendMessageW(
+        list,
+        LVM_SETEXTENDEDLISTVIEWSTYLE,
+        0,
+        (LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize,
+    );
+    let column = LVCOLUMNW {
+        mask: LVCF_WIDTH,
+        cx: 400,
+        ..Default::default()
+    };
+    SendMessageW(list, LVM_INSERTCOLUMNW, 0, &column as *const _ as isize);
+    for (i, label) in items.iter().enumerate() {
+        let mut text = wide(label);
+        let item = LVITEMW {
+            mask: LVIF_TEXT | LVIF_STATE,
+            iItem: i as i32,
+            pszText: text.as_mut_ptr(),
+            stateMask: LVIS_STATEIMAGEMASK,
+            state: if selected.is_none_or(|set| set.contains(&i)) {
+                2 << 12
+            } else {
+                1 << 12
+            },
+            ..Default::default()
+        };
+        SendMessageW(list, LVM_INSERTITEMW, 0, &item as *const _ as isize);
+        // Checkbox style initializes inserted items unchecked; apply membership afterwards.
+        SendMessageW(list, LVM_SETITEMSTATE, i, &item as *const _ as isize);
+    }
+}
+unsafe fn checked_rows(list: HWND, count: usize) -> Vec<usize> {
+    (0..count)
+        .filter(|i| {
+            SendMessageW(list, LVM_GETITEMSTATE, *i, LVIS_STATEIMAGEMASK as isize) == (2 << 12)
+        })
+        .collect()
+}
+#[cfg(test)]
+mod checklist_tests {
+    use super::*;
+    #[test]
+    fn native_checkboxes_start_with_exact_membership_and_can_be_cleared() {
+        unsafe {
+            let init = INITCOMMONCONTROLSEX {
+                dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
+                dwICC: ICC_LISTVIEW_CLASSES,
+            };
+            InitCommonControlsEx(&init);
+            let instance = GetModuleHandleW(null());
+            let owner = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("").as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                200,
+                200,
+                null_mut(),
+                null_mut(),
+                instance,
+                null(),
+            );
+            let list = CreateWindowExW(
+                0,
+                wide("SysListView32").as_ptr(),
+                wide("").as_ptr(),
+                WS_CHILD | LVS_REPORT | LVS_SINGLESEL,
+                0,
+                0,
+                180,
+                180,
+                owner,
+                null_mut(),
+                instance,
+                null(),
+            );
+            assert!(!list.is_null());
+            populate_checklist(list, &["New".into(), "Existing".into()], Some(&[1]));
+            assert_eq!(checked_rows(list, 2), vec![1]);
+            let state = LVITEMW {
+                stateMask: LVIS_STATEIMAGEMASK,
+                state: 1 << 12,
+                ..Default::default()
+            };
+            SendMessageW(list, LVM_SETITEMSTATE, 1, &state as *const _ as isize);
+            assert!(checked_rows(list, 2).is_empty());
+            let state = LVITEMW {
+                stateMask: LVIS_STATEIMAGEMASK,
+                state: 2 << 12,
+                ..Default::default()
+            };
+            SendMessageW(list, LVM_SETITEMSTATE, 0, &state as *const _ as isize);
+            assert_eq!(checked_rows(list, 2), vec![0]);
+            DestroyWindow(owner);
+        }
+    }
 }

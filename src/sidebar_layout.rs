@@ -44,6 +44,33 @@ pub fn add_all_layout(mode: Mode, width: i32) -> AddAllLayout {
         }
     }
 }
+pub struct NewGroupLayout {
+    pub rect: Rect,
+    pub icon_only: bool,
+}
+pub fn new_group_layout(mode: Mode, width: i32) -> NewGroupLayout {
+    if mode == Mode::Icons {
+        NewGroupLayout {
+            rect: [2, 76, width - 2, 104],
+            icon_only: true,
+        }
+    } else if width >= 320 {
+        NewGroupLayout {
+            rect: [72, 10, 156, 38],
+            icon_only: false,
+        }
+    } else if width < 240 {
+        NewGroupLayout {
+            rect: [68, 10, (width - 6).min(156), 38],
+            icon_only: width < 156,
+        }
+    } else {
+        NewGroupLayout {
+            rect: [68, 10, 96, 38],
+            icon_only: true,
+        }
+    }
+}
 pub struct Metrics {
     pub header: i32,
     pub step: i32,
@@ -52,7 +79,7 @@ pub struct Metrics {
 pub fn metrics(mode: Mode, width: i32) -> Metrics {
     if mode == Mode::Icons {
         Metrics {
-            header: 84,
+            header: 116,
             step: 64,
             body: 58,
         }
@@ -154,6 +181,22 @@ mod tests {
             assert_eq!(resized_mode(Mode::Icons, dip(104.)), Mode::Icons);
             assert_eq!(resized_mode(Mode::Icons, dip(108.)), Mode::Previews);
             assert_eq!(resized_mode(Mode::Previews, dip(120.)), Mode::Previews);
+        }
+    }
+    #[test]
+    fn new_group_action_fits_without_overlapping_add_all() {
+        for mode in [Mode::Icons, Mode::Previews] {
+            for width in [72, 108, 156, 239, 240, 260, 320, 480] {
+                if mode == Mode::Previews && width < 108 {
+                    continue;
+                }
+                let new = new_group_layout(mode, width);
+                let all = add_all_layout(mode, width);
+                assert!(new.rect[0] >= 0 && new.rect[2] <= width && new.rect[2] > new.rect[0]);
+                assert!(new.rect[3] <= metrics(mode, width).header);
+                let overlap = spatial_model::intersection(new.rect, all.rect);
+                assert!(overlap[2] <= overlap[0] || overlap[3] <= overlap[1]);
+            }
         }
     }
     #[test]

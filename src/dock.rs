@@ -6,6 +6,16 @@ use windows_sys::Win32::{
     UI::{Shell::*, WindowsAndMessaging::*},
 };
 pub const MESSAGE: u32 = WM_APP + 2;
+pub fn shell_restarted_message() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(windows_sys::core::w!("TaskbarCreated")) })
+}
+fn reservation_present(side: crate::panel_geometry::Side, strip: RECT, work: RECT) -> bool {
+    match side {
+        crate::panel_geometry::Side::Left => work.left >= strip.right,
+        crate::panel_geometry::Side::Right => work.right <= strip.left,
+    }
+}
 pub struct Dock {
     window: HWND,
     registered: bool,
@@ -29,6 +39,43 @@ impl Dock {
             last: RECT::default(),
             last_side: None,
         })
+    }
+    /// Re-register after Explorer restarts or loses an appbar lease.
+    pub unsafe fn reregister(&mut self) -> Result<(), String> {
+        let mut data = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: self.window,
+            uCallbackMessage: MESSAGE,
+            ..Default::default()
+        };
+        if self.registered {
+            SHAppBarMessage(ABM_REMOVE, &mut data);
+        }
+        self.registered = false;
+        self.last_side = None;
+        self.last = RECT::default();
+        if SHAppBarMessage(ABM_NEW, &mut data) == 0 {
+            return Err("Windows could not re-register the sidebar desktop reservation".into());
+        }
+        self.registered = true;
+        Ok(())
+    }
+    pub unsafe fn has_reservation(&self) -> bool {
+        let Some(side) = self.last_side else {
+            return false;
+        };
+        if !self.registered {
+            return false;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(
+            MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        ) != 0
+            && reservation_present(side, self.last, info.rcWork)
     }
     /// Accepted UX: the full configured strip is reserved desktop space and
     /// is the hover target. Keep it stable while the one-pixel hint expands
@@ -100,7 +147,9 @@ impl Dock {
                     self.last.bottom,
                 ]
         {
-            SHAppBarMessage(ABM_SETPOS, &mut data);
+            if SHAppBarMessage(ABM_SETPOS, &mut data) == 0 {
+                return Err("Windows could not reserve the sidebar desktop area".into());
+            }
             self.last = data.rc;
             self.last_side = Some(side);
         }
@@ -187,6 +236,46 @@ mod shell_tests {
             assert_eq!(panel_widths(1, Some(edge), monitor), (1, edge));
         }
         assert_eq!(panel_widths(9000, Some(3), 800), (400, 3));
+    }
+    #[test]
+    fn lost_reservation_is_detected_on_both_edges_and_negative_origins() {
+        use crate::panel_geometry::Side;
+        for left in [-1920, 0, 1920] {
+            for width in [1, 3, 72, 260, 585] {
+                let monitor = RECT {
+                    left,
+                    top: 0,
+                    right: left + 1920,
+                    bottom: 1080,
+                };
+                let left_strip = RECT {
+                    right: left + width,
+                    ..monitor
+                };
+                let left_work = RECT {
+                    left: left + width,
+                    ..monitor
+                };
+                assert!(reservation_present(Side::Left, left_strip, left_work));
+                assert!(!reservation_present(Side::Left, left_strip, monitor));
+                let right_strip = RECT {
+                    left: monitor.right - width,
+                    ..monitor
+                };
+                let right_work = RECT {
+                    right: monitor.right - width,
+                    ..monitor
+                };
+                assert!(reservation_present(Side::Right, right_strip, right_work));
+                assert!(!reservation_present(Side::Right, right_strip, monitor));
+            }
+        }
+    }
+    #[test]
+    fn shell_restart_message_has_a_stable_registered_id() {
+        let id = shell_restarted_message();
+        assert!(id >= 0xc000);
+        assert_eq!(id, shell_restarted_message());
     }
     #[test]
     fn panel_stays_out_of_app_switching_without_caption_buttons() {

@@ -1,0 +1,43 @@
+# Shared custom groups and saved layouts
+
+Status: implemented; manual testing pending on codex/custom-group-layouts.
+
+## Manual acceptance
+
+1. Start with several ordinary windows (e.g. two Explorer windows and a terminal). Menu → Custom groups → Create group from visible windows. Review selections, name the group Work, and create it. Windows must not move. App tiles remain present. Only eligible on-screen windows on the sidebar monitor are listed.
+2. Arrange one shared window differently and create Research, including that window and another app. Click Work, then Research. Each must restore its own placement and size, including snapped/maximized windows. Unmanaged windows stay untouched. Switching groups parks other shown managed windows through the normal switching path.
+3. Move/resize Work’s shown windows. Switch directly to Research and back without manually saving. Work must use the updated layout; Research must retain its own arrangement. Repeat when switching with an app/group header and normal Stop/exit. Individual preview clicks now add/open members in the active group instead of leaving it. Manual Save current layout remains an immediate save. Adding an already-present member must not overwrite either snapshot.
+4. Activate Work, then click an individual preview in an app tile and in Research’s flyout. That one window must join Work and open without parking Work’s existing windows. Research’s membership/layout stays unchanged. Click an already-included member: no duplicates. With no active custom group, a preview still opens only that window. Header/empty space opens the whole group. Right-click opens its flyout; test the title list, Spread, Open only, and Open group.
+5. Use the visible ⋯ menu in preview and rail modes; open Edit members. Check a new managed or visible window and uncheck an existing member. Apply must change only membership; retained entries keep their snapshot. Repeat with Cancel/X and an empty selection. In the flyout, hover/select a name and click Remove: it must not open or close the actual window, and must remove only this membership. Check after scrolling and collapsing/reopening the list. Also use Group actions… in the flyout to open Edit members. From a flyout window menu, Add to custom group, then select an existing group. The window must remain in its app tile and other groups. Remove from this group must remove only that membership. Use another group to confirm its copy still works.
+6. Minimize a member while Work is active: it must disappear only from Work, remain in its app and Research, and be parked normally. Minimize an unrelated window: app grouping only. Minimize Work’s last member, then add another by clicking a preview; the empty active group must remain usable. Explicit Park group must keep membership.
+7. Stop managing a window from a flyout. It should restore at its latest layout, remain open, and disappear from app tiles and every custom group. Minimize it again: automatic app grouping returns, without recreating removed memberships.
+7. Delete a group from Menu → Custom groups → its name. Its windows must remain managed and other groups unchanged. Park group affects only its available members. Close window is separate and sends the application’s ordinary close request (including any unsaved-work prompt).
+8. Close a grouped source normally. Its saved entry remains marked Unavailable and must never render/activate a replacement window with a recycled handle. Remove the unavailable membership from the flyout or delete the group. Open group restores only the remaining valid members.
+9. Exit Stage Manager normally with grouped windows still running, restart, and click a saved group. Still-existing sources should reconnect safely; already-closed sources remain unavailable. Names and each group’s layout must persist; no programs are relaunched. Rebooted/recreated windows require explicit adding again.
+10. Move a Work window, switch to its app by clicking the app header, and verify the original app placement and miniature arrangement return. Switch back to Work: its own adjusted placement must return. Repeat after normal exit/restart. Activate groups in a different order and verify Active is first, recent groups follow, separators are visible, and hover does not reorder anything.
+11. Repeat in preview and icon-rail layouts, Left/Right docking, auto-hide, and WGC if desired. Scroll with enough tiles that both group and app copies enter/leave the viewport. No duplicate-position thumbnail glitches or renderers left behind on exit. Test group dialog Apply/Cancel/X and verify sidebar interaction remains available.
+11. If multiple monitors are available, create a group spanning monitors and test negative origins/scaling; disconnect a source monitor before restoring to check that the saved window returns to a visible work area.
+
+## Automated coverage
+
+Shared membership/removal, explicit layout updates, independent arrangements, serialization, identity rejection, cross-session recovery identity rebasing, off-screen placement fallback, active-group autosave isolation, atomic checklist membership edits, real native checkbox state, row-level Remove routing, independent app-layout persistence, scoped minimize removal, and stable recent-group ordering have regression tests. Existing app switching, source recovery, sidebar/flyout, docking, appearance, and picker tests remain enabled. Tests do not manipulate real user windows.
+
+## Header creation and closed-source regression checks
+
+- Use New group from the top controls at wide and minimum preview widths and in icon-rail mode. Confirm the same visible-window checklist opens, and Cancel/X leaves existing groups unchanged. The compact rail has a dedicated New group header row.
+- Check the stacked-window group glyph in preview headers, rail entries, and the compact New group action. Groups with no available windows must retain a group glyph rather than borrowing an app icon.
+- Create a group with VS Code or another app, then fully close that app. Keep the group: its saved slot must remain in place and say Application closed. Hovering and clicking the old slot must not raise/reorder/activate another preview or open a peek.
+- Open the flyout and Spread. Closed entries must remain gray and non-activating via mouse, Enter, and Open only. The row Remove button and Edit members still allow cleanup.
+- Reopen the application, minimize it to enroll, and add its new window if desired. The old entry stays clearly labeled closed; hovering it must not interact with the reopened window. Explicitly remove the old membership when no longer wanted.
+- Restart Stage Manager with a source still running: Not managed is distinct from Application closed; the group header may reconnect a still-valid original window.
+
+## Closed-row removal and all-staged creation
+
+- Keep a group with one closed and one live member. Hover the closed list row without clicking it. Remove must stay on that row while the live preview remains selected, including across periodic updates. Click Remove and verify only the closed membership is removed.
+- Repeat with list scrolling, collapse/reopen, and live window-title changes. Right-click removal remains available.
+- Stage windows across several apps/groups and park some of them. Press New group: every ready staged window must be listed once, including parked sources outside the current group. App name and title identify each row. Create a subset and confirm parked windows never move and other groups stay intact.
+- With no staged windows, New group can still start from visible windows. The menu’s Create from visible windows remains explicitly available.
+
+- Keep the pointer over a closed row through several refreshes and scroll away/back: Remove must remain visibly painted, not just clickable. Repeat with live rows.
+
+- Every fully visible custom-group list row shows Remove even with the pointer outside the list. Verify live and closed rows, scrolling, list collapse, and resizing; removing a row must not open its window.

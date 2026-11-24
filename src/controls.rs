@@ -44,3 +44,11 @@ pub const HOVER_PEEK: usize = 126;
 
 pub const BACKGROUND_DEFAULT: usize = 127;
 pub const BACKGROUND_COLOR: usize = 128;
+
+pub const CUSTOM_GROUPS: usize = 130;
+
+pub const CUSTOM_GROUP_MENU: usize = 131;
+
+pub const REPAIR_DOCK: usize = 132;
+
+pub const NEW_GROUP: usize = 133;

@@ -9,6 +9,11 @@ pub struct Member {
     pub focused: bool,
     pub ready: bool,
 }
+impl Member {
+    pub fn available(&self) -> bool {
+        self.token != 0
+    }
+}
 pub struct Scene {
     pub monitors: Vec<Rect>,
     pub windows: Vec<(u64, Rect)>,

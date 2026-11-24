@@ -114,7 +114,7 @@ impl State {
             };
             paint.frame(
                 rect(card.area),
-                if Some(card.handle) == self.selected {
+                if entry.data.available() && Some(card.handle) == self.selected {
                     self.visuals.accent()
                 } else {
                     self.visuals.border()
@@ -125,7 +125,9 @@ impl State {
             if image[2] > image[0] && image[3] > image[1] {
                 opaque.push(rect(image));
             }
-            if let Some(renderer) = &entry.renderer {
+            if !entry.data.available() {
+                paint.placeholder(rect(card.image), &entry.data.title);
+            } else if let Some(renderer) = &entry.renderer {
                 renderer.paint(dc, card.image);
             } else {
                 paint.text(
@@ -140,7 +142,11 @@ impl State {
                     &entry.data.title,
                     rect(title),
                     DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX | DT_EDITCONTROL,
-                    self.visuals.text(),
+                    if entry.data.available() {
+                        self.visuals.text()
+                    } else {
+                        self.visuals.muted()
+                    },
                 );
             }
         }

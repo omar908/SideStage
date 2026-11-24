@@ -67,7 +67,8 @@ impl App {
             })
             .unwrap_or_else(|| prefix.into())
     }
-    unsafe fn track_visible(&mut self, c: Candidate) -> Result<(), String> {
+    pub(super) unsafe fn track_visible(&mut self, c: Candidate) -> Result<(), String> {
+        let source_handle = c.handle;
         if let Some(p) = self
             .previews
             .iter_mut()
@@ -96,6 +97,7 @@ impl App {
         self.session.track(platform::hwnd(c.handle))?;
         let identity = self.session.managed(c.handle)?;
         self.previews.push(Preview {
+            custom_scope: None,
             source: c,
             chrome,
             parking: None,
@@ -105,6 +107,7 @@ impl App {
             thumbnail,
             state: "Shown".into(),
         });
+        self.adopt_app_layout(source_handle);
         Ok(())
     }
     unsafe fn workspace_group(

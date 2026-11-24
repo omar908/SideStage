@@ -176,6 +176,7 @@ impl Button {
         );
     }
     pub unsafe fn rail(&self, source: Option<(u64, HICON)>, count: usize, active: bool) {
+        RemovePropW(self.handle, windows_sys::core::w!("StageManager.GroupIcon"));
         let token = source.map(|s| s.0).unwrap_or(0);
         let (old_token, old_icon) = self.rail_icon.get();
         if old_token != token {
@@ -213,6 +214,26 @@ impl Button {
             );
         }
         InvalidateRect(self.handle, null(), 0);
+    }
+    pub unsafe fn group_rail(&self, enabled: bool, count: usize, active: bool) {
+        self.rail(None, 0, active);
+        if enabled {
+            SetPropW(
+                self.handle,
+                windows_sys::core::w!("StageManager.GroupIcon"),
+                1usize as HANDLE,
+            );
+            SetPropW(
+                self.handle,
+                windows_sys::core::w!("StageManager.Rail"),
+                (count + 1) as HANDLE,
+            );
+            SetPropW(
+                self.handle,
+                windows_sys::core::w!("StageManager.RailActive"),
+                usize::from(active) as HANDLE,
+            );
+        }
     }
     pub unsafe fn font(&self, font: HFONT) {
         SendMessageW(self.handle, WM_SETFONT, font as usize, 1);
@@ -416,6 +437,55 @@ mod tests {
             );
             drop(button);
             assert_eq!(IsWindow(handle), 0);
+            DestroyWindow(owner);
+        }
+    }
+}
+
+#[cfg(test)]
+mod group_glyph_tests {
+    use super::*;
+    #[test]
+    fn group_rail_uses_its_own_glyph_without_a_source_icon() {
+        unsafe {
+            let owner = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("").as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                100,
+                100,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            {
+                let button = Button::new(owner, APP_TOGGLE, "Group", null_mut()).unwrap();
+                button.group_rail(true, 2, true);
+                assert!(!GetPropW(
+                    button.handle,
+                    windows_sys::core::w!("StageManager.GroupIcon")
+                )
+                .is_null());
+                assert!(GetPropW(
+                    button.handle,
+                    windows_sys::core::w!("StageManager.RailIcon")
+                )
+                .is_null());
+                assert_eq!(
+                    GetPropW(button.handle, windows_sys::core::w!("StageManager.Rail")) as usize,
+                    3
+                );
+                button.rail(None, 0, false);
+                assert!(GetPropW(
+                    button.handle,
+                    windows_sys::core::w!("StageManager.GroupIcon")
+                )
+                .is_null());
+            }
             DestroyWindow(owner);
         }
     }

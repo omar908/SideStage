@@ -12,6 +12,7 @@ impl App {
             .map(|m| m.label.clone())
             .or_else(|| self.preferred_monitor.clone());
         let prefs = crate::preferences::Preferences {
+            custom_groups: self.custom_groups.clone(),
             preview_width: self.preview_width.clamp(108, 4096),
             layout: self.sidebar_mode,
             docking: self.panel,
