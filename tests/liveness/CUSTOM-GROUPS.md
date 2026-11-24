@@ -37,3 +37,7 @@ Shared membership/removal, explicit layout updates, independent arrangements, se
 - Repeat with list scrolling, collapse/reopen, and live window-title changes. Right-click removal remains available.
 - Stage windows across several apps/groups and park some of them. Press New group: every ready staged window must be listed once, including parked sources outside the current group. App name and title identify each row. Create a subset and confirm parked windows never move and other groups stay intact.
 - With no staged windows, New group can still start from visible windows. The menu’s Create from visible windows remains explicitly available.
+
+- Keep the pointer over a closed row through several refreshes and scroll away/back: Remove must remain visibly painted, not just clickable. Repeat with live rows.
+
+- Every fully visible custom-group list row shows Remove even with the pointer outside the list. Verify live and closed rows, scrolling, list collapse, and resizing; removing a row must not open its window.

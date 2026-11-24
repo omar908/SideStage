@@ -44,6 +44,7 @@ const LIST_TOGGLE: usize = 307;
 const GRID_SCROLL: usize = 308;
 const GROUP_OPTIONS: usize = 309;
 const ROW_REMOVE: usize = 310;
+const EXTRA_ROW_REMOVE: usize = 10000;
 struct Entry {
     data: Member,
     renderer: Option<Renderer>,
@@ -75,6 +76,7 @@ struct State {
     list_visible: bool,
     list_press: Option<(u64, u64)>,
     remove_target: Option<(u64, u64)>,
+    row_removals: Vec<(HWND, Option<(u64, u64)>)>,
     list_action_target: Option<(u64, u64)>,
 }
 pub struct Window {
@@ -126,6 +128,7 @@ impl Window {
             list_visible: true,
             list_press: None,
             remove_target: None,
+            row_removals: Vec::new(),
             list_action_target: None,
         }));
         let mut info = MONITORINFO {
@@ -191,6 +194,8 @@ impl Window {
                 wide(class).as_ptr(),
                 wide(label).as_ptr(),
                 WS_CHILD
+                    // The row action overlaps the list: neither sibling may paint over the other.
+                    | WS_CLIPSIBLINGS
                     | WS_VISIBLE
                     | if id == STATUS || id == GRID_SCROLL {
                         style
@@ -794,6 +799,82 @@ impl State {
         InvalidateRect(h, null(), 0);
     }
     unsafe fn layout_remove(&mut self, h: HWND) {
+        self.layout_primary_remove(h);
+        let list = GetDlgItem(h, WINDOWS as i32);
+        let mut client = RECT::default();
+        GetClientRect(list, &mut client);
+        let mut used = 0;
+        if crate::custom_groups::id(&self.key).is_some() && self.list_visible && !self.spread {
+            for (index, member) in self.list_members.iter().enumerate() {
+                let target = (member.0, member.1);
+                if Some(target) == self.remove_target {
+                    continue;
+                }
+                let mut row = RECT::default();
+                if SendMessageW(list, LB_GETITEMRECT, index, &mut row as *mut _ as isize)
+                    == LB_ERR as isize
+                    || row.top < 0
+                    || row.bottom > client.bottom
+                {
+                    continue;
+                }
+                if used == self.row_removals.len() {
+                    let button = CreateWindowExW(
+                        0,
+                        wide("BUTTON").as_ptr(),
+                        wide("Remove").as_ptr(),
+                        WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW as u32,
+                        0,
+                        0,
+                        0,
+                        0,
+                        h,
+                        (EXTRA_ROW_REMOVE + used) as HMENU,
+                        GetModuleHandleW(null()),
+                        null(),
+                    );
+                    if button.is_null() {
+                        break;
+                    }
+                    self.row_removals.push((button, None));
+                }
+                let button = self.row_removals[used].0;
+                self.row_removals[used].1 = Some(target);
+                SendMessageW(button, WM_SETFONT, self.font as usize, 0);
+                let mut at = POINT {
+                    x: client.right - self.px(70),
+                    y: row.top + self.px(2),
+                };
+                MapWindowPoints(list, h, &mut at, 1);
+                SetWindowPos(
+                    button,
+                    HWND_TOP,
+                    at.x,
+                    at.y,
+                    self.px(66),
+                    self.px(26),
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                used += 1;
+            }
+        }
+        for (button, target) in &mut self.row_removals[used..] {
+            *target = None;
+            ShowWindow(*button, SW_HIDE);
+        }
+        if self.remove_target.is_some() {
+            SetWindowPos(
+                GetDlgItem(h, ROW_REMOVE as i32),
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+    }
+    unsafe fn layout_primary_remove(&mut self, h: HWND) {
         let button = GetDlgItem(h, ROW_REMOVE as i32);
         self.remove_target = None;
         if crate::custom_groups::id(&self.key).is_some() && self.list_visible && !self.spread {
@@ -1308,6 +1389,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 }
             }
             WM_COMMAND => match w & 0xffff {
+                id if id >= EXTRA_ROW_REMOVE && id - EXTRA_ROW_REMOVE < s.row_removals.len() => {
+                    if (w >> 16) as u32 == BN_CLICKED {
+                        if let Some((handle, token)) = s.row_removals[id - EXTRA_ROW_REMOVE].1 {
+                            action = Some((REMOVE_FROM_GROUP, handle, token));
+                        }
+                    }
+                }
                 ROW_REMOVE => {
                     if (w >> 16) as u32 == BN_CLICKED {
                         if let Some((handle, token)) = s.remove_target {
@@ -1711,6 +1799,60 @@ mod list_tests {
         }
     }
     #[test]
+    fn every_visible_group_row_has_remove_without_hover_or_selection() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            let mut members = fixture_members();
+            members[0].token = 0;
+            for member in &mut members {
+                member.ready = false;
+            }
+            for _ in 0..3 {
+                let mut s = window.state.borrow_mut();
+                s.key = crate::custom_groups::key(1);
+                s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+                let targets = s
+                    .row_removals
+                    .iter()
+                    .filter_map(|(button, target)| {
+                        if target.is_some() {
+                            assert_ne!(
+                                GetWindowLongPtrW(*button, GWL_STYLE) as u32 & WS_VISIBLE,
+                                0
+                            );
+                        }
+                        *target
+                    })
+                    .chain(s.remove_target)
+                    .collect::<Vec<_>>();
+                for member in &members {
+                    assert!(targets.contains(&(member.handle, member.token)));
+                }
+            }
+            let index = window
+                .state
+                .borrow()
+                .row_removals
+                .iter()
+                .position(|(_, target)| *target == Some((1, 0)))
+                .unwrap();
+            SendMessageW(window.handle, WM_COMMAND, EXTRA_ROW_REMOVE + index, 0);
+            let actions = window.take_actions();
+            assert_eq!(actions.len(), 1);
+            assert_eq!(
+                (actions[0].action, actions[0].handle, actions[0].token),
+                (REMOVE_FROM_GROUP, 1, 0)
+            );
+            let mut s = window.state.borrow_mut();
+            s.list_visible = false;
+            s.layout(window.handle);
+            for (button, target) in &s.row_removals {
+                assert!(target.is_none());
+                assert_eq!(GetWindowLongPtrW(*button, GWL_STYLE) as u32 & WS_VISIBLE, 0);
+            }
+        }
+    }
+    #[test]
     fn closed_row_remove_remains_targeted_across_periodic_updates_without_changing_preview_selection(
     ) {
         unsafe {
@@ -1737,6 +1879,18 @@ mod list_tests {
                 s.update(window.handle, members.clone(), vec![], Backend::Dwm);
                 assert_eq!(s.selected, Some(2));
                 assert_eq!(s.remove_target, Some((1, 0)));
+                let list = GetDlgItem(window.handle, WINDOWS as i32);
+                let button = GetDlgItem(window.handle, ROW_REMOVE as i32);
+                // Visibility alone is insufficient: list repaints must exclude the overlay.
+                assert_ne!(
+                    GetWindowLongPtrW(list, GWL_STYLE) as u32 & WS_CLIPSIBLINGS,
+                    0
+                );
+                assert_ne!(
+                    GetWindowLongPtrW(button, GWL_STYLE) as u32 & WS_CLIPSIBLINGS,
+                    0
+                );
+                assert_eq!(GetWindow(window.handle, GW_CHILD), button);
                 assert_ne!(
                     GetWindowLongPtrW(GetDlgItem(window.handle, ROW_REMOVE as i32), GWL_STYLE)
                         as u32
