@@ -67,7 +67,7 @@ impl DetailPreview {
     pub fn hit(&self, x: i32, y: i32) -> Option<u64> {
         self.source
             .as_ref()
-            .filter(|_| crate::spatial_model::contains(self.area, x, y))
+            .filter(|source| source.available() && crate::spatial_model::contains(self.area, x, y))
             .map(|m| m.handle)
     }
     pub unsafe fn paint(&self, paint: &Paint<'_>, style: &Style) -> Option<RECT> {
@@ -78,12 +78,23 @@ impl DetailPreview {
             right: a[2],
             bottom: a[3],
         };
-        paint.frame(rect(self.area), style.accent());
+        paint.frame(
+            rect(self.area),
+            if source.available() {
+                style.accent()
+            } else {
+                style.border()
+            },
+        );
         paint.text(
             &source.title,
             rect(self.title),
             DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX,
-            style.text(),
+            if source.available() {
+                style.text()
+            } else {
+                style.muted()
+            },
         );
         if self.image[2] <= self.image[0] || self.image[3] <= self.image[1] {
             return None;
@@ -93,12 +104,49 @@ impl DetailPreview {
             renderer.paint(paint.dc, self.image);
         } else {
             paint.text(
-                "Preview unavailable",
+                if source.available() {
+                    "Preview unavailable"
+                } else {
+                    &source.title
+                },
                 rect(self.image),
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                style.text(),
+                if source.available() {
+                    style.text()
+                } else {
+                    style.muted()
+                },
             );
         }
         Some(rect(self.image))
+    }
+}
+
+#[cfg(test)]
+mod unavailable_tests {
+    use super::*;
+    #[test]
+    fn closed_detail_retains_its_slot_but_rejects_pointer_hits() {
+        let member = Member {
+            handle: 99,
+            token: 0,
+            title: "Application closed — Fixture".into(),
+            frame: [0, 0, 800, 600],
+            focused: false,
+            ready: false,
+        };
+        let mut detail = DetailPreview::default();
+        detail.update(
+            std::ptr::null_mut(),
+            Backend::Dwm,
+            Some(&member),
+            [0, 0, 300, 300],
+            1.,
+            true,
+        );
+        assert!(detail.source.is_some());
+        assert_eq!(detail.area, [0, 0, 300, 300]);
+        assert!(detail.hit(100, 100).is_none());
+        assert!(detail.renderer.is_none());
     }
 }

@@ -411,7 +411,7 @@ impl State {
         monitors: Vec<Rect>,
         backend: Backend,
     ) {
-        members.sort_by_key(|m| m.focused);
+        members.sort_by_key(|m| (m.available(), m.focused));
         let mut old = std::mem::take(&mut self.entries);
         let changed_backend = self.backend != backend;
         if changed_backend
@@ -463,10 +463,12 @@ impl State {
                 .or(self.entries.first())
                 .map(|e| e.data.handle);
         }
-        if self
-            .hover
-            .is_some_and(|hover| !self.entries.iter().any(|e| e.data.handle == hover))
-        {
+        if self.hover.is_some_and(|hover| {
+            !self
+                .entries
+                .iter()
+                .any(|e| e.data.handle == hover && e.data.available())
+        }) {
             self.hover = None;
         }
         let top = self.hover.or_else(|| {
@@ -482,7 +484,12 @@ impl State {
         self.layout(h);
     }
     unsafe fn raise_preview(&mut self, h: HWND, handle: u64) {
-        if self.spread {
+        if self.spread
+            || !self
+                .entries
+                .iter()
+                .any(|e| e.data.handle == handle && e.data.available())
+        {
             return;
         }
         if let Some(i) = self.entries.iter().position(|e| e.data.handle == handle) {
@@ -685,8 +692,11 @@ impl State {
             let scroll = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
             SendMessageW(list, WM_SETREDRAW, 0, 0);
             SendMessageW(list, LB_RESETCONTENT, 0, 0);
-            for (_, _, title) in &rows {
-                SendMessageW(list, LB_ADDSTRING, 0, wide(title).as_ptr() as isize);
+            for (_, token, title) in &rows {
+                let index = SendMessageW(list, LB_ADDSTRING, 0, wide(title).as_ptr() as isize);
+                if index >= 0 {
+                    SendMessageW(list, LB_SETITEMDATA, index as usize, *token as isize);
+                }
             }
             SendMessageW(list, LB_SETTOPINDEX, scroll.max(0) as usize, 0);
             SendMessageW(list, WM_SETREDRAW, 1, 0);
@@ -749,7 +759,13 @@ impl State {
         }
         self.layout_remove(h);
         EnableWindow(GetDlgItem(h, OPEN as i32), self.selected.is_some().into());
-        EnableWindow(GetDlgItem(h, ONLY as i32), self.selected.is_some().into());
+        EnableWindow(
+            GetDlgItem(h, ONLY as i32),
+            self.entries
+                .iter()
+                .any(|e| Some(e.data.handle) == self.selected && e.data.available())
+                .into(),
+        );
         let title = self
             .entries
             .iter()
@@ -894,7 +910,11 @@ impl State {
             );
         }
         for (id, a) in &self.scene.windows {
-            let focused = Some(*id) == self.hover || Some(*id) == self.selected;
+            let unavailable = self
+                .entries
+                .iter()
+                .any(|e| e.data.handle == *id && !e.data.available());
+            let focused = !unavailable && (Some(*id) == self.hover || Some(*id) == self.selected);
             let r = RECT {
                 left: a[0],
                 top: a[1],
@@ -918,6 +938,16 @@ impl State {
                     self.visuals.border()
                 },
             );
+            if unavailable {
+                let label = self
+                    .entries
+                    .iter()
+                    .find(|e| e.data.handle == *id)
+                    .map(|e| e.data.title.as_str())
+                    .unwrap_or("Application closed");
+                paint.placeholder(r, label);
+                continue;
+            }
             if focused {
                 let r = RECT {
                     left: a[0] + 1,
@@ -964,6 +994,15 @@ unsafe fn hide(h: HWND, state: &RefCell<State>) {
     ShowWindow(h, SW_HIDE);
 }
 unsafe fn send(h: HWND, state: &RefCell<State>, action: usize, handle: u64, token: u64) {
+    if matches!(action, OPEN_ONLY | PARK_ONE | CLOSE_ONE | ADD_TO_GROUP)
+        && !state
+            .borrow()
+            .entries
+            .iter()
+            .any(|e| e.data.handle == handle && e.data.token == token && e.data.available())
+    {
+        return;
+    }
     if action == ADD_TO_GROUP {
         let owner = state.borrow().owner;
         hide(h, state);
@@ -1226,7 +1265,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 let x = (l as u16) as i16 as i32;
                 let y = ((l >> 16) as u16) as i16 as i32;
                 let hovered = if spatial_model::contains(s.canvas(h), x, y) {
-                    s.hit_at(h, x, y)
+                    s.hit_at(h, x, y).filter(|id| {
+                        s.entries
+                            .iter()
+                            .any(|e| e.data.handle == *id && e.data.available())
+                    })
                 } else {
                     None
                 };
@@ -1244,7 +1287,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 let x = (l as u16) as i16 as i32;
                 let y = ((l >> 16) as u16) as i16 as i32;
                 if spatial_model::contains(s.canvas(h), x, y) {
-                    if let Some(id) = s.hit_at(h, x, y) {
+                    if let Some(id) = s.hit_at(h, x, y).filter(|id| {
+                        s.entries
+                            .iter()
+                            .any(|e| e.data.handle == *id && e.data.available())
+                    }) {
                         if let Some(e) = s.entries.iter().find(|e| e.data.handle == id) {
                             action = Some((OPEN_ONLY, id, e.data.token));
                         }
@@ -1266,7 +1313,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                         if row >= 0 {
                             if let Some((id, _, _)) = s.list_members.get(row as usize).cloned() {
                                 s.selected = Some(id);
-                                s.hover = Some(id);
+                                s.hover = s
+                                    .entries
+                                    .iter()
+                                    .any(|e| e.data.handle == id && e.data.available())
+                                    .then_some(id);
                                 s.raise_preview(h, id);
                                 s.layout(h);
                             }
@@ -1413,7 +1464,7 @@ unsafe fn list_target_at(list: HWND, parent: HWND, l: LPARAM) -> Option<(u64, u6
     s.list_members.get(row).map(|r| (r.0, r.1))
 }
 unsafe fn hover_list_row(parent: HWND, list: HWND, target: Option<(u64, u64)>) {
-    let Some((handle, token)) = target else {
+    let Some((handle, token)) = target.filter(|(_, token)| *token != 0) else {
         return;
     };
     let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *const RefCell<State>;
@@ -1565,6 +1616,73 @@ mod list_tests {
             s.list_visible = false;
             s.layout(window.handle);
             assert!(s.remove_target.is_none());
+        }
+    }
+    #[test]
+    fn closed_placeholders_cannot_raise_activate_or_attach_to_a_reopened_window() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            {
+                let mut s = window.state.borrow_mut();
+                s.key = crate::custom_groups::key(1);
+                let mut members = fixture_members();
+                members[0].token = 0;
+                members[0].ready = false;
+                members[0].focused = false;
+                members[1].ready = false;
+                s.update(window.handle, members, vec![], Backend::Dwm);
+            }
+            let before = window
+                .state
+                .borrow()
+                .entries
+                .iter()
+                .map(|e| e.data.handle)
+                .collect::<Vec<_>>();
+            window.state.borrow_mut().raise_preview(window.handle, 1);
+            hover_list_row(
+                window.handle,
+                GetDlgItem(window.handle, WINDOWS as i32),
+                Some((1, 0)),
+            );
+            assert_eq!(
+                window
+                    .state
+                    .borrow()
+                    .entries
+                    .iter()
+                    .map(|e| e.data.handle)
+                    .collect::<Vec<_>>(),
+                before
+            );
+            send(window.handle, &window.state, OPEN_ONLY, 1, 0);
+            send(window.handle, &window.state, OPEN_ONLY, 1, 999);
+            assert!(window.take_actions().is_empty());
+            let list = GetDlgItem(window.handle, WINDOWS as i32);
+            SendMessageW(list, LB_SETCURSEL, 0, 0);
+            SendMessageW(
+                window.handle,
+                WM_COMMAND,
+                WINDOWS | ((LBN_SELCHANGE as usize) << 16),
+                list as isize,
+            );
+            assert_eq!(
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(GetDlgItem(
+                    window.handle,
+                    ONLY as i32
+                )),
+                0
+            );
+            assert_eq!(window.state.borrow().remove_target, Some((1, 0)));
+            SendMessageW(
+                window.handle,
+                WM_COMMAND,
+                ROW_REMOVE,
+                GetDlgItem(window.handle, ROW_REMOVE as i32) as isize,
+            );
+            let actions = window.take_actions();
+            assert_eq!(actions.len(), 1);
+            assert_eq!(actions[0].action, REMOVE_FROM_GROUP);
         }
     }
     #[test]

@@ -28,6 +28,8 @@ mod dialogs;
 mod dock;
 #[cfg(windows)]
 mod geometry;
+#[cfg(windows)]
+mod group_icon;
 mod groups;
 #[cfg(windows)]
 mod minimize;

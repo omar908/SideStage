@@ -329,6 +329,9 @@ impl Style {
             "Appearance: clear; local blur pending first paint".into()
         }
     }
+    pub fn muted(&self) -> COLORREF {
+        self.surface.borrow().muted
+    }
     pub fn text(&self) -> COLORREF {
         self.surface.borrow().text
     }
@@ -461,6 +464,21 @@ impl<'a> Paint<'a> {
             } else {
                 rgb(128, 128, 128)
             },
+        );
+    }
+    pub unsafe fn placeholder(&self, rect: RECT, label: &str) {
+        let s = self.surface.borrow();
+        let panel = s.panel;
+        let border = s.border;
+        let muted = s.muted;
+        drop(s);
+        self.opaque(rect, panel);
+        self.frame(rect, border);
+        self.text(
+            label,
+            rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            muted,
         );
     }
     pub unsafe fn opaque(&self, rect: RECT, brush: HBRUSH) {
@@ -703,7 +721,8 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                     s.muted
                 } else if !s.high_contrast
                     && (d.CtlID == crate::controls::SHOW_DESKTOP as u32
-                        || d.CtlID == crate::controls::DIAGNOSTICS as u32)
+                        || d.CtlID == crate::controls::DIAGNOSTICS as u32
+                        || d.CtlID == crate::controls::NEW_GROUP as u32)
                 {
                     0x00ffffff
                 } else if d.itemState & ODS_SELECTED != 0 {
@@ -718,6 +737,28 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             } else {
                 null_mut()
             };
+            if d.CtlID == crate::controls::NEW_GROUP as u32
+                && !GetPropW(d.hwndItem, windows_sys::core::w!("StageManager.IconOnly")).is_null()
+            {
+                crate::group_icon::draw(
+                    dc,
+                    d.rcItem,
+                    if s.high_contrast { s.text } else { 0xffffff },
+                    true,
+                );
+                if !old.is_null() {
+                    SelectObject(dc, old);
+                }
+                if buffer != 0 {
+                    if ghost {
+                        opaque_drawn_pixels(buffer, d.rcItem);
+                    } else {
+                        BufferedPaintSetAlpha(buffer, null(), 255);
+                    }
+                    EndBufferedPaint(buffer, 1);
+                }
+                return Some(1);
+            }
             if d.CtlID == crate::controls::SIDEBAR_AUTO_HIDE as u32
                 || d.CtlID == crate::controls::DIAGNOSTICS as u32
             {
@@ -778,7 +819,22 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                     bottom: y + size + 1,
                 };
                 FillRect(dc, &badge, s.panel);
-                DrawIconEx(dc, x, y, icon, size, size, 0, null_mut(), DI_NORMAL);
+                if !GetPropW(d.hwndItem, windows_sys::core::w!("StageManager.GroupIcon")).is_null()
+                {
+                    crate::group_icon::draw(
+                        dc,
+                        RECT {
+                            left: x,
+                            top: y,
+                            right: x + size,
+                            bottom: y + size,
+                        },
+                        s.text,
+                        false,
+                    );
+                } else {
+                    DrawIconEx(dc, x, y, icon, size, size, 0, null_mut(), DI_NORMAL);
+                }
                 let count = wide(&(rail - 1).to_string());
                 let mut r = d.rcItem;
                 r.top = y + size;
@@ -1189,7 +1245,13 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
     if buffer == 0 {
         dc = item.hDC;
     }
-    let selected = item.itemState & ODS_SELECTED != 0;
+    let unavailable = item.itemData == 0
+        && !GetPropW(
+            item.hwndItem,
+            windows_sys::core::w!("StageManager.MembershipActions"),
+        )
+        .is_null();
+    let selected = item.itemState & ODS_SELECTED != 0 && !unavailable;
     let mut glass = s.glass && buffer != 0 && !selected;
     FillRect(
         dc,
@@ -1206,7 +1268,14 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
         BufferedPaintSetAlpha(buffer, null(), 0);
     }
     SetBkMode(dc, TRANSPARENT as i32);
-    SetTextColor(dc, if selected { s.selection } else { s.text });
+    let text_color = if unavailable {
+        s.muted
+    } else if selected {
+        s.selection
+    } else {
+        s.text
+    };
+    SetTextColor(dc, text_color);
     let font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HFONT;
     let previous = if font.is_null() {
         null_mut()
@@ -1247,7 +1316,7 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
                         len as i32,
                         &rect,
                         flags,
-                        s.text,
+                        text_color,
                     )
                 {
                     if glass {

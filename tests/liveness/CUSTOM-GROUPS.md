@@ -21,3 +21,12 @@ Status: implemented; manual testing pending on codex/custom-group-layouts.
 ## Automated coverage
 
 Shared membership/removal, explicit layout updates, independent arrangements, serialization, identity rejection, cross-session recovery identity rebasing, off-screen placement fallback, active-group autosave isolation, atomic checklist membership edits, real native checkbox state, row-level Remove routing, independent app-layout persistence, scoped minimize removal, and stable recent-group ordering have regression tests. Existing app switching, source recovery, sidebar/flyout, docking, appearance, and picker tests remain enabled. Tests do not manipulate real user windows.
+
+## Header creation and closed-source regression checks
+
+- Use New group from the top controls at wide and minimum preview widths and in icon-rail mode. Confirm the same visible-window checklist opens, and Cancel/X leaves existing groups unchanged. The compact rail has a dedicated New group header row.
+- Check the stacked-window group glyph in preview headers, rail entries, and the compact New group action. Groups with no available windows must retain a group glyph rather than borrowing an app icon.
+- Create a group with VS Code or another app, then fully close that app. Keep the group: its saved slot must remain in place and say Application closed. Hovering and clicking the old slot must not raise/reorder/activate another preview or open a peek.
+- Open the flyout and Spread. Closed entries must remain gray and non-activating via mouse, Enter, and Open only. The row Remove button and Edit members still allow cleanup.
+- Reopen the application, minimize it to enroll, and add its new window if desired. The old entry stays clearly labeled closed; hovering it must not interact with the reopened window. Explicitly remove the old membership when no longer wanted.
+- Restart Stage Manager with a source still running: Not managed is distinct from Application closed; the group header may reconnect a still-valid original window.

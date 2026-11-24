@@ -109,6 +109,24 @@ impl App {
             .find(|t| spatial_model::contains(t.area, x, y))
             .map(|t| t.key.clone())
     }
+    pub(super) unsafe fn sidebar_unavailable_at(&self, x: i32, y: i32) -> bool {
+        self.tiles.iter().any(|tile| {
+            if let Some(id) = crate::custom_groups::id(&tile.key) {
+                if !spatial_model::contains(self.viewport(), x, y)
+                    || !spatial_model::contains(tile.canvas, x, y)
+                {
+                    return false;
+                }
+                if let Some(handle) = spatial_model::hit(&tile.scene.windows, x, y) {
+                    return self
+                        .custom_members(id)
+                        .iter()
+                        .any(|m| m.handle == handle && !m.available());
+                }
+            }
+            false
+        })
+    }
     pub(super) fn sidebar_preview_at(&self, x: i32, y: i32) -> Option<(u64, u64)> {
         self.tiles.iter().find_map(|tile| {
             match spatial_model::sidebar_hit(
@@ -315,6 +333,28 @@ impl App {
                 [0, 0, v[2], self.px(self.sidebar_metrics().header)],
             );
         }
+        if let Some(button) = &self.new_group_button {
+            let layout = crate::sidebar_layout::new_group_layout(
+                self.sidebar_mode,
+                (v[2] as f64 / self.scale).round() as i32,
+            );
+            if layout.icon_only {
+                SetPropW(
+                    button.handle,
+                    windows_sys::core::w!("StageManager.IconOnly"),
+                    1usize as HANDLE,
+                );
+            } else {
+                RemovePropW(
+                    button.handle,
+                    windows_sys::core::w!("StageManager.IconOnly"),
+                );
+            }
+            button.layout(
+                layout.rect.map(|n| self.px(n)),
+                [0, 0, v[2], self.px(self.sidebar_metrics().header)],
+            );
+        }
         self.update_desktop_button();
         for id in [VIEW, GROUPS] {
             ShowWindow(self.control(id), SW_HIDE);
@@ -392,7 +432,7 @@ impl App {
             let button = &self.app_controls[&key];
             button.label(&label);
             button.rail(
-                if rail {
+                if rail && group_id.is_none() {
                     self.previews
                         .iter()
                         .find(|p| handles.contains(&p.source.handle))
@@ -403,6 +443,9 @@ impl App {
                 handles.len(),
                 active,
             );
+            if group_id.is_some() {
+                button.group_rail(rail, handles.len(), active);
+            }
             button.layout(
                 if rail {
                     a
@@ -700,7 +743,17 @@ impl App {
             if active {
                 paint.frame(r, self.visuals.accent());
             }
-            if let Some(p) = self
+            if crate::custom_groups::id(&t.key).is_some() {
+                let icon = RECT {
+                    left: a[0] + self.px(7),
+                    top: a[1] + self.px(6),
+                    right: a[0] + self.px(35),
+                    bottom: a[1] + self.px(34),
+                };
+                paint.opaque(icon, self.visuals.panel());
+                crate::group_icon::draw(dc, icon, self.visuals.text(), false);
+                opaque.push(icon);
+            } else if let Some(p) = self
                 .previews
                 .iter()
                 .find(|p| self.tile_contains(&t.key, p.source.handle))
@@ -753,6 +806,15 @@ impl App {
                         right: a[2],
                         bottom: a[3],
                     });
+                }
+                if let Some(label) = crate::custom_groups::id(&t.key).and_then(|id| {
+                    self.custom_members(id)
+                        .into_iter()
+                        .find(|m| m.handle == *h && !m.available())
+                        .map(|m| m.title)
+                }) {
+                    paint.placeholder(border, &label);
+                    continue;
                 }
                 let selected = hovered.is_some_and(|p| p.source.handle == *h);
                 paint.frame(

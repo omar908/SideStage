@@ -126,7 +126,8 @@ impl App {
         })
     }
     pub(super) unsafe fn custom_members(&self, id: u64) -> Vec<Member> {
-        self.custom_groups
+        let mut members: Vec<Member> = self
+            .custom_groups
             .group(id)
             .map(|g| {
                 g.entries
@@ -144,20 +145,30 @@ impl App {
                             title: if p.is_some() {
                                 e.title.clone()
                             } else {
-                                format!("{} — Unavailable", e.title)
+                                format!(
+                                    "{} — {}",
+                                    if marker_matches(e) {
+                                        "Not managed"
+                                    } else {
+                                        "Application closed"
+                                    },
+                                    e.title
+                                )
                             },
                             frame: e
                                 .layout
                                 .frame
                                 .or(e.layout.normal_screen)
                                 .unwrap_or(e.layout.normal),
-                            focused: self.active == Some(e.layout.hwnd),
+                            focused: p.is_some() && self.active == Some(e.layout.hwnd),
                             ready: p.is_some_and(|p| p.parking.is_none()),
                         }
                     })
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        members.sort_by_key(|m: &Member| m.available());
+        members
     }
     pub(super) unsafe fn open_custom(
         &mut self,
@@ -609,7 +620,7 @@ pub(super) unsafe fn handle(
     w: WPARAM,
     l: LPARAM,
 ) -> bool {
-    if !((msg == WM_COMMAND && matches!(w & 0xffff, CUSTOM_GROUPS | CUSTOM_GROUP_MENU))
+    if !((msg == WM_COMMAND && matches!(w & 0xffff, CUSTOM_GROUPS | CUSTOM_GROUP_MENU | NEW_GROUP))
         || msg == MANAGE
         || msg == ADD)
     {
@@ -633,7 +644,9 @@ pub(super) unsafe fn handle(
         windows_sys::core::w!("StageManager.MenuOpen"),
         1usize as HANDLE,
     );
-    let result = if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
+    let result = if msg == WM_COMMAND && w & 0xffff == NEW_GROUP {
+        prompt(ptr, owner, None, true)
+    } else if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
         let id = (*ptr)
             .borrow()
             .custom_buttons

@@ -80,6 +80,7 @@ struct App {
     auto_hide_button: Option<crate::sections::Button>,
     menu_button: Option<crate::sections::Button>,
     desktop_button: Option<crate::sections::Button>,
+    new_group_button: Option<crate::sections::Button>,
     tiles: Vec<apps_ui::Tile>,
     app_focus: std::collections::HashMap<String, u64>,
     mini_order: std::collections::HashMap<String, Vec<(u64, u64, bool)>>,
@@ -239,6 +240,10 @@ impl App {
             crate::sections::Button::new(self.window, SHOW_DESKTOP, "Add all windows", self.font)?;
         self.controls.push((SHOW_DESKTOP, desktop.handle));
         self.desktop_button = Some(desktop);
+        let new_group = crate::sections::Button::new(self.window, NEW_GROUP, "+ Group", self.font)?;
+        new_group.hint("New custom group from visible windows");
+        self.controls.push((NEW_GROUP, new_group.handle));
+        self.new_group_button = Some(new_group);
         self.auto_hide_button = Some(crate::sections::Button::new(
             self.window,
             SIDEBAR_AUTO_HIDE,
@@ -2478,6 +2483,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let x = (l as u16) as i16 as i32;
             let y = ((l >> 16) as u16) as i16 as i32;
             if app.app_mode {
+                if app.sidebar_unavailable_at(x, y) {
+                    return 0;
+                }
                 if let Some((handle, _)) = app.sidebar_preview_at(x, y) {
                     let result = if let Some(id) = app
                         .tile_at(x, y)
@@ -2603,6 +2611,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         auto_hide_button: None,
         menu_button: None,
         desktop_button: None,
+        new_group_button: None,
         tiles: Vec::new(),
         app_focus: std::collections::HashMap::new(),
         mini_order: std::collections::HashMap::new(),
