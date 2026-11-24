@@ -75,6 +75,7 @@ struct State {
     list_visible: bool,
     list_press: Option<(u64, u64)>,
     remove_target: Option<(u64, u64)>,
+    list_action_target: Option<(u64, u64)>,
 }
 pub struct Window {
     pub handle: HWND,
@@ -125,6 +126,7 @@ impl Window {
             list_visible: true,
             list_press: None,
             remove_target: None,
+            list_action_target: None,
         }));
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -268,6 +270,7 @@ impl Window {
             s.spread_layout = None;
             s.visible = true;
             s.hover = None;
+            s.list_action_target = None;
             s.top = None;
             s.menu_open = false;
             SetWindowTextW(
@@ -794,11 +797,15 @@ impl State {
         let button = GetDlgItem(h, ROW_REMOVE as i32);
         self.remove_target = None;
         if crate::custom_groups::id(&self.key).is_some() && self.list_visible && !self.spread {
-            if let Some(index) = self
-                .list_members
-                .iter()
-                .position(|row| Some(row.0) == self.selected)
-            {
+            let action = self.list_action_target.filter(|target| {
+                self.list_members
+                    .iter()
+                    .any(|row| (row.0, row.1) == *target)
+            });
+            if let Some(index) = self.list_members.iter().position(|row| {
+                action.is_some_and(|target| (row.0, row.1) == target)
+                    || (action.is_none() && Some(row.0) == self.selected)
+            }) {
                 let list = GetDlgItem(h, WINDOWS as i32);
                 let mut row = RECT::default();
                 let mut client = RECT::default();
@@ -985,6 +992,8 @@ unsafe fn hide(h: HWND, state: &RefCell<State>) {
         }
         s.visible = false;
         s.list_press = None;
+        s.list_action_target = None;
+        s.remove_target = None;
         s.detail.clear();
         for e in &mut s.entries {
             e.renderer = None;
@@ -1311,7 +1320,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     if notification == LBN_SELCHANGE {
                         let row = SendMessageW(GetDlgItem(h, WINDOWS as i32), LB_GETCURSEL, 0, 0);
                         if row >= 0 {
-                            if let Some((id, _, _)) = s.list_members.get(row as usize).cloned() {
+                            if let Some((id, token, _)) = s.list_members.get(row as usize).cloned()
+                            {
+                                s.list_action_target = Some((id, token));
                                 s.selected = Some(id);
                                 s.hover = s
                                     .entries
@@ -1332,6 +1343,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 }
                 LIST_TOGGLE => {
                     if (w >> 16) as u32 == BN_CLICKED {
+                        s.list_action_target = None;
                         s.list_visible = !s.list_visible;
                         PostMessageW(s.owner, PREFS_CHANGED, 0, 0);
                         s.list_press = None;
@@ -1347,6 +1359,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     return 0;
                 }
                 SPREAD => {
+                    s.list_action_target = None;
                     s.spread = !s.spread;
                     s.spread_offset = 0;
                     s.spread_wheel = 0;
@@ -1464,7 +1477,7 @@ unsafe fn list_target_at(list: HWND, parent: HWND, l: LPARAM) -> Option<(u64, u6
     s.list_members.get(row).map(|r| (r.0, r.1))
 }
 unsafe fn hover_list_row(parent: HWND, list: HWND, target: Option<(u64, u64)>) {
-    let Some((handle, token)) = target.filter(|(_, token)| *token != 0) else {
+    let Some((handle, token)) = target else {
         return;
     };
     let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *const RefCell<State>;
@@ -1472,6 +1485,18 @@ unsafe fn hover_list_row(parent: HWND, list: HWND, target: Option<(u64, u64)>) {
         return;
     }
     if let Ok(mut s) = (*ptr).try_borrow_mut() {
+        if s.list_visible
+            && s.entries
+                .iter()
+                .any(|e| e.data.handle == handle && e.data.token == token)
+            && s.list_action_target != Some((handle, token))
+        {
+            s.list_action_target = Some((handle, token));
+            s.layout_remove(parent);
+        }
+        if token == 0 {
+            return;
+        }
         if s.list_visible
             && s.entries
                 .iter()
@@ -1683,6 +1708,54 @@ mod list_tests {
             let actions = window.take_actions();
             assert_eq!(actions.len(), 1);
             assert_eq!(actions[0].action, REMOVE_FROM_GROUP);
+        }
+    }
+    #[test]
+    fn closed_row_remove_remains_targeted_across_periodic_updates_without_changing_preview_selection(
+    ) {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            let mut members = fixture_members();
+            members[0].token = 0;
+            members[0].ready = false;
+            members[0].focused = false;
+            members[1].ready = false;
+            {
+                let mut s = window.state.borrow_mut();
+                s.key = crate::custom_groups::key(1);
+                s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+                assert_eq!(s.selected, Some(2));
+            }
+            hover_list_row(
+                window.handle,
+                GetDlgItem(window.handle, WINDOWS as i32),
+                Some((1, 0)),
+            );
+            for n in 0..4 {
+                let mut s = window.state.borrow_mut();
+                members[1].title = format!("Live {n}");
+                s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+                assert_eq!(s.selected, Some(2));
+                assert_eq!(s.remove_target, Some((1, 0)));
+                assert_ne!(
+                    GetWindowLongPtrW(GetDlgItem(window.handle, ROW_REMOVE as i32), GWL_STYLE)
+                        as u32
+                        & WS_VISIBLE,
+                    0
+                );
+            }
+            SendMessageW(
+                window.handle,
+                WM_COMMAND,
+                ROW_REMOVE,
+                GetDlgItem(window.handle, ROW_REMOVE as i32) as isize,
+            );
+            let actions = window.take_actions();
+            assert_eq!(actions.len(), 1);
+            assert_eq!(
+                (actions[0].action, actions[0].handle, actions[0].token),
+                (REMOVE_FROM_GROUP, 1, 0)
+            );
         }
     }
     #[test]

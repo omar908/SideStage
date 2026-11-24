@@ -241,7 +241,7 @@ impl App {
         self.controls.push((SHOW_DESKTOP, desktop.handle));
         self.desktop_button = Some(desktop);
         let new_group = crate::sections::Button::new(self.window, NEW_GROUP, "+ Group", self.font)?;
-        new_group.hint("New custom group from visible windows");
+        new_group.hint("New custom group from all staged windows");
         self.controls.push((NEW_GROUP, new_group.handle));
         self.new_group_button = Some(new_group);
         self.auto_hide_button = Some(crate::sections::Button::new(

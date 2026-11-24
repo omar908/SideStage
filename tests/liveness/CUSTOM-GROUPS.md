@@ -30,3 +30,10 @@ Shared membership/removal, explicit layout updates, independent arrangements, se
 - Open the flyout and Spread. Closed entries must remain gray and non-activating via mouse, Enter, and Open only. The row Remove button and Edit members still allow cleanup.
 - Reopen the application, minimize it to enroll, and add its new window if desired. The old entry stays clearly labeled closed; hovering it must not interact with the reopened window. Explicitly remove the old membership when no longer wanted.
 - Restart Stage Manager with a source still running: Not managed is distinct from Application closed; the group header may reconnect a still-valid original window.
+
+## Closed-row removal and all-staged creation
+
+- Keep a group with one closed and one live member. Hover the closed list row without clicking it. Remove must stay on that row while the live preview remains selected, including across periodic updates. Click Remove and verify only the closed membership is removed.
+- Repeat with list scrolling, collapse/reopen, and live window-title changes. Right-click removal remains available.
+- Stage windows across several apps/groups and park some of them. Press New group: every ready staged window must be listed once, including parked sources outside the current group. App name and title identify each row. Create a subset and confirm parked windows never move and other groups stay intact.
+- With no staged windows, New group can still start from visible windows. The menu’s Create from visible windows remains explicitly available.

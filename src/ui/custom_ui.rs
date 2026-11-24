@@ -377,20 +377,54 @@ unsafe fn prompt(
             )
         })
         .collect::<Vec<_>>();
-    let labels = candidates
-        .iter()
-        .map(|c| c.title.clone())
-        .collect::<Vec<_>>();
-    let answer=crate::dialogs::labelled_prompt(owner,
-        if existing.is_some(){"Add windows to custom group"}else{"Create custom group from windows"},
-        &initial,Some(&labels),crate::dialogs::PromptLabels {
-            field: if existing.is_some(){"Existing group"}else{"Group name"},
-            hint:Some("Review the selected windows. App grouping is kept; existing members retain their saved layout."),
-            confirm:if existing.is_some(){"Add selected windows"}else{"Create group"},
-            readonly:existing.is_some(),
-            selected:None,
-            allow_empty:false,
-        },None)?;
+    let labels = {
+        let app = (*ptr).borrow();
+        candidates
+            .iter()
+            .map(|c| {
+                if !visible {
+                    app.previews
+                        .iter()
+                        .find(|p| p.source.handle == c.handle)
+                        .map(|p| format!("{} — {}", p.chrome.app_name, c.title))
+                        .unwrap_or_else(|| c.title.clone())
+                } else {
+                    c.title.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let answer = crate::dialogs::labelled_prompt(
+        owner,
+        if existing.is_some() {
+            "Add windows to custom group"
+        } else {
+            "Create custom group from windows"
+        },
+        &initial,
+        Some(&labels),
+        crate::dialogs::PromptLabels {
+            field: if existing.is_some() {
+                "Existing group"
+            } else {
+                "Group name"
+            },
+            hint: Some(if visible {
+                "Review visible windows on this monitor. App grouping and existing layouts are kept."
+            } else {
+                "All staged windows are listed, including parked windows in other apps and groups. Select the windows to include."
+            }),
+            confirm: if existing.is_some() {
+                "Add selected windows"
+            } else {
+                "Create group"
+            },
+            readonly: existing.is_some(),
+            selected: None,
+            allow_empty: false,
+        },
+        None,
+    )?;
     if let Some(answer) = answer {
         let mut app = (*ptr).borrow_mut();
         if existing.is_none() {
@@ -515,7 +549,7 @@ unsafe fn manage(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Result<(), S
 unsafe fn global(ptr: *const RefCell<App>, owner: HWND) -> Result<(), String> {
     let mut items = vec![
         Item::Action(1, "Create group from visible windows…".into(), false),
-        Item::Action(2, "Create group from managed windows…".into(), false),
+        Item::Action(2, "Create group from all staged windows…".into(), false),
         Item::Separator,
     ];
     let groups = (*ptr).borrow().custom_groups.groups.clone();
@@ -645,7 +679,8 @@ pub(super) unsafe fn handle(
         1usize as HANDLE,
     );
     let result = if msg == WM_COMMAND && w & 0xffff == NEW_GROUP {
-        prompt(ptr, owner, None, true)
+        let visible = (*ptr).borrow().previews.is_empty();
+        prompt(ptr, owner, None, visible)
     } else if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
         let id = (*ptr)
             .borrow()
