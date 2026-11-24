@@ -38,7 +38,13 @@ impl App {
         if let Some(id) = crate::custom_groups::id(key) {
             return self.custom_members(id);
         }
-        let focus = self.app_focus.get(key).copied().or(self.active);
+        let focus = self.app_focus.get(key).copied().or_else(|| {
+            self.active.filter(|h| {
+                self.previews
+                    .iter()
+                    .any(|p| p.source.handle == *h && p.custom_scope.is_none())
+            })
+        });
         let mut members = self
             .previews
             .iter()
@@ -50,13 +56,22 @@ impl App {
                 {
                     return None;
                 }
-                let saved = p.latest_placement.as_ref().or(p.identity.as_ref());
+                let app_entry = self.app_entry(p.source.handle);
+                let saved = if p.custom_scope.is_some() {
+                    app_entry
+                        .as_ref()
+                        .map(|e| &e.layout)
+                        .or(p.identity.as_ref())
+                } else {
+                    p.latest_placement.as_ref().or(p.identity.as_ref())
+                };
                 let mut frame = saved
                     .and_then(|w| w.frame.or(w.normal_screen))
                     .unwrap_or([0, 0, 800, 600]);
                 let h = platform::hwnd(p.source.handle);
                 let mut current = RECT::default();
-                if p.parking.is_none()
+                if p.custom_scope.is_none()
+                    && p.parking.is_none()
                     && IsIconic(h) == 0
                     && IsWindowVisible(h) != 0
                     && GetWindowRect(h, &mut current) != 0
@@ -156,7 +171,12 @@ impl App {
         }
     }
     pub(super) unsafe fn layout_app_tiles(&mut self) {
+        self.custom_buttons
+            .retain(|id, _| self.custom_groups.group(*id).is_ok());
         if self.auto_hide.hidden {
+            for button in self.custom_buttons.values() {
+                button.hide();
+            }
             self.custom_renderers.clear();
             for (_, h) in &self.controls {
                 ShowWindow(*h, SW_HIDE);
@@ -187,7 +207,12 @@ impl App {
                 .1
                 .push(p.source.handle);
         }
-        for (i, g) in self.custom_groups.groups.iter().enumerate() {
+        for (i, g) in self
+            .custom_groups
+            .ordered(self.active_custom)
+            .into_iter()
+            .enumerate()
+        {
             apps.insert(
                 (format!("\0{i:03}"), crate::custom_groups::key(g.id)),
                 (
@@ -210,7 +235,18 @@ impl App {
         let v = self.viewport();
         let metrics = self.sidebar_metrics();
         let rail = self.sidebar_mode == crate::sidebar_layout::Mode::Icons;
-        let height = self.px(apps.len() as i32 * metrics.step);
+        let group_count = self.custom_groups.groups.len();
+        let active_gap = if self.active_custom.is_some() && group_count > 1 {
+            self.px(10)
+        } else {
+            0
+        };
+        let section_gap = if group_count > 0 && apps.len() > group_count {
+            self.px(16)
+        } else {
+            0
+        };
+        let height = self.px(apps.len() as i32 * metrics.step) + active_gap + section_gap;
         self.scroll = self.scroll.clamp(0, (height - (v[3] - v[1]).max(0)).max(0));
         let info = SCROLLINFO {
             cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
@@ -295,7 +331,9 @@ impl App {
         let mut rendered = std::collections::HashSet::new();
         let mut custom_visible = std::collections::HashSet::new();
         for (index, ((_, key), (name, handles))) in apps.into_iter().enumerate() {
-            let top = v[1] + self.px(index as i32 * metrics.step) - self.scroll;
+            let top = v[1] + self.px(index as i32 * metrics.step) - self.scroll
+                + if index > 0 { active_gap } else { 0 }
+                + if index >= group_count { section_gap } else { 0 };
             let margin = self.px(if rail { 2 } else { 6 });
             let a = [margin, top, v[2] - margin, top + self.px(metrics.body)];
             let canvas = [
@@ -304,6 +342,7 @@ impl App {
                 a[2] - self.px(8),
                 a[3] - self.px(8),
             ];
+            let group_id = crate::custom_groups::id(&key);
             let members = self.app_members(&key);
             let mut scene = if rail {
                 Scene {
@@ -329,13 +368,17 @@ impl App {
                 .iter()
                 .filter(|p| handles.contains(&p.source.handle) && p.presented)
                 .count();
-            let active = self.active_app.as_ref() == Some(&key) && shown > 0;
+            let active = if let Some(id) = group_id {
+                self.active_custom == Some(id)
+            } else {
+                self.active_app.as_ref() == Some(&key) && shown > 0
+            };
             let label = if crate::custom_groups::id(&key).is_some() {
                 let available = members.iter().filter(|m| m.token != 0).count();
                 format!(
-                    "{name} · {available}/{} available{}",
-                    handles.len(),
-                    if active { " · Active" } else { "" }
+                    "{}{name} · {available}/{} available",
+                    if active { "Active · " } else { "" },
+                    handles.len()
                 )
             } else if active && shown < handles.len() {
                 format!("{name} · {shown}/{} shown · Active", handles.len())
@@ -367,12 +410,42 @@ impl App {
                     [
                         a[0] + self.px(40),
                         a[1] + self.px(4),
-                        a[2] - self.px(6),
+                        a[2] - self.px(if group_id.is_some() { 38 } else { 6 }),
                         a[1] + self.px(34),
                     ]
                 },
                 v,
             );
+            if let Some(id) = group_id {
+                if !self.custom_buttons.contains_key(&id) {
+                    if let Ok(button) =
+                        crate::sections::Button::new(self.window, CUSTOM_GROUP_MENU, "⋯", self.font)
+                    {
+                        button.hint("Group actions: Edit members, Park group, Rename, Delete");
+                        self.custom_buttons.insert(id, button);
+                    }
+                }
+                if let Some(menu) = self.custom_buttons.get(&id) {
+                    menu.layout(
+                        if rail {
+                            [
+                                a[2] - self.px(22),
+                                a[1] + self.px(2),
+                                a[2] - self.px(2),
+                                a[1] + self.px(24),
+                            ]
+                        } else {
+                            [
+                                a[2] - self.px(34),
+                                a[1] + self.px(4),
+                                a[2] - self.px(6),
+                                a[1] + self.px(34),
+                            ]
+                        },
+                        v,
+                    );
+                }
+            }
             let order = members
                 .iter()
                 .map(|m| (m.handle, m.token, m.ready))
@@ -521,6 +594,14 @@ impl App {
                     if self.auto_enroll { "" } else { " · Paused" }
                 )
             });
+        let title = if let Some(group) = self
+            .active_custom
+            .and_then(|id| self.custom_groups.group(id).ok())
+        {
+            format!("Active group: {}", group.name)
+        } else {
+            title
+        };
         if crate::sidebar_layout::add_all_layout(
             self.sidebar_mode,
             (client.right as f64 / self.scale).round() as i32,
@@ -553,16 +634,50 @@ impl App {
             paint.backing(backing, self.visuals.panel());
             draw("Use Add all windows, or minimize an app to add it here.\n\nClick a tile to open its windows. Right-click for a spatial overview. Manual Add is in Diagnostics.",[self.px(16),v[1]+self.px(16),v[2]-self.px(16),v[3]],DT_WORDBREAK);
         }
+        if let Some(first) = self.tiles.first() {
+            if self.active_custom.is_some() && self.custom_groups.groups.len() > 1 {
+                let y = first.area[3] + self.px(5);
+                paint.frame(
+                    RECT {
+                        left: self.px(8),
+                        top: y,
+                        right: client.right - self.px(8),
+                        bottom: y + 1,
+                    },
+                    self.visuals.accent(),
+                );
+            }
+        }
+        if !self.custom_groups.groups.is_empty() {
+            if let Some(app) = self
+                .tiles
+                .iter()
+                .find(|t| crate::custom_groups::id(&t.key).is_none())
+            {
+                let y = app.area[1] - self.px(8);
+                paint.frame(
+                    RECT {
+                        left: self.px(8),
+                        top: y,
+                        right: client.right - self.px(8),
+                        bottom: y + 1,
+                    },
+                    self.visuals.border(),
+                );
+            }
+        }
         for t in &self.tiles {
             let a = t.area;
             if a[3] <= v[1] || a[1] >= v[3] {
                 continue;
             }
-            let active = self.active_app.as_ref() == Some(&t.key)
-                && self
-                    .previews
-                    .iter()
-                    .any(|p| p.presented && self.tile_contains(&t.key, p.source.handle));
+            let active = self.active_custom == crate::custom_groups::id(&t.key)
+                && self.active_custom.is_some()
+                || self.active_app.as_ref() == Some(&t.key)
+                    && self
+                        .previews
+                        .iter()
+                        .any(|p| p.presented && self.tile_contains(&t.key, p.source.handle));
             let r = RECT {
                 left: a[0],
                 top: a[1],
@@ -711,6 +826,11 @@ impl App {
                 w.hide();
             }
         }
+        self.capture_app_layouts()?;
+        self.leave_custom(None)?;
+        for handle in &handles {
+            self.restore_app_window(*handle)?;
+        }
         self.activate_stage(&handles, Some(focus), None)?;
         self.active_app = Some(key.into());
         self.app_focus.insert(key.into(), focus);
@@ -720,6 +840,9 @@ impl App {
         Ok(())
     }
     pub(super) unsafe fn open_only(&mut self, handle: u64) -> Result<(), String> {
+        self.open_window_gesture(handle, None)
+    }
+    pub(super) unsafe fn show_one(&mut self, handle: u64) -> Result<(), String> {
         self.cancel_peek();
         self.session.managed(handle)?;
         let index = self
@@ -763,8 +886,13 @@ impl App {
         }
         if result.is_ok() {
             self.active_group = None;
-            self.active_app = Some(key.clone());
-            self.app_focus.insert(key, handle);
+            self.active_app = self
+                .active_custom
+                .map(crate::custom_groups::key)
+                .or(Some(key.clone()));
+            if self.previews[index].custom_scope.is_none() {
+                self.app_focus.insert(key, handle);
+            }
             self.selected = index;
         }
         result

@@ -42,6 +42,8 @@ const STATUS: usize = 305;
 const WINDOWS: usize = 306;
 const LIST_TOGGLE: usize = 307;
 const GRID_SCROLL: usize = 308;
+const GROUP_OPTIONS: usize = 309;
+const ROW_REMOVE: usize = 310;
 struct Entry {
     data: Member,
     renderer: Option<Renderer>,
@@ -72,6 +74,7 @@ struct State {
     menu_open: bool,
     list_visible: bool,
     list_press: Option<(u64, u64)>,
+    remove_target: Option<(u64, u64)>,
 }
 pub struct Window {
     pub handle: HWND,
@@ -121,6 +124,7 @@ impl Window {
             menu_open: false,
             list_visible: true,
             list_press: None,
+            remove_target: None,
         }));
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -159,6 +163,8 @@ impl Window {
             (ONLY, "Open only this window", BS_DEFPUSHBUTTON as u32),
             (OPEN, "Open app", BS_PUSHBUTTON as u32),
             (LIST_TOGGLE, "Hide list", BS_PUSHBUTTON as u32),
+            (GROUP_OPTIONS, "Group actions…", BS_PUSHBUTTON as u32),
+            (ROW_REMOVE, "Remove", BS_PUSHBUTTON as u32),
             (STATUS, "", SS_NOPREFIX | SS_OWNERDRAW),
             (GRID_SCROLL, "", SBS_VERT as u32),
             (
@@ -520,7 +526,16 @@ impl State {
                 0,
                 wide("Segoe UI").as_ptr(),
             );
-            for id in [SPREAD, OPEN, ONLY, LIST_TOGGLE, STATUS, WINDOWS] {
+            for id in [
+                SPREAD,
+                OPEN,
+                ONLY,
+                LIST_TOGGLE,
+                STATUS,
+                WINDOWS,
+                GROUP_OPTIONS,
+                ROW_REMOVE,
+            ] {
                 SendMessageW(GetDlgItem(h, id as i32), WM_SETFONT, font as usize, 1);
             }
             if !self.font.is_null() {
@@ -596,8 +611,27 @@ impl State {
             GetDlgItem(h, STATUS as i32),
             self.px(10),
             r.bottom - self.px(78),
-            (r.right - self.px(20)).max(20),
+            (r.right
+                - self.px(if crate::custom_groups::id(&self.key).is_some() {
+                    154
+                } else {
+                    20
+                }))
+            .max(20),
             self.px(70),
+            1,
+        );
+        let custom = crate::custom_groups::id(&self.key).is_some();
+        ShowWindow(
+            GetDlgItem(h, GROUP_OPTIONS as i32),
+            if custom { SW_SHOWNA } else { SW_HIDE },
+        );
+        MoveWindow(
+            GetDlgItem(h, GROUP_OPTIONS as i32),
+            r.right - self.px(142),
+            r.bottom - self.px(44),
+            self.px(132),
+            self.px(30),
             1,
         );
         let canvas = self.canvas(h);
@@ -633,6 +667,18 @@ impl State {
             .collect::<Vec<_>>();
         rows.sort_by_key(|r| r.1);
         let list = GetDlgItem(h, WINDOWS as i32);
+        if custom {
+            SetPropW(
+                list,
+                windows_sys::core::w!("StageManager.MembershipActions"),
+                1usize as HANDLE,
+            );
+        } else {
+            RemovePropW(
+                list,
+                windows_sys::core::w!("StageManager.MembershipActions"),
+            );
+        }
         SendMessageW(list, LB_SETITEMHEIGHT, 0, self.px(30) as isize);
         if rows != self.list_members || SendMessageW(list, LB_GETCOUNT, 0, 0) != rows.len() as isize
         {
@@ -701,6 +747,7 @@ impl State {
                 }
             }
         }
+        self.layout_remove(h);
         EnableWindow(GetDlgItem(h, OPEN as i32), self.selected.is_some().into());
         EnableWindow(GetDlgItem(h, ONLY as i32), self.selected.is_some().into());
         let title = self
@@ -711,6 +758,8 @@ impl State {
             .unwrap_or("No managed windows in this app");
         let help = if self.spread {
             "Scroll to browse. Hover or arrows select; click/Enter opens only."
+        } else if crate::custom_groups::id(&self.key).is_some() {
+            "Remove drops group membership only. Group actions edits members."
         } else {
             "Click a name or preview to open only. Open app restores all."
         };
@@ -724,6 +773,46 @@ impl State {
             KillTimer(h, 1);
         }
         InvalidateRect(h, null(), 0);
+    }
+    unsafe fn layout_remove(&mut self, h: HWND) {
+        let button = GetDlgItem(h, ROW_REMOVE as i32);
+        self.remove_target = None;
+        if crate::custom_groups::id(&self.key).is_some() && self.list_visible && !self.spread {
+            if let Some(index) = self
+                .list_members
+                .iter()
+                .position(|row| Some(row.0) == self.selected)
+            {
+                let list = GetDlgItem(h, WINDOWS as i32);
+                let mut row = RECT::default();
+                let mut client = RECT::default();
+                GetClientRect(list, &mut client);
+                if SendMessageW(list, LB_GETITEMRECT, index, &mut row as *mut _ as isize)
+                    != LB_ERR as isize
+                    && row.top >= 0
+                    && row.bottom <= client.bottom
+                {
+                    let mut at = POINT {
+                        x: client.right - self.px(70),
+                        y: row.top + self.px(2),
+                    };
+                    MapWindowPoints(list, h, &mut at, 1);
+                    let target = &self.list_members[index];
+                    self.remove_target = Some((target.0, target.1));
+                    SetWindowPos(
+                        button,
+                        HWND_TOP,
+                        at.x,
+                        at.y,
+                        self.px(66),
+                        self.px(26),
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                    return;
+                }
+            }
+        }
+        ShowWindow(button, SW_HIDE);
     }
     unsafe fn paint(&self, h: HWND) {
         let paint = self.visuals.begin();
@@ -741,8 +830,18 @@ impl State {
         };
         paint.backing(footer, self.visuals.panel());
         // Light glass padding; child controls paint their own text alpha.
-        for id in [SPREAD, OPEN, ONLY, LIST_TOGGLE, STATUS, WINDOWS] {
-            if (id == WINDOWS && (!self.list_visible || self.spread))
+        for id in [
+            SPREAD,
+            OPEN,
+            ONLY,
+            LIST_TOGGLE,
+            STATUS,
+            WINDOWS,
+            GROUP_OPTIONS,
+            ROW_REMOVE,
+        ] {
+            if IsWindowVisible(GetDlgItem(h, id as i32)) == 0
+                || (id == WINDOWS && (!self.list_visible || self.spread))
                 || (id == LIST_TOGGLE && self.spread)
             {
                 continue;
@@ -949,6 +1048,17 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         return 0;
     }
+    if msg == WM_COMMAND && w & 0xffff == GROUP_OPTIONS && (w >> 16) as u32 == BN_CLICKED {
+        let target = {
+            let s = (*ptr).borrow();
+            crate::custom_groups::id(&s.key).map(|id| (s.owner, id))
+        };
+        if let Some((owner, id)) = target {
+            hide(h, &*ptr);
+            PostMessageW(owner, MANAGE_GROUP, id as usize, 0);
+        }
+        return 0;
+    }
     if msg == WM_CONTEXTMENU {
         let (target, point) = {
             let Ok(s) = (*ptr).try_borrow() else {
@@ -1142,6 +1252,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 }
             }
             WM_COMMAND => match w & 0xffff {
+                ROW_REMOVE => {
+                    if (w >> 16) as u32 == BN_CLICKED {
+                        if let Some((handle, token)) = s.remove_target {
+                            action = Some((REMOVE_FROM_GROUP, handle, token));
+                        }
+                    }
+                }
                 WINDOWS => {
                     let notification = (w >> 16) as u32;
                     if notification == LBN_SELCHANGE {
@@ -1346,8 +1463,17 @@ unsafe extern "system" fn list_procedure(
     }
     if msg == WM_MOUSEMOVE {
         hover_list_row(parent, list, list_target_at(list, parent, l));
+    } else if msg == WM_VSCROLL {
+        let result = DefSubclassProc(list, msg, w, l);
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.layout_remove(parent);
+        }
+        return result;
     } else if msg == WM_MOUSEWHEEL {
         let result = DefSubclassProc(list, msg, w, l);
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.layout_remove(parent);
+        }
         let mut point = POINT::default();
         if GetCursorPos(&mut point) != 0 && WindowFromPoint(point) == list {
             ScreenToClient(list, &mut point);
@@ -1403,6 +1529,43 @@ mod list_tests {
                 ready: true,
             },
         ]
+    }
+    #[test]
+    fn group_row_remove_posts_membership_action_without_opening_the_window() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            {
+                let mut s = window.state.borrow_mut();
+                s.key = crate::custom_groups::key(1);
+                let mut members = fixture_members();
+                for m in &mut members {
+                    m.ready = false;
+                }
+                s.update(window.handle, members, vec![], Backend::Dwm);
+                assert_eq!(s.remove_target, Some((2, 20)));
+            }
+            assert_ne!(
+                GetWindowLongPtrW(GetDlgItem(window.handle, ROW_REMOVE as i32), GWL_STYLE) as u32
+                    & WS_VISIBLE,
+                0
+            );
+            SendMessageW(
+                window.handle,
+                WM_COMMAND,
+                ROW_REMOVE,
+                GetDlgItem(window.handle, ROW_REMOVE as i32) as isize,
+            );
+            let actions = window.take_actions();
+            assert_eq!(actions.len(), 1);
+            assert_eq!(
+                (actions[0].action, actions[0].handle, actions[0].token),
+                (REMOVE_FROM_GROUP, 2, 20)
+            );
+            let mut s = window.state.borrow_mut();
+            s.list_visible = false;
+            s.layout(window.handle);
+            assert!(s.remove_target.is_none());
+        }
     }
     #[test]
     fn spread_hover_scroll_and_detail_click_keep_selection_passive_until_open_only() {

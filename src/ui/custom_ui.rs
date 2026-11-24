@@ -7,12 +7,12 @@ use crate::{
 };
 pub const MANAGE: u32 = crate::spatial::MANAGE_GROUP;
 pub const ADD: u32 = crate::spatial::ADD_GROUP_WINDOW;
-struct SelectionTicket {
+pub(super) struct SelectionTicket {
     window: HWND,
     marker: String,
 }
 impl SelectionTicket {
-    unsafe fn new(handle: u64) -> Option<Self> {
+    pub(super) unsafe fn new(handle: u64) -> Option<Self> {
         let marker = format!(
             "StageManagerPrototype.Selection.{}.{}",
             handle,
@@ -25,7 +25,7 @@ impl SelectionTicket {
         (SetPropW(window, wide(&marker).as_ptr(), 1usize as HANDLE) != 0)
             .then_some(Self { window, marker })
     }
-    unsafe fn valid(&self) -> bool {
+    pub(super) unsafe fn valid(&self) -> bool {
         GetPropW(self.window, wide(&self.marker).as_ptr()) as usize == 1
     }
 }
@@ -45,6 +45,36 @@ pub(super) unsafe fn marker_matches(e: &Entry) -> bool {
             .is_some_and(|t| t.0 == e.layout.process_created)
 }
 impl App {
+    pub(super) unsafe fn leave_custom(&mut self, next: Option<u64>) -> Result<(), String> {
+        if self.active_custom == next {
+            return Ok(());
+        }
+        if let Some(id) = self.active_custom {
+            if let Ok(group) = self.custom_groups.group(id) {
+                let handles = group
+                    .entries
+                    .iter()
+                    .filter(|e| {
+                        marker_matches(e)
+                            && self.previews.iter().any(|p| {
+                                p.source.handle == e.layout.hwnd
+                                    && p.parking.is_none()
+                                    && p.identity.as_ref().is_some_and(|w| e.matches(w))
+                            })
+                    })
+                    .map(|e| e.layout.hwnd)
+                    .collect::<Vec<_>>();
+                let updates = handles
+                    .into_iter()
+                    .map(|h| self.custom_entry(h))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.custom_groups.autosave(id, updates)?;
+                self.save_preferences();
+            }
+        }
+        self.active_custom = next;
+        Ok(())
+    }
     pub(super) unsafe fn custom_entry(&self, handle: u64) -> Result<Entry, String> {
         let current = self.session.managed(handle)?;
         let p = self
@@ -55,7 +85,7 @@ impl App {
         if p.parking.is_some() {
             return Err("Window is still preparing; try again shortly".into());
         }
-        let mut layout = if p.presented {
+        let mut layout = if p.presented && IsIconic(platform::hwnd(handle)) == 0 {
             platform::snapshot(platform::hwnd(handle), &current.property)?
         } else {
             p.latest_placement.clone().unwrap_or(current)
@@ -66,6 +96,7 @@ impl App {
             .groups
             .iter()
             .flat_map(|g| &g.entries)
+            .chain(self.custom_groups.app_layouts.iter())
             .find(|e| e.matches(&layout) && marker_matches(e))
             .map(|e| e.marker.clone())
             .unwrap_or_else(|| {
@@ -134,6 +165,9 @@ impl App {
         requested: Option<u64>,
     ) -> Result<(), String> {
         self.cancel_peek();
+        self.custom_groups.group(id)?;
+        self.capture_app_layouts()?;
+        self.leave_custom(None)?;
         let entries = self.custom_groups.group(id)?.entries.clone();
         for e in &entries {
             if !self
@@ -162,11 +196,19 @@ impl App {
             })
             .collect::<Vec<_>>();
         if targets.is_empty() {
-            return Err(
-                "This group has no available windows. Add managed windows using Custom groups."
-                    .into(),
-            );
+            self.activate_stage(&[], None, None)?;
+            self.active = None;
+            self.active_custom = Some(id);
+            self.active_app = Some(custom_groups::key(id));
+            self.custom_groups.used(id);
+            self.scroll = 0;
+            self.save_preferences();
+            if let Some(w) = &self.overview {
+                w.hide();
+            }
+            return Ok(());
         }
+        self.capture_app_layouts()?;
         self.remember_presented()?;
         // Park other managed windows through the same switching action as app tiles.
         self.activate_stage(&targets, None, None)?;
@@ -187,6 +229,7 @@ impl App {
                 .find(|p| p.source.handle == e.layout.hwnd)
             {
                 p.latest_placement = Some(layout);
+                p.custom_scope = Some(id);
                 p.presented = true;
                 p.parking = None;
                 p.state = "Shown".into();
@@ -198,36 +241,17 @@ impl App {
         self.session.focus(focus)?;
         self.active = Some(focus);
         self.active_app = Some(custom_groups::key(id));
+        self.active_custom = Some(id);
+        self.custom_groups.used(id);
+        self.scroll = 0;
+        self.save_preferences();
         if let Some(w) = &self.overview {
             w.hide();
         }
         Ok(())
     }
     pub(super) unsafe fn open_custom_only(&mut self, id: u64, handle: u64) -> Result<(), String> {
-        let original = self.session.managed(handle)?;
-        let entry = self
-            .custom_groups
-            .group(id)?
-            .entries
-            .iter()
-            .find(|e| e.layout.hwnd == handle)
-            .ok_or("Window is not in this group")?;
-        if !marker_matches(entry) {
-            return Err("Saved window identity is no longer valid".into());
-        }
-        let placement = custom_groups::visible_placement(
-            entry.placement(&original)?,
-            &self
-                .monitors
-                .iter()
-                .map(|m| [m.area.left, m.area.top, m.area.right, m.area.bottom])
-                .collect::<Vec<_>>(),
-        );
-        self.session.show(handle, Some(&placement))?;
-        if let Some(p) = self.previews.iter_mut().find(|p| p.source.handle == handle) {
-            p.latest_placement = Some(placement);
-        }
-        self.open_only(handle)
+        self.open_window_gesture(handle, Some(id))
     }
     pub(super) unsafe fn save_custom_layout(&mut self, id: u64) -> Result<(), String> {
         let handles = self
@@ -353,6 +377,8 @@ unsafe fn prompt(
             hint:Some("Review the selected windows. App grouping is kept; existing members retain their saved layout."),
             confirm:if existing.is_some(){"Add selected windows"}else{"Create group"},
             readonly:existing.is_some(),
+            selected:None,
+            allow_empty:false,
         },None)?;
     if let Some(answer) = answer {
         let mut app = (*ptr).borrow_mut();
@@ -418,7 +444,7 @@ unsafe fn manage(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Result<(), S
             Item::Action(7, "Park group".into(), false),
             Item::Separator,
             Item::Action(3, "Save current layout".into(), false),
-            Item::Action(4, "Add managed windows…".into(), false),
+            Item::Action(4, "Edit members…".into(), false),
             Item::Action(5, "Rename group…".into(), false),
             Item::Separator,
             Item::Action(6, "Delete group (keep windows managed)".into(), false),
@@ -426,7 +452,7 @@ unsafe fn manage(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Result<(), S
         point(owner),
     )?;
     if action == 4 {
-        return prompt(ptr, owner, Some(id), false);
+        return super::membership_ui::edit(ptr, owner, id);
     }
     let renamed = if action == 5 {
         crate::dialogs::text_prompt(
@@ -459,6 +485,9 @@ unsafe fn manage(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Result<(), S
             }
         }
         6 => {
+            if app.active_custom == Some(id) {
+                app.active_custom = None;
+            }
             app.custom_groups.delete(id);
             app.save_preferences();
             if let Some(w) = &app.overview {
@@ -566,6 +595,7 @@ unsafe fn add_window(
     } else if choice >= 1000 {
         if let Some(g) = groups.get((choice - 1000) as usize) {
             app.custom_groups.add(g.id, e)?;
+            app.adopt_active_members(g.id)?;
         }
     }
     app.save_preferences();
@@ -579,8 +609,14 @@ pub(super) unsafe fn handle(
     w: WPARAM,
     l: LPARAM,
 ) -> bool {
-    if !((msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUPS) || msg == MANAGE || msg == ADD) {
+    if !((msg == WM_COMMAND && matches!(w & 0xffff, CUSTOM_GROUPS | CUSTOM_GROUP_MENU))
+        || msg == MANAGE
+        || msg == ADD)
+    {
         return false;
+    }
+    if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU && (w >> 16) as u32 != BN_CLICKED {
+        return true;
     }
     let property = windows_sys::core::w!("StageManager.CustomMenuOpen");
     if !GetPropW(owner, property).is_null() {
@@ -597,10 +633,24 @@ pub(super) unsafe fn handle(
         windows_sys::core::w!("StageManager.MenuOpen"),
         1usize as HANDLE,
     );
-    let result = match msg {
-        MANAGE => manage(ptr, owner, w as u64),
-        ADD => add_window(ptr, owner, w as u64, l as u64),
-        _ => global(ptr, owner),
+    let result = if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
+        let id = (*ptr)
+            .borrow()
+            .custom_buttons
+            .iter()
+            .find(|(_, button)| button.handle == l as HWND)
+            .map(|(id, _)| *id);
+        if let Some(id) = id {
+            manage(ptr, owner, id)
+        } else {
+            Ok(())
+        }
+    } else {
+        match msg {
+            MANAGE => manage(ptr, owner, w as u64),
+            ADD => add_window(ptr, owner, w as u64, l as u64),
+            _ => global(ptr, owner),
+        }
     };
     RemovePropW(owner, property);
     RemovePropW(owner, windows_sys::core::w!("StageManager.MenuOpen"));

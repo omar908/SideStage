@@ -33,6 +33,8 @@ pub struct Group {
 #[serde(default)]
 pub struct Book {
     pub groups: Vec<Group>,
+    pub app_layouts: Vec<Entry>,
+    recent: Vec<u64>,
     next: u64,
 }
 /// Keep a fully off-screen saved arrangement recoverable after monitor changes.
@@ -66,6 +68,15 @@ pub fn id(key: &str) -> Option<u64> {
 }
 impl Book {
     pub fn validate(&self) -> Result<(), String> {
+        if self.app_layouts.len() > crate::model::MAX_MANAGED || self.recent.len() > 64 {
+            return Err("Too many saved layouts".into());
+        }
+        let mut seen = std::collections::HashSet::new();
+        if self.app_layouts.iter().any(|e| {
+            !seen.insert(e.layout.hwnd) || !e.marker.starts_with("StageManagerPrototype.Workspace.")
+        }) {
+            return Err("Invalid app layout identity".into());
+        }
         if self.groups.len() > 64 {
             return Err("Too many custom groups".into());
         }
@@ -95,6 +106,39 @@ impl Book {
             }
         }
         Ok(())
+    }
+    pub fn remember_app(&mut self, entry: Entry) {
+        if let Some(existing) = self
+            .app_layouts
+            .iter_mut()
+            .find(|e| e.layout.hwnd == entry.layout.hwnd)
+        {
+            *existing = entry;
+        } else if self.app_layouts.len() < crate::model::MAX_MANAGED {
+            self.app_layouts.push(entry);
+        }
+    }
+    pub fn app_entry(&self, current: &SavedWindow) -> Option<&Entry> {
+        self.app_layouts.iter().find(|e| e.matches(current))
+    }
+    pub fn used(&mut self, id: u64) {
+        self.recent.retain(|g| *g != id);
+        if self.groups.iter().any(|g| g.id == id) {
+            self.recent.insert(0, id);
+        }
+    }
+    pub fn ordered(&self, active: Option<u64>) -> Vec<&Group> {
+        let mut groups = self.groups.iter().collect::<Vec<_>>();
+        groups.sort_by_key(|g| {
+            (
+                if active == Some(g.id) { 0 } else { 1 },
+                self.recent
+                    .iter()
+                    .position(|id| *id == g.id)
+                    .unwrap_or(usize::MAX),
+            )
+        });
+        groups
     }
     pub fn group(&self, id: u64) -> Result<&Group, String> {
         self.groups
@@ -173,17 +217,48 @@ impl Book {
         }
         Ok(())
     }
+    pub fn autosave(&mut self, id: u64, updates: Vec<Entry>) -> Result<(), String> {
+        let g = self
+            .groups
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or("Group no longer exists")?;
+        for update in updates {
+            if let Some(entry) = g
+                .entries
+                .iter_mut()
+                .find(|e| e.matches(&update.layout) && e.marker == update.marker)
+            {
+                *entry = update;
+            }
+        }
+        Ok(())
+    }
+    pub fn set_members(&mut self, id: u64, entries: Vec<Entry>) -> Result<(), String> {
+        let mut edited = self.clone();
+        edited
+            .groups
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or("Group no longer exists")?
+            .entries = entries;
+        edited.validate()?;
+        *self = edited;
+        Ok(())
+    }
     pub fn remove(&mut self, id: u64, handle: u64) {
         if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
             g.entries.retain(|e| e.layout.hwnd != handle);
         }
     }
     pub fn forget(&mut self, handle: u64) {
+        self.app_layouts.retain(|e| e.layout.hwnd != handle);
         for g in &mut self.groups {
             g.entries.retain(|e| e.layout.hwnd != handle);
         }
     }
     pub fn delete(&mut self, id: u64) {
+        self.recent.retain(|g| *g != id);
         self.groups.retain(|g| g.id != id);
     }
 }
@@ -266,6 +341,83 @@ mod tests {
             visible_placement(layout.clone(), &[[-1920, 0, 0, 1080]]),
             layout
         );
+    }
+    #[test]
+    fn autosave_updates_only_current_members_of_the_requested_group() {
+        let mut b = Book::default();
+        let a = b.create("Work", vec![entry(0)]).unwrap();
+        let other = b.create("Research", vec![entry(300)]).unwrap();
+        b.autosave(a, vec![entry(600)]).unwrap();
+        assert_eq!(b.group(a).unwrap().entries[0].layout.normal[0], 600);
+        assert_eq!(b.group(other).unwrap().entries[0].layout.normal[0], 300);
+        let mut stale = entry(900);
+        stale.marker.push_str(".other");
+        b.autosave(a, vec![stale]).unwrap();
+        assert_eq!(b.group(a).unwrap().entries[0].layout.normal[0], 600);
+        b.remove(a, 1);
+        b.autosave(a, vec![entry(900)]).unwrap();
+        assert!(b.group(a).unwrap().entries.is_empty());
+    }
+    #[test]
+    fn checklist_membership_edits_are_atomic_and_allow_empty_groups() {
+        let mut b = Book::default();
+        let a = b.create("Work", vec![entry(0)]).unwrap();
+        let other = b.create("Research", vec![entry(300)]).unwrap();
+        let before = b.clone();
+        assert!(b.set_members(a, vec![entry(600), entry(600)]).is_err());
+        assert_eq!(b, before);
+        b.set_members(a, vec![]).unwrap();
+        assert!(b.group(a).unwrap().entries.is_empty());
+        assert_eq!(b.group(other).unwrap().entries[0].layout.normal[0], 300);
+    }
+    #[test]
+    fn app_layouts_are_independent_from_custom_autosave_and_survive_roundtrip() {
+        let mut b = Book::default();
+        let a = b.create("Work", vec![entry(300)]).unwrap();
+        let other = b.create("Research", vec![entry(600)]).unwrap();
+        b.remember_app(entry(0));
+        b.autosave(a, vec![entry(900)]).unwrap();
+        b.used(a);
+        assert_eq!(b.app_entry(&entry(900).layout).unwrap().layout.normal[0], 0);
+        assert_eq!(b.group(other).unwrap().entries[0].layout.normal[0], 600);
+        let loaded: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        loaded.validate().unwrap();
+        assert_eq!(b, loaded);
+        b.remember_app(entry(50));
+        assert_eq!(b.group(a).unwrap().entries[0].layout.normal[0], 900);
+        assert_eq!(b.app_layouts[0].layout.normal[0], 50);
+    }
+    #[test]
+    fn recent_groups_change_order_only_when_used_and_active_stays_first() {
+        let mut b = Book::default();
+        let a = b.create("Work", vec![entry(0)]).unwrap();
+        let c = b.create("Research", vec![entry(300)]).unwrap();
+        let d = b.create("Other", vec![entry(600)]).unwrap();
+        b.used(c);
+        b.used(d);
+        assert_eq!(
+            b.ordered(Some(a)).iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![a, d, c]
+        );
+        assert_eq!(
+            b.ordered(None).iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![d, c, a]
+        );
+        b.remove(d, 1);
+        assert_eq!(b.ordered(Some(d))[0].id, d);
+        b.delete(d);
+        assert_eq!(b.ordered(None)[0].id, c);
+    }
+    #[test]
+    fn minimizing_member_removes_only_that_groups_membership() {
+        let mut b = Book::default();
+        let a = b.create("Work", vec![entry(0)]).unwrap();
+        let c = b.create("Research", vec![entry(300)]).unwrap();
+        b.remember_app(entry(50));
+        b.remove(a, 1);
+        assert!(b.group(a).unwrap().entries.is_empty());
+        assert_eq!(b.group(c).unwrap().entries.len(), 1);
+        assert_eq!(b.app_layouts[0].layout.normal[0], 50);
     }
     #[test]
     fn groups_roundtrip_and_keep_unavailable_entries() {

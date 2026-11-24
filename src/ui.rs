@@ -3,6 +3,8 @@ mod auto_hide_ui;
 mod background_ui;
 mod custom_ui;
 mod group_actions;
+mod group_flow;
+mod membership_ui;
 mod panel_menu;
 mod peek_ui;
 mod preferences_ui;
@@ -45,6 +47,7 @@ impl PendingParking {
     }
 }
 struct Preview {
+    custom_scope: Option<u64>,
     source: Candidate,
     chrome: crate::cards::Chrome,
     parking: Option<PendingParking>,
@@ -89,6 +92,7 @@ struct App {
     desktop_gate: crate::desktop::Gate,
     enabled_since: u32,
     pending_minimize: Vec<(u64, Instant)>,
+    minimize_groups: std::collections::HashMap<u64, u64>,
     ignore_minimize: std::collections::HashMap<u64, Instant>,
     scroll: i32,
     wheel_remainder: i32,
@@ -105,6 +109,8 @@ struct App {
     active_group: Option<crate::groups::Id>,
     groups: crate::groups::Book,
     custom_groups: crate::custom_groups::Book,
+    active_custom: Option<u64>,
+    custom_buttons: std::collections::HashMap<u64, crate::sections::Button>,
     custom_renderers: std::collections::HashMap<(String, u64, u64), Renderer>,
     view: crate::groups::View,
     density: crate::groups::Density,
@@ -1077,12 +1083,14 @@ impl App {
         self.auto_enroll = false;
         self.watch.take();
         self.pending_minimize.clear();
+        self.minimize_groups.clear();
         if !self.previews.iter().any(|p| p.parking.is_some()) {
             KillTimer(self.window, 3);
         }
         SetWindowTextW(self.control(AUTO), wide("Resume").as_ptr());
     }
     unsafe fn add_source(&mut self, c: Candidate, from_minimize: bool) -> Result<(), String> {
+        let source_handle = c.handle;
         if self.previews.len() >= crate::model::MAX_MANAGED {
             return Err("Sidebar capacity (128) reached; source left alone".into());
         }
@@ -1111,6 +1119,7 @@ impl App {
         if let Err(error) = moved {
             if let Err(restore) = self.session.restore(Some(c.handle)) {
                 self.previews.push(Preview {
+                    custom_scope: None,
                     source: c.clone(),
                     chrome,
                     parking: None,
@@ -1126,6 +1135,7 @@ impl App {
         }
         let identity = self.session.managed(c.handle)?;
         self.previews.push(Preview {
+            custom_scope: None,
             source: c,
             chrome,
             parking: from_minimize.then(PendingParking::new),
@@ -1140,6 +1150,7 @@ impl App {
             }
             .into(),
         });
+        self.adopt_app_layout(source_handle);
         self.selected = self.previews.len() - 1;
         if from_minimize {
             SetTimer(self.window, 3, 100, None);
@@ -1161,6 +1172,16 @@ impl App {
         if self.pending_minimize.len() < crate::model::MAX_MANAGED
             && !self.pending_minimize.iter().any(|p| p.0 == handle)
         {
+            self.minimize_groups.remove(&handle);
+            if let Some(id) = self.active_custom {
+                if self.custom_groups.group(id).is_ok_and(|g| {
+                    g.entries
+                        .iter()
+                        .any(|e| e.layout.hwnd == handle && custom_ui::marker_matches(e))
+                }) {
+                    self.minimize_groups.insert(handle, id);
+                }
+            }
             self.pending_minimize.push((handle, Instant::now()));
             SetTimer(self.window, 3, 100, None);
         }
@@ -1237,14 +1258,19 @@ impl App {
         for (handle, started) in pending {
             let h = platform::hwnd(handle);
             if IsWindow(h) == 0 {
+                self.minimize_groups.remove(&handle);
                 continue;
             }
             if IsIconic(h) == 0 {
                 if started.elapsed().as_secs_f64() < 1.0 {
                     self.pending_minimize.push((handle, started));
+                } else {
+                    self.minimize_groups.remove(&handle);
                 }
                 continue;
             }
+            let removing_from_group = self.minimize_groups.contains_key(&handle);
+            let previous_scroll = self.scroll;
             let result =
                 if let Some(index) = self.previews.iter().position(|p| p.source.handle == handle) {
                     match self.session.managed(handle) {
@@ -1272,6 +1298,9 @@ impl App {
                                     }
                                 }
                             }
+                            if let Err(e) = self.capture_app_window(handle) {
+                                self.notice = e;
+                            }
                             let result = self.session.begin_minimized_parking(h, observed.as_ref());
                             if result.is_ok() {
                                 self.previews[index].presented = false;
@@ -1281,7 +1310,9 @@ impl App {
                                     self.active = None;
                                 }
                                 self.selected = index;
-                                self.reveal_selected();
+                                if !removing_from_group {
+                                    self.reveal_selected();
+                                }
                             }
                             result
                         }
@@ -1291,6 +1322,15 @@ impl App {
                 } else {
                     continue;
                 };
+            if result.is_ok() {
+                self.remove_minimized_membership(handle);
+                self.save_preferences();
+            } else {
+                self.minimize_groups.remove(&handle);
+            }
+            if removing_from_group {
+                self.scroll = previous_scroll;
+            }
             self.notice = match result {
                 Ok(()) => "Preparing minimized window for the sidebar.".into(),
                 Err(e) => e,
@@ -1379,6 +1419,9 @@ impl App {
         Ok(())
     }
     unsafe fn finish_all(&mut self) -> Result<(), String> {
+        let _ = self.capture_app_layouts();
+        // Recovery must remain available even if a group snapshot cannot be saved.
+        let _ = self.leave_custom(None);
         self.remember_presented()?;
         let mut errors = Vec::new();
         for p in &self.previews {
@@ -1454,6 +1497,7 @@ impl App {
         for h in targets {
             self.session.managed(*h)?;
         }
+        self.leave_custom(None)?;
         for p in &mut self.previews {
             if targets.contains(&p.source.handle) {
                 p.parking = None;
@@ -1572,7 +1616,9 @@ impl App {
             .find(|p| p.presented && p.source.handle == foreground)
         {
             let key = p.chrome.app_key.clone();
-            self.app_focus.insert(key.clone(), foreground);
+            if p.custom_scope.is_none() {
+                self.app_focus.insert(key.clone(), foreground);
+            }
             if !self.active_app.as_ref().is_some_and(|key| {
                 crate::custom_groups::id(key).is_some() && self.tile_contains(key, foreground)
             }) {
@@ -2548,6 +2594,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         desktop_gate: crate::desktop::Gate::default(),
         enabled_since: 0,
         pending_minimize: Vec::new(),
+        minimize_groups: Default::default(),
         ignore_minimize: std::collections::HashMap::new(),
         scroll: 0,
         wheel_remainder: 0,
@@ -2564,6 +2611,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         active_group: None,
         groups: crate::groups::Book::default(),
         custom_groups: prefs.custom_groups,
+        active_custom: None,
+        custom_buttons: Default::default(),
         custom_renderers: Default::default(),
         view: crate::groups::View::Applications,
         density: crate::groups::Density::Preview,
@@ -2640,6 +2689,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 let thumbnail = Renderer::create(Backend::Dwm, h, platform::hwnd(c.handle))?;
                 let chrome = crate::cards::Chrome::new(h, platform::hwnd(c.handle), state.font)?;
                 state.previews.push(Preview {
+                    custom_scope: None,
                     source: c,
                     chrome,
                     parking: None,
