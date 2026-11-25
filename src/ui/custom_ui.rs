@@ -7,6 +7,7 @@ use crate::{
 };
 pub const MANAGE: u32 = crate::spatial::MANAGE_GROUP;
 pub const ADD: u32 = crate::spatial::ADD_GROUP_WINDOW;
+pub const REPLACE: u32 = crate::spatial::REPLACE_GROUP_WINDOW;
 pub(super) struct SelectionTicket {
     window: HWND,
     marker: String,
@@ -140,6 +141,7 @@ impl App {
                                 })
                         });
                         Member {
+                            closed: p.is_none() && !marker_matches(e),
                             handle: e.layout.hwnd,
                             token: p.map(|p| p.chrome.token).unwrap_or(0),
                             title: if p.is_some() {
@@ -656,7 +658,8 @@ pub(super) unsafe fn handle(
 ) -> bool {
     if !((msg == WM_COMMAND && matches!(w & 0xffff, CUSTOM_GROUPS | CUSTOM_GROUP_MENU | NEW_GROUP))
         || msg == MANAGE
-        || msg == ADD)
+        || msg == ADD
+        || msg == REPLACE)
     {
         return false;
     }
@@ -697,6 +700,7 @@ pub(super) unsafe fn handle(
         match msg {
             MANAGE => manage(ptr, owner, w as u64),
             ADD => add_window(ptr, owner, w as u64, l as u64),
+            REPLACE => super::replacement_ui::replace(ptr, owner, w as u64, l as u64),
             _ => global(ptr, owner),
         }
     };

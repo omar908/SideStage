@@ -80,6 +80,7 @@ impl App {
                     frame = [current.left, current.top, current.right, current.bottom];
                 }
                 Some(Member {
+                    closed: false,
                     handle: p.source.handle,
                     token: p.chrome.token,
                     title: p.source.title.clone(),

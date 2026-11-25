@@ -9,6 +9,7 @@ mod membership_ui;
 mod panel_menu;
 mod peek_ui;
 mod preferences_ui;
+mod replacement_ui;
 use crate::controls::*;
 use crate::{
     platform::{self, wide, Candidate, Handle, Monitor},
@@ -2047,6 +2048,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | crate::spatial::ACTION
             | custom_ui::MANAGE
             | custom_ui::ADD
+            | custom_ui::REPLACE
     ) {
         return DefWindowProcW(h, msg, w, l);
     }

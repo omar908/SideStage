@@ -92,7 +92,7 @@ impl App {
             .filter(|e| custom_ui::marker_matches(e))
             .cloned()
     }
-    unsafe fn apply_entry(
+    pub(super) unsafe fn apply_entry(
         &mut self,
         handle: u64,
         entry: &Entry,

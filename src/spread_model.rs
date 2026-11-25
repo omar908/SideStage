@@ -156,6 +156,7 @@ mod tests {
     fn members(count: usize) -> Vec<Member> {
         (0..count)
             .map(|i| Member {
+                closed: false,
                 handle: i as u64 + 1,
                 token: i as u64 + 100,
                 title: format!("Explorer folder {i}"),

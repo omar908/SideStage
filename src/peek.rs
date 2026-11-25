@@ -259,6 +259,7 @@ mod tests {
             );
             assert_eq!(GetForegroundWindow(), before);
             window.state.borrow_mut().member = Some(Member {
+                closed: false,
                 handle: 42,
                 token: 123,
                 title: "Fixture".into(),

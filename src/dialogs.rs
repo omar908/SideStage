@@ -94,6 +94,7 @@ struct State {
     count: usize,
     picker: bool,
     allow_empty: bool,
+    single_selection: bool,
     validate: Option<Validator>,
     done: Option<Option<Answer>>,
     dpi: u32,
@@ -231,6 +232,28 @@ pub unsafe fn labelled_prompt(
     labels: PromptLabels<'_>,
     validate: Option<Validator>,
 ) -> Result<Option<Answer>, String> {
+    run_prompt(owner, title, initial, items, labels, validate, false)
+}
+/// Single highlighted row, without checkboxes, for explicit window replacement.
+pub unsafe fn select_window(
+    owner: HWND,
+    group: &str,
+    items: &[String],
+) -> Result<Option<usize>, String> {
+    Ok(run_prompt(owner, "Replace closed window", group, Some(items), PromptLabels {
+        field: "Group", hint: Some("Choose one staged window. It inherits the closed window's saved position and size in this group only."),
+        confirm: "Replace window", readonly: true, selected: Some(&[]), allow_empty: false,
+    }, None, true)?.and_then(|answer| answer.selected.first().copied()))
+}
+unsafe fn run_prompt(
+    owner: HWND,
+    title: &str,
+    initial: &str,
+    items: Option<&[String]>,
+    labels: PromptLabels<'_>,
+    validate: Option<Validator>,
+    single_selection: bool,
+) -> Result<Option<Answer>, String> {
     let PromptLabels {
         field,
         hint,
@@ -268,6 +291,7 @@ pub unsafe fn labelled_prompt(
         count: items.map(|v| v.len()).unwrap_or(0),
         picker: items.is_some(),
         allow_empty,
+        single_selection,
         done: None,
         dpi: 0,
     }));
@@ -363,6 +387,14 @@ pub unsafe fn labelled_prompt(
                 WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL,
             );
             populate_checklist(s.list, items, selected);
+            if single_selection {
+                SendMessageW(
+                    s.list,
+                    LVM_SETEXTENDEDLISTVIEWSTYLE,
+                    LVS_EX_CHECKBOXES as usize,
+                    0,
+                );
+            }
         }
         s.dpi = 0;
         s.layout(h);
@@ -381,7 +413,11 @@ pub unsafe fn labelled_prompt(
     EnableWindow(owner, 0);
     ShowWindow(h, SW_SHOW);
     SetForegroundWindow(h);
-    SetFocus(state.borrow().edit);
+    SetFocus(if single_selection {
+        state.borrow().list
+    } else {
+        state.borrow().edit
+    });
     SendMessageW(state.borrow().edit, EM_SETSEL, 0, -1);
     let mut quit = None;
     loop {
@@ -479,7 +515,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     SetWindowTextW(s.hint, wide(&error).as_ptr());
                     return 0;
                 }
-                let selected = checked_rows(s.list, s.count);
+                let selected = if s.single_selection {
+                    selected_row(s.list)
+                } else {
+                    checked_rows(s.list, s.count)
+                };
                 if s.picker && !s.allow_empty && selected.is_empty() {
                     SetWindowTextW(s.hint, wide("Select at least one window.").as_ptr());
                     return 0;
@@ -547,6 +587,14 @@ unsafe fn populate_checklist(list: HWND, items: &[String], selected: Option<&[us
         SendMessageW(list, LVM_SETITEMSTATE, i, &item as *const _ as isize);
     }
 }
+unsafe fn selected_row(list: HWND) -> Vec<usize> {
+    let row = SendMessageW(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
+    if row < 0 {
+        vec![]
+    } else {
+        vec![row as usize]
+    }
+}
 unsafe fn checked_rows(list: HWND, count: usize) -> Vec<usize> {
     (0..count)
         .filter(|i| {
@@ -557,6 +605,53 @@ unsafe fn checked_rows(list: HWND, count: usize) -> Vec<usize> {
 #[cfg(test)]
 mod checklist_tests {
     use super::*;
+    #[test]
+    fn native_window_picker_requires_one_highlighted_row_and_keeps_checkboxes_out() {
+        unsafe {
+            let init = INITCOMMONCONTROLSEX {
+                dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
+                dwICC: ICC_LISTVIEW_CLASSES,
+            };
+            InitCommonControlsEx(&init);
+            let list = CreateWindowExW(
+                0,
+                wide("SysListView32").as_ptr(),
+                wide("").as_ptr(),
+                LVS_REPORT | LVS_SINGLESEL,
+                0,
+                0,
+                400,
+                200,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!list.is_null());
+            populate_checklist(list, &["One".into(), "Two".into()], Some(&[]));
+            SendMessageW(
+                list,
+                LVM_SETEXTENDEDLISTVIEWSTYLE,
+                LVS_EX_CHECKBOXES as usize,
+                0,
+            );
+            assert!(selected_row(list).is_empty());
+            let state = LVITEMW {
+                stateMask: LVIS_SELECTED,
+                state: LVIS_SELECTED,
+                ..Default::default()
+            };
+            SendMessageW(list, LVM_SETITEMSTATE, 0, &state as *const _ as isize);
+            assert_eq!(selected_row(list), vec![0]);
+            SendMessageW(list, LVM_SETITEMSTATE, 1, &state as *const _ as isize);
+            assert_eq!(selected_row(list), vec![1]);
+            assert_eq!(
+                SendMessageW(list, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) as u32 & LVS_EX_CHECKBOXES,
+                0
+            );
+            DestroyWindow(list);
+        }
+    }
     #[test]
     fn native_checkboxes_start_with_exact_membership_and_can_be_cleared() {
         unsafe {
