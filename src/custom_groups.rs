@@ -29,9 +29,17 @@ pub struct Group {
     pub name: String,
     pub entries: Vec<Entry>,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Order {
+    #[default]
+    Manual,
+    RecentlyUsed,
+}
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Book {
+    pub order: Order,
     pub groups: Vec<Group>,
     pub app_layouts: Vec<Entry>,
     recent: Vec<u64>,
@@ -129,6 +137,9 @@ impl Book {
     }
     pub fn ordered(&self, active: Option<u64>) -> Vec<&Group> {
         let mut groups = self.groups.iter().collect::<Vec<_>>();
+        if self.order == Order::Manual {
+            return groups;
+        }
         groups.sort_by_key(|g| {
             (
                 if active == Some(g.id) { 0 } else { 1 },
@@ -139,6 +150,59 @@ impl Book {
             )
         });
         groups
+    }
+    /// The vector is the persistent manual order; MRU never mutates it.
+    pub fn move_group(&mut self, id: u64, up: bool) -> Result<bool, String> {
+        if self.order != Order::Manual {
+            return Err("Switch Group order to Manual before moving groups".into());
+        }
+        let index = self
+            .groups
+            .iter()
+            .position(|g| g.id == id)
+            .ok_or("Group no longer exists")?;
+        if (up && index == 0) || (!up && index + 1 == self.groups.len()) {
+            return Ok(false);
+        }
+        let before = if up {
+            Some(self.groups[index - 1].id)
+        } else {
+            self.groups.get(index + 2).map(|g| g.id)
+        };
+        self.move_before(id, before)
+    }
+    /// Shared insertion action for dragging; None appends after the final group.
+    pub fn move_before(&mut self, id: u64, before: Option<u64>) -> Result<bool, String> {
+        if self.order != Order::Manual {
+            return Err("Group dragging requires Manual order".into());
+        }
+        let source = self
+            .groups
+            .iter()
+            .position(|g| g.id == id)
+            .ok_or("Group no longer exists")?;
+        let destination = match before {
+            Some(target) => self
+                .groups
+                .iter()
+                .position(|g| g.id == target)
+                .ok_or("Drop target no longer exists")?,
+            None => self.groups.len(),
+        };
+        let destination = if destination > source {
+            destination - 1
+        } else {
+            destination
+        };
+        if source == destination {
+            return Ok(false);
+        }
+        let group = self.groups.remove(source);
+        self.groups.insert(destination, group);
+        Ok(true)
+    }
+    pub fn active_first(&self) -> bool {
+        self.order == Order::RecentlyUsed
     }
     pub fn group(&self, id: u64) -> Result<&Group, String> {
         self.groups
@@ -478,8 +542,150 @@ mod tests {
         assert_eq!(b.app_layouts[0].layout.normal[0], 50);
     }
     #[test]
-    fn recent_groups_change_order_only_when_used_and_active_stays_first() {
+    fn drag_insertions_and_menu_moves_share_ordering_without_editing_group_contents() {
         let mut b = Book::default();
+        let a = b.create("A", vec![entry(0)]).unwrap();
+        let c = b.create("B", vec![entry(300)]).unwrap();
+        let d = b.create("C", vec![entry(600)]).unwrap();
+        let originals = b.groups.clone();
+        assert!(b.move_before(a, None).unwrap());
+        assert_eq!(
+            b.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![c, d, a]
+        );
+        assert!(b.move_before(a, Some(c)).unwrap());
+        assert_eq!(
+            b.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![a, c, d]
+        );
+        assert!(b.move_before(a, Some(d)).unwrap());
+        assert_eq!(
+            b.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![c, a, d]
+        );
+        let before = b.clone();
+        assert!(!b.move_before(a, Some(a)).unwrap());
+        assert!(!b.move_before(a, Some(d)).unwrap());
+        assert!(b.move_before(a, Some(999)).is_err());
+        assert!(b.move_before(999, None).is_err());
+        assert_eq!(b, before);
+        b.move_group(a, true).unwrap();
+        assert_eq!(
+            b.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![a, c, d]
+        );
+        for g in originals {
+            assert_eq!(b.group(g.id).unwrap(), &g);
+        }
+        b.order = Order::RecentlyUsed;
+        let recent = b.clone();
+        assert!(b.move_before(a, None).is_err());
+        assert_eq!(b, recent);
+    }
+    #[test]
+    fn manual_is_default_and_activation_cannot_reorder_even_empty_groups() {
+        let mut b = Book::default();
+        let a = b.create("First", vec![entry(0)]).unwrap();
+        let c = b.create("Second", vec![entry(300)]).unwrap();
+        let d = b.create("Third", vec![entry(600)]).unwrap();
+        b.remove(c, 1);
+        for active in [d, c, a, d] {
+            b.used(active);
+            assert_eq!(
+                b.ordered(Some(active))
+                    .iter()
+                    .map(|g| g.id)
+                    .collect::<Vec<_>>(),
+                vec![a, c, d]
+            );
+        }
+        assert_eq!(b.order, Order::Manual);
+        assert!(!b.active_first());
+    }
+    #[test]
+    fn manual_moves_preserve_members_layouts_ids_and_reject_invalid_or_boundary_moves() {
+        let mut b = Book::default();
+        let a = b.create("First", vec![entry(0)]).unwrap();
+        let c = b.create("Second", vec![entry(300)]).unwrap();
+        let d = b.create("Third", vec![entry(600)]).unwrap();
+        let original = b.groups.clone();
+        assert!(!b.move_group(a, true).unwrap());
+        assert!(!b.move_group(d, false).unwrap());
+        assert!(b.move_group(999, true).is_err());
+        assert_eq!(b.groups, original);
+        assert!(b.move_group(c, true).unwrap());
+        assert_eq!(
+            b.ordered(Some(a)).iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![c, a, d]
+        );
+        assert!(b.move_group(a, false).unwrap());
+        assert_eq!(
+            b.ordered(Some(a)).iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![c, d, a]
+        );
+        for g in original {
+            assert_eq!(b.group(g.id).unwrap(), &g);
+        }
+        let loaded: Book = serde_json::from_slice(&serde_json::to_vec(&b).unwrap()).unwrap();
+        assert_eq!(loaded, b);
+    }
+    #[test]
+    fn switching_order_modes_keeps_independent_manual_order_and_live_recent_history() {
+        let mut b = Book::default();
+        let a = b.create("First", vec![entry(0)]).unwrap();
+        let c = b.create("Second", vec![entry(300)]).unwrap();
+        let d = b.create("Third", vec![entry(600)]).unwrap();
+        b.move_group(c, true).unwrap();
+        b.used(c);
+        b.used(d);
+        b.order = Order::RecentlyUsed;
+        assert_eq!(
+            b.ordered(Some(a)).iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![a, d, c]
+        );
+        let before = b.clone();
+        assert!(b.move_group(a, true).is_err());
+        assert_eq!(b, before);
+        b.order = Order::Manual;
+        assert_eq!(
+            b.ordered(Some(d)).iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![c, a, d]
+        );
+        b.delete(a);
+        let new = b.create("New", vec![entry(900)]).unwrap();
+        assert_eq!(
+            b.ordered(Some(d)).iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![c, d, new]
+        );
+    }
+    #[test]
+    fn legacy_group_preferences_load_in_manual_order_without_losing_recent_history() {
+        let mut b = Book::default();
+        let a = b.create("First", vec![entry(0)]).unwrap();
+        let c = b.create("Second", vec![entry(300)]).unwrap();
+        b.used(c);
+        let mut value = serde_json::to_value(&b).unwrap();
+        value.as_object_mut().unwrap().remove("order");
+        let mut loaded: Book = serde_json::from_value(value).unwrap();
+        loaded.validate().unwrap();
+        assert_eq!(loaded.order, Order::Manual);
+        assert_eq!(
+            loaded
+                .ordered(Some(c))
+                .iter()
+                .map(|g| g.id)
+                .collect::<Vec<_>>(),
+            vec![a, c]
+        );
+        loaded.order = Order::RecentlyUsed;
+        assert_eq!(loaded.ordered(None)[0].id, c);
+    }
+    #[test]
+    fn recent_groups_change_order_only_when_used_and_active_stays_first() {
+        let mut b = Book {
+            order: Order::RecentlyUsed,
+            ..Default::default()
+        };
         let a = b.create("Work", vec![entry(0)]).unwrap();
         let c = b.create("Research", vec![entry(300)]).unwrap();
         let d = b.create("Other", vec![entry(600)]).unwrap();

@@ -11,8 +11,14 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::{InvalidateRect, MapWindowPoints, HFONT},
     System::LibraryLoader::GetModuleHandleW,
-    UI::{Controls::*, Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
+    UI::{
+        Controls::*,
+        Input::KeyboardAndMouse::IsWindowEnabled,
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::*,
+    },
 };
+pub const GROUP_DRAG_BEGIN: u32 = WM_APP + 25;
 pub struct Button {
     pub handle: HWND,
     owner: HWND,
@@ -45,6 +51,12 @@ impl Button {
         );
         if h.is_null() {
             return Err(platform::err("Create group control"));
+        }
+        if id == APP_TOGGLE
+            && SetWindowSubclass(h, Some(group_drag_button), APP_TOGGLE, owner as usize) == 0
+        {
+            DestroyWindow(h);
+            return Err(platform::err("Bind group dragging"));
         }
         crate::appearance::style_button(h);
         SendMessageW(h, WM_SETFONT, font as usize, 0);
@@ -290,6 +302,23 @@ impl Group {
             b.font(font);
         }
     }
+}
+
+unsafe extern "system" fn group_drag_button(
+    h: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    owner: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(h, Some(group_drag_button), id);
+    }
+    if msg == WM_LBUTTONDOWN && SendMessageW(owner as HWND, GROUP_DRAG_BEGIN, h as usize, 0) != 0 {
+        return 0;
+    }
+    DefSubclassProc(h, msg, w, l)
 }
 
 #[cfg(test)]

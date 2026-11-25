@@ -4,7 +4,9 @@ mod background_ui;
 mod custom_ui;
 mod dock_ui;
 mod group_actions;
+mod group_drag_ui;
 mod group_flow;
+mod group_order_ui;
 mod layout_ui;
 mod membership_ui;
 mod panel_menu;
@@ -84,6 +86,7 @@ struct App {
     desktop_button: Option<crate::sections::Button>,
     new_group_button: Option<crate::sections::Button>,
     tiles: Vec<apps_ui::Tile>,
+    group_drag: Option<crate::group_drag::Drag>,
     app_focus: std::collections::HashMap<String, u64>,
     mini_order: std::collections::HashMap<String, Vec<(u64, u64, bool)>>,
     sidebar_hover: Option<(u64, u64)>,
@@ -1993,6 +1996,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         KillTimer(h, 3);
         KillTimer(h, 4);
         KillTimer(h, 5);
+        KillTimer(h, 6);
         UnregisterHotKey(h, HOTKEY);
         UnregisterHotKey(h, SHOW_PANEL_HOTKEY);
         PostQuitMessage(0);
@@ -2052,6 +2056,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_TIMER
             | WM_HOTKEY
             | WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_CAPTURECHANGED
+            | WM_CANCELMODE
+            | WM_KEYDOWN
+            | crate::sections::GROUP_DRAG_BEGIN
             | WM_LBUTTONDBLCLK
             | WM_PAINT
             | WM_CLOSE
@@ -2075,6 +2084,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
+    }
+    if let Some(result) = group_drag_ui::handle(ptr, h, msg, w, l) {
+        return result;
     }
     if custom_ui::handle(ptr, h, msg, w, l) {
         return 0;
@@ -2635,6 +2647,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         desktop_button: None,
         new_group_button: None,
         tiles: Vec::new(),
+        group_drag: None,
         app_focus: std::collections::HashMap::new(),
         mini_order: std::collections::HashMap::new(),
         sidebar_hover: None,

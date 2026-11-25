@@ -52,3 +52,6 @@ pub const CUSTOM_GROUP_MENU: usize = 131;
 pub const REPAIR_DOCK: usize = 132;
 
 pub const NEW_GROUP: usize = 133;
+
+pub const GROUP_ORDER_MANUAL: usize = 134;
+pub const GROUP_ORDER_RECENT: usize = 135;

@@ -528,6 +528,13 @@ impl<'a> Paint<'a> {
             self.backings.borrow_mut().push(rect);
         }
     }
+    pub unsafe fn active_marker(&self, area: RECT, dpi: u32, brush: HBRUSH) {
+        let marker = active_marker_rect(area, dpi);
+        draw_active_marker(self.dc, marker, brush);
+        if self.buffer != 0 {
+            BufferedPaintSetAlpha(self.buffer, &marker, 255);
+        }
+    }
     pub unsafe fn frame(&self, rect: RECT, brush: HBRUSH) {
         FrameRect(self.dc, &rect, brush);
         if self.glass && self.buffer != 0 {
@@ -860,6 +867,15 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                     FrameRect(dc, &d.rcItem, s.accent);
                     if buffer != 0 {
                         opaque_frame(buffer, dc, d.rcItem);
+                    }
+                }
+                // Focus can outline a different button; the solid marker identifies the actual active group/app.
+                if !GetPropW(d.hwndItem, windows_sys::core::w!("StageManager.RailActive")).is_null()
+                {
+                    let marker = active_marker_rect(d.rcItem, GetDpiForWindow(d.hwndItem).max(96));
+                    draw_active_marker(dc, marker, s.accent);
+                    if buffer != 0 {
+                        BufferedPaintSetAlpha(buffer, &marker, 255);
                     }
                 }
                 if !old.is_null() {
@@ -1410,6 +1426,20 @@ unsafe fn paint_static(s: &Surface, item: &DRAWITEMSTRUCT) {
         }
         EndBufferedPaint(buffer, 1);
     }
+}
+
+fn active_marker_rect(area: RECT, dpi: u32) -> RECT {
+    let px = |v: f64| (v * dpi.max(96) as f64 / 96.).round() as i32;
+    RECT {
+        left: area.left + px(3.),
+        top: area.top + px(8.),
+        right: area.left + px(7.),
+        bottom: area.bottom - px(8.),
+    }
+}
+unsafe fn draw_active_marker(dc: HDC, rect: RECT, accent: HBRUSH) {
+    FillRect(dc, &rect, accent);
+    FrameRect(dc, &rect, GetStockObject(BLACK_BRUSH) as HBRUSH);
 }
 
 #[cfg(test)]
