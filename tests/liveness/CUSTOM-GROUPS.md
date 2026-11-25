@@ -58,7 +58,7 @@ Shared membership/removal, explicit layout updates, independent arrangements, se
 
 1. Start with existing preferences from the previous build. Menu → Group order should show Manual (default). Existing groups retain their saved list sequence instead of moving when activated.
 2. In a group menu (⋯ in preview mode, or right-click → Group actions in the flyout), use Move up / Move down. Only that group's list position changes; membership, saved layouts, and active group remain unchanged. First/last boundary actions are disabled.
-3. Activate groups in different positions. They stay put, with the same solid marker and outline in preview and icon modes, without an Active name prefix; moving keyboard focus to another tile must not transfer the active marker.
+3. Activate groups in different positions. They stay put, with the same solid marker in preview and icon modes, without an Active name prefix or an outer active outline on preview tiles; moving keyboard focus to another tile must not transfer the active marker.
 4. With enough groups to scroll, activate a visible group below the top. Manual mode should preserve the scroll position and avoid an active-first separator/height jump. App tiles remain separated below the group section.
 5. Switch to Recently used from Menu → Group order, Custom groups → Group order, or a group's menu. Active-first/recent ordering and its separator return. Reorder actions explain that Manual mode is required.
 6. Activate several groups in Recently used mode, then switch back to Manual. The previously arranged manual sequence returns. Recent history continues updating independently.

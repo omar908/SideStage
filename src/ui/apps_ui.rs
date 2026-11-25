@@ -763,7 +763,6 @@ impl App {
                 self.visuals.panel(),
             );
             if active {
-                paint.frame(r, self.visuals.accent());
                 paint.active_marker(
                     r,
                     GetDpiForWindow(self.window).max(96),
