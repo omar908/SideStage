@@ -31,6 +31,7 @@ impl App {
             return None;
         }
         Some(crate::spatial_model::Member {
+            closed: false,
             handle: key.0,
             token: key.1,
             title: p.source.title.clone(),

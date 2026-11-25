@@ -41,3 +41,15 @@ Shared membership/removal, explicit layout updates, independent arrangements, se
 - Keep the pointer over a closed row through several refreshes and scroll away/back: Remove must remain visibly painted, not just clickable. Repeat with live rows.
 
 - Every fully visible custom-group list row shows Remove even with the pointer outside the list. Verify live and closed rows, scrolling, list collapse, and resizing; removing a row must not open its window.
+
+## Replace closed window
+
+1. Save a group with several windows at distinct positions/sizes (include a maximized one). Close one source; reopen the app and stage its new window.
+2. Right-click the group tile. The closed row shows Replace beside Remove without hover; live rows and running Not managed rows do not. Scroll and resize; buttons stay aligned without overlapping the name or each other.
+3. Choose Replace on the row. The picker lists staged windows across apps/groups, including parked windows, but excludes other members of the target group. Choose one row with mouse or keyboard, then Replace window.
+4. For an active group, the chosen window appears in the saved slot immediately. For an inactive group, it keeps its current state until that group opens. Verify normal and maximized slots retain their layouts.
+5. Repeat using the closed preview/name right-click menu → Replace closed window. Both entry points behave identically.
+6. Verify the replacement's independent app layout and layouts in other custom groups are unchanged. Restart Stage Manager and reopen the group; the new membership and saved slot persist.
+7. Cancel or X-close the picker; the placeholder and membership remain unchanged and the sidebar is usable.
+8. With no eligible staged windows, Replace explains how to stage a candidate. If the selected window closes during the picker, report the stale choice without replacing/removing the placeholder.
+9. Multiple closed slots from the same app remain independent; replacing one does not automatically fill the others.

@@ -32,8 +32,10 @@ pub const REMOVE_ONE: usize = 4;
 pub const REMOVE_FROM_GROUP: usize = 5;
 pub const ADD_TO_GROUP: usize = 6;
 pub const CLOSE_ONE: usize = 7;
+pub const REPLACE_CLOSED: usize = 8;
 pub const MANAGE_GROUP: u32 = WM_APP + 22;
 pub const ADD_GROUP_WINDOW: u32 = WM_APP + 23;
+pub const REPLACE_GROUP_WINDOW: u32 = WM_APP + 24;
 const SPREAD: usize = 301;
 const OPEN: usize = 302;
 const ONLY: usize = 303;
@@ -45,6 +47,7 @@ const GRID_SCROLL: usize = 308;
 const GROUP_OPTIONS: usize = 309;
 const ROW_REMOVE: usize = 310;
 const EXTRA_ROW_REMOVE: usize = 10000;
+const ROW_REPLACE: usize = 11000;
 struct Entry {
     data: Member,
     renderer: Option<Renderer>,
@@ -77,6 +80,7 @@ struct State {
     list_press: Option<(u64, u64)>,
     remove_target: Option<(u64, u64)>,
     row_removals: Vec<(HWND, Option<(u64, u64)>)>,
+    row_replacements: Vec<(HWND, Option<(u64, u64)>)>,
     list_action_target: Option<(u64, u64)>,
 }
 pub struct Window {
@@ -129,6 +133,7 @@ impl Window {
             list_press: None,
             remove_target: None,
             row_removals: Vec::new(),
+            row_replacements: Vec::new(),
             list_action_target: None,
         }));
         let mut info = MONITORINFO {
@@ -800,6 +805,7 @@ impl State {
     }
     unsafe fn layout_remove(&mut self, h: HWND) {
         self.layout_primary_remove(h);
+        self.layout_replacements(h);
         let list = GetDlgItem(h, WINDOWS as i32);
         let mut client = RECT::default();
         GetClientRect(list, &mut client);
@@ -872,6 +878,70 @@ impl State {
                 0,
                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
             );
+        }
+    }
+    unsafe fn layout_replacements(&mut self, h: HWND) {
+        let list = GetDlgItem(h, WINDOWS as i32);
+        let mut client = RECT::default();
+        GetClientRect(list, &mut client);
+        let mut used = 0;
+        if crate::custom_groups::id(&self.key).is_some() && self.list_visible && !self.spread {
+            for (index, member) in self.list_members.iter().enumerate().filter(|(_, m)| {
+                self.entries
+                    .iter()
+                    .any(|e| e.data.handle == m.0 && e.data.closed)
+            }) {
+                let mut row = RECT::default();
+                if SendMessageW(list, LB_GETITEMRECT, index, &mut row as *mut _ as isize)
+                    == LB_ERR as isize
+                    || row.top < 0
+                    || row.bottom > client.bottom
+                {
+                    continue;
+                }
+                if used == self.row_replacements.len() {
+                    let button = CreateWindowExW(
+                        0,
+                        wide("BUTTON").as_ptr(),
+                        wide("Replace…").as_ptr(),
+                        WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW as u32,
+                        0,
+                        0,
+                        0,
+                        0,
+                        h,
+                        (ROW_REPLACE + used) as HMENU,
+                        GetModuleHandleW(null()),
+                        null(),
+                    );
+                    if button.is_null() {
+                        break;
+                    }
+                    self.row_replacements.push((button, None));
+                }
+                let button = self.row_replacements[used].0;
+                self.row_replacements[used].1 = Some((member.0, member.1));
+                SendMessageW(button, WM_SETFONT, self.font as usize, 0);
+                let mut at = POINT {
+                    x: client.right - self.px(146),
+                    y: row.top + self.px(2),
+                };
+                MapWindowPoints(list, h, &mut at, 1);
+                SetWindowPos(
+                    button,
+                    HWND_TOP,
+                    at.x,
+                    at.y,
+                    self.px(72),
+                    self.px(26),
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                used += 1;
+            }
+        }
+        for (button, target) in &mut self.row_replacements[used..] {
+            *target = None;
+            ShowWindow(*button, SW_HIDE);
         }
     }
     unsafe fn layout_primary_remove(&mut self, h: HWND) {
@@ -1093,6 +1163,24 @@ unsafe fn send(h: HWND, state: &RefCell<State>, action: usize, handle: u64, toke
     {
         return;
     }
+    if action == REPLACE_CLOSED {
+        let request = {
+            let s = state.borrow();
+            crate::custom_groups::id(&s.key)
+                .filter(|_| {
+                    token == 0
+                        && s.entries
+                            .iter()
+                            .any(|e| e.data.handle == handle && e.data.closed)
+                })
+                .map(|id| (s.owner, id))
+        };
+        if let Some((owner, group)) = request {
+            hide(h, state);
+            PostMessageW(owner, REPLACE_GROUP_WINDOW, group as usize, handle as isize);
+        }
+        return;
+    }
     if action == ADD_TO_GROUP {
         let owner = state.borrow().owner;
         hide(h, state);
@@ -1275,6 +1363,19 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             ));
             if token == 0 {
                 items.clear();
+                if custom
+                    && (*ptr)
+                        .borrow()
+                        .entries
+                        .iter()
+                        .any(|e| e.data.handle == handle && e.data.closed)
+                {
+                    items.push(crate::dialogs::Item::Action(
+                        REPLACE_CLOSED as u32,
+                        "Replace closed window…".into(),
+                        false,
+                    ));
+                }
             }
             if custom {
                 items.insert(
@@ -1389,6 +1490,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 }
             }
             WM_COMMAND => match w & 0xffff {
+                id if id >= ROW_REPLACE && id - ROW_REPLACE < s.row_replacements.len() => {
+                    if (w >> 16) as u32 == BN_CLICKED {
+                        if let Some((handle, token)) = s.row_replacements[id - ROW_REPLACE].1 {
+                            action = Some((REPLACE_CLOSED, handle, token));
+                        }
+                    }
+                }
                 id if id >= EXTRA_ROW_REMOVE && id - EXTRA_ROW_REMOVE < s.row_removals.len() => {
                     if (w >> 16) as u32 == BN_CLICKED {
                         if let Some((handle, token)) = s.row_removals[id - EXTRA_ROW_REMOVE].1 {
@@ -1677,6 +1785,7 @@ mod list_tests {
     fn fixture_members() -> Vec<Member> {
         vec![
             Member {
+                closed: false,
                 handle: 1,
                 token: 10,
                 title: "One".into(),
@@ -1685,6 +1794,7 @@ mod list_tests {
                 ready: true,
             },
             Member {
+                closed: false,
                 handle: 2,
                 token: 20,
                 title: "Two".into(),
@@ -1796,6 +1906,85 @@ mod list_tests {
             let actions = window.take_actions();
             assert_eq!(actions.len(), 1);
             assert_eq!(actions[0].action, REMOVE_FROM_GROUP);
+        }
+    }
+    #[test]
+    fn replacement_is_available_only_on_unavailable_group_rows_and_posts_the_exact_slot() {
+        unsafe {
+            let owner = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("").as_ptr(),
+                0,
+                0,
+                0,
+                100,
+                100,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!owner.is_null());
+            let window = Window::new(owner).unwrap();
+            let mut members = fixture_members();
+            members[0].token = 0;
+            members[0].closed = true;
+            for member in &mut members {
+                member.ready = false;
+            }
+            {
+                let mut s = window.state.borrow_mut();
+                s.key = crate::custom_groups::key(7);
+                s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+                let targets = s
+                    .row_replacements
+                    .iter()
+                    .filter_map(|(_, target)| *target)
+                    .collect::<Vec<_>>();
+                assert_eq!(targets, vec![(1, 0)]);
+                let button = s.row_replacements[0].0;
+                assert_ne!(GetWindowLongPtrW(button, GWL_STYLE) as u32 & WS_VISIBLE, 0);
+            }
+            // A live source cannot be redirected into the placeholder replacement path.
+            send(window.handle, &window.state, REPLACE_CLOSED, 2, 20);
+            let mut message = std::mem::zeroed();
+            assert_eq!(
+                PeekMessageW(
+                    &mut message,
+                    owner,
+                    REPLACE_GROUP_WINDOW,
+                    REPLACE_GROUP_WINDOW,
+                    PM_REMOVE
+                ),
+                0
+            );
+            SendMessageW(window.handle, WM_COMMAND, ROW_REPLACE, 0);
+            assert_ne!(
+                PeekMessageW(
+                    &mut message,
+                    owner,
+                    REPLACE_GROUP_WINDOW,
+                    REPLACE_GROUP_WINDOW,
+                    PM_REMOVE
+                ),
+                0
+            );
+            assert_eq!((message.wParam, message.lParam), (7, 1));
+            assert!(window.take_actions().is_empty());
+            {
+                let mut s = window.state.borrow_mut();
+                members[0].token = 10;
+                members[0].closed = false;
+                s.update(window.handle, members, vec![], Backend::Dwm);
+                assert!(s
+                    .row_replacements
+                    .iter()
+                    .all(|(button, target)| target.is_none()
+                        && GetWindowLongPtrW(*button, GWL_STYLE) as u32 & WS_VISIBLE == 0));
+            }
+            drop(window);
+            DestroyWindow(owner);
         }
     }
     #[test]
@@ -1919,6 +2108,7 @@ mod list_tests {
             let h = window.handle;
             let mut members = (1..=40)
                 .map(|id| Member {
+                    closed: false,
                     handle: id,
                     token: id * 10,
                     title: format!("Explorer {id}"),
@@ -2128,6 +2318,7 @@ mod list_tests {
             let window = Window::new(null_mut()).expect("create hidden flyout");
             let members = vec![
                 Member {
+                    closed: false,
                     handle: 1,
                     token: 1,
                     title: "First window".into(),
@@ -2136,6 +2327,7 @@ mod list_tests {
                     ready: true,
                 },
                 Member {
+                    closed: false,
                     handle: 2,
                     token: 2,
                     title: "Second window".into(),

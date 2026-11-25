@@ -16,6 +16,8 @@ pub struct SavedWindow {
     pub normal_screen: Option<[i32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<[i32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<crate::adaptive_layout::Region>,
 }
 
 #[derive(Default, Debug, Serialize, Deserialize)]
@@ -90,6 +92,7 @@ mod tests {
             normal: [0, 0, 800, 600],
             normal_screen: None,
             frame: None,
+            region: None,
         };
         let mut journal = Journal::fresh();
         journal.windows.push(entry);
@@ -175,6 +178,7 @@ mod working_placement_tests {
             normal: [10, 20, 810, 620],
             normal_screen: None,
             frame: None,
+            region: None,
         };
         let mut latest = original.clone();
         latest.normal = [100, 200, 1100, 900];
@@ -222,6 +226,7 @@ mod list_tests {
             normal: [0, 0, 800, 600],
             normal_screen: None,
             frame: None,
+            region: None,
         };
         let mut journal = Journal::fresh();
         journal.windows = vec![entry; MAX_MANAGED];
@@ -255,6 +260,7 @@ mod minimize_tests {
             normal: [10, 20, 810, 620],
             normal_screen: Some([370, 20, 1170, 620]),
             frame: None,
+            region: None,
         };
         before_minimize(&mut saved);
         assert_eq!(saved.show, 3);
@@ -295,10 +301,22 @@ mod frame_tests {
             normal: [50, 50, 850, 650],
             normal_screen: Some([50, 50, 850, 650]),
             frame: Some([960, 0, 1920, 1080]),
+            region: None,
         };
         assert_eq!(restoration_screen(&saved), saved.frame);
         saved.show = 3;
         assert_eq!(restoration_screen(&saved), saved.normal_screen);
         assert_eq!(saved.frame, Some([960, 0, 1920, 1080]));
+    }
+}
+
+#[cfg(test)]
+mod adaptive_compatibility_tests {
+    use super::*;
+    #[test]
+    fn old_pixel_only_placements_still_load_without_relative_metadata() {
+        let saved: SavedWindow = serde_json::from_str(r#"{"hwnd":1,"pid":2,"process_created":3,"property":"StageManagerPrototype.test","flags":0,"show":1,"min":[0,0],"max":[0,0],"normal":[100,100,900,700]}"#).unwrap();
+        assert!(saved.region.is_none());
+        assert_eq!(saved.normal, [100, 100, 900, 700]);
     }
 }

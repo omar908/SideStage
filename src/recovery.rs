@@ -332,7 +332,7 @@ impl Session {
         if let Some(original) = journal.windows.iter().find(|w| w.hwnd == target) {
             if platform::same_window(original) {
                 let working = crate::model::working_placement(original, latest)?;
-                platform::restore(&working)?;
+                platform::restore(&platform::resolved_layout(&working))?;
             }
             journal.windows.retain(|w| w.hwnd != target);
             save(&self.path, &journal)?;

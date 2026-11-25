@@ -1304,8 +1304,10 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
                 )
                 .is_null()
                 {
-                    rect.right -=
-                        (72. * GetDpiForWindow(item.hwndItem).max(96) as f64 / 96.).round() as i32;
+                    rect.right -= ((if unavailable { 148. } else { 72. })
+                        * GetDpiForWindow(item.hwndItem).max(96) as f64
+                        / 96.)
+                        .round() as i32;
                 }
                 let flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
                 if !glass

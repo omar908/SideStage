@@ -202,6 +202,7 @@ mod tests {
                         normal: [20, 20, 820, 620],
                         normal_screen: Some([20, 20, 820, 620]),
                         frame: Some([20, 20, 820, 620]),
+                        region: None,
                     },
                 }],
             )

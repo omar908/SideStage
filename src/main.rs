@@ -1,3 +1,4 @@
+mod adaptive_layout;
 #[cfg(windows)]
 mod appearance;
 mod auto_hide;

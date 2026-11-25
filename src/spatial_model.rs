@@ -2,6 +2,8 @@
 pub type Rect = [i32; 4];
 #[derive(Clone)]
 pub struct Member {
+    /// True only after the saved source lifetime ends.
+    pub closed: bool,
     pub handle: u64,
     pub token: u64,
     pub title: String,
@@ -151,6 +153,7 @@ mod tests {
     fn members() -> Vec<Member> {
         vec![
             Member {
+                closed: false,
                 handle: 1,
                 token: 1,
                 title: "One".into(),
@@ -159,6 +162,7 @@ mod tests {
                 ready: true,
             },
             Member {
+                closed: false,
                 handle: 2,
                 token: 2,
                 title: "Two".into(),
@@ -210,6 +214,7 @@ mod tests {
         let monitors = [[-1920, 0, 0, 1080], [0, -200, 2560, 1440]];
         let m = [
             Member {
+                closed: false,
                 handle: 1,
                 token: 1,
                 title: "Left".into(),
@@ -218,6 +223,7 @@ mod tests {
                 ready: true,
             },
             Member {
+                closed: false,
                 handle: 2,
                 token: 2,
                 title: "Right".into(),

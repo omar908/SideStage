@@ -7,6 +7,7 @@ use crate::{
 };
 pub const MANAGE: u32 = crate::spatial::MANAGE_GROUP;
 pub const ADD: u32 = crate::spatial::ADD_GROUP_WINDOW;
+pub const REPLACE: u32 = crate::spatial::REPLACE_GROUP_WINDOW;
 pub(super) struct SelectionTicket {
     window: HWND,
     marker: String,
@@ -86,7 +87,11 @@ impl App {
             return Err("Window is still preparing; try again shortly".into());
         }
         let mut layout = if p.presented && IsIconic(platform::hwnd(handle)) == 0 {
-            platform::snapshot(platform::hwnd(handle), &current.property)?
+            platform::working_snapshot(
+                platform::hwnd(handle),
+                &current.property,
+                p.latest_placement.as_ref(),
+            )?
         } else {
             p.latest_placement.clone().unwrap_or(current)
         };
@@ -140,6 +145,7 @@ impl App {
                                 })
                         });
                         Member {
+                            closed: p.is_none() && !marker_matches(e),
                             handle: e.layout.hwnd,
                             token: p.map(|p| p.chrome.token).unwrap_or(0),
                             title: if p.is_some() {
@@ -155,11 +161,13 @@ impl App {
                                     e.title
                                 )
                             },
-                            frame: e
-                                .layout
-                                .frame
-                                .or(e.layout.normal_screen)
-                                .unwrap_or(e.layout.normal),
+                            frame: {
+                                let layout = platform::resolved_layout(&e.layout);
+                                layout
+                                    .frame
+                                    .or(layout.normal_screen)
+                                    .unwrap_or(layout.normal)
+                            },
                             focused: p.is_some() && self.active == Some(e.layout.hwnd),
                             ready: p.is_some_and(|p| p.parking.is_none()),
                         }
@@ -656,7 +664,8 @@ pub(super) unsafe fn handle(
 ) -> bool {
     if !((msg == WM_COMMAND && matches!(w & 0xffff, CUSTOM_GROUPS | CUSTOM_GROUP_MENU | NEW_GROUP))
         || msg == MANAGE
-        || msg == ADD)
+        || msg == ADD
+        || msg == REPLACE)
     {
         return false;
     }
@@ -697,6 +706,7 @@ pub(super) unsafe fn handle(
         match msg {
             MANAGE => manage(ptr, owner, w as u64),
             ADD => add_window(ptr, owner, w as u64, l as u64),
+            REPLACE => super::replacement_ui::replace(ptr, owner, w as u64, l as u64),
             _ => global(ptr, owner),
         }
     };

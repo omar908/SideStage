@@ -129,6 +129,7 @@ mod tests {
     use super::*;
     fn member(id: u64, r: Rect) -> Member {
         Member {
+            closed: false,
             handle: id,
             token: id,
             title: String::new(),
@@ -218,6 +219,7 @@ mod fitting_regressions {
     fn fitting_handles_negative_monitors_keeps_aspect_and_topmost_hit_order() {
         let members = [
             Member {
+                closed: false,
                 handle: 1,
                 token: 1,
                 title: String::new(),
@@ -226,6 +228,7 @@ mod fitting_regressions {
                 ready: true,
             },
             Member {
+                closed: false,
                 handle: 2,
                 token: 2,
                 title: String::new(),

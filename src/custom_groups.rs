@@ -246,6 +246,35 @@ impl Book {
         *self = edited;
         Ok(())
     }
+    /// Replace identity and metadata while keeping this slot's complete saved placement.
+    pub fn replace(
+        &mut self,
+        id: u64,
+        old: &Entry,
+        mut replacement: Entry,
+    ) -> Result<Entry, String> {
+        let mut members = self.group(id)?.entries.clone();
+        let index = members
+            .iter()
+            .position(|e| e == old)
+            .ok_or("The placeholder changed; reopen Replace closed window")?;
+        if members
+            .iter()
+            .enumerate()
+            .any(|(i, e)| i != index && e.layout.hwnd == replacement.layout.hwnd)
+        {
+            return Err("That window already belongs to this group".into());
+        }
+        let identity = replacement.layout.clone();
+        replacement.layout = old.layout.clone();
+        replacement.layout.hwnd = identity.hwnd;
+        replacement.layout.pid = identity.pid;
+        replacement.layout.process_created = identity.process_created;
+        replacement.layout.property = identity.property;
+        members[index] = replacement.clone();
+        self.set_members(id, members)?;
+        Ok(replacement)
+    }
     pub fn remove(&mut self, id: u64, handle: u64) {
         if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
             g.entries.retain(|e| e.layout.hwnd != handle);
@@ -282,8 +311,69 @@ mod tests {
                 normal: [x, 0, x + 800, 600],
                 normal_screen: Some([x, 0, x + 800, 600]),
                 frame: Some([x, 0, x + 800, 600]),
+                region: None,
             },
         }
+    }
+    #[test]
+    fn replacement_preserves_slot_layout_but_uses_new_identity_and_only_changes_one_group() {
+        let mut b = Book::default();
+        let mut old = entry(340);
+        old.layout.show = 3;
+        old.layout.flags = 4;
+        old.layout.min = [4, 5];
+        old.layout.max = [100, 200];
+        let group = b.create("Work", vec![old.clone()]).unwrap();
+        let other = b.create("Other", vec![old.clone()]).unwrap();
+        let mut new = entry(20);
+        new.layout.hwnd = 9;
+        new.layout.pid = 90;
+        new.layout.process_created = 900;
+        new.layout.property = "StageManagerPrototype.new-session".into();
+        new.marker = "StageManagerPrototype.Workspace.new".into();
+        new.title = "Replacement".into();
+        new.app_key = "another-app".into();
+        b.remember_app(new.clone());
+        let app_baseline = b.app_layouts.clone();
+        let result = b.replace(group, &old, new.clone()).unwrap();
+        let mut expected = new.clone();
+        expected.layout = old.layout.clone();
+        expected.layout.hwnd = new.layout.hwnd;
+        expected.layout.pid = new.layout.pid;
+        expected.layout.process_created = new.layout.process_created;
+        expected.layout.property = new.layout.property.clone();
+        assert_eq!(result, expected);
+        assert_eq!(b.group(group).unwrap().entries, vec![expected.clone()]);
+        assert_eq!(b.group(other).unwrap().entries, vec![old]);
+        assert_eq!(b.app_layouts, app_baseline);
+        assert!(expected.placement(&new.layout).is_ok());
+        let restored: Book = serde_json::from_slice(&serde_json::to_vec(&b).unwrap()).unwrap();
+        assert_eq!(restored, b);
+    }
+    #[test]
+    fn replacement_rejects_changed_slots_and_duplicate_members_atomically() {
+        let mut b = Book::default();
+        let old = entry(100);
+        let mut another = entry(200);
+        another.layout.hwnd = 2;
+        let id = b
+            .create("Work", vec![old.clone(), another.clone()])
+            .unwrap();
+        let before = b.clone();
+        assert!(b.replace(id, &old, another).is_err());
+        assert_eq!(b, before);
+        let mut changed = old.clone();
+        changed.marker.push_str("-changed");
+        let mut new = entry(300);
+        new.layout.hwnd = 3;
+        assert!(b.replace(id, &changed, new).is_err());
+        assert_eq!(b, before);
+        // Windows can recycle a closed handle: its new lifetime is an explicit valid choice.
+        let mut renewed = old.clone();
+        renewed.layout.pid += 1;
+        renewed.layout.process_created += 1;
+        renewed.marker.push_str("-renewed");
+        assert!(b.replace(id, &old, renewed).is_ok());
     }
     #[test]
     fn shared_windows_keep_independent_layouts_and_membership() {
