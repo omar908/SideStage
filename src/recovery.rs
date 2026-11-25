@@ -257,12 +257,24 @@ impl Session {
         &mut self,
         h: HWND,
         latest: Option<&crate::model::SavedWindow>,
-    ) -> Result<(), String> {
+    ) -> Result<crate::parking::Target, String> {
         self.apply_with_baseline(h, 0, false, None)?;
         let original = self.managed(h as usize as u64)?;
         let desired = crate::model::working_placement(&original, latest)?;
         self.pulse();
         platform::park_at_size(h, desired.frame)
+    }
+    pub fn correct_parking(
+        &mut self,
+        handle: u64,
+        target: crate::parking::Target,
+    ) -> Result<(), String> {
+        if !self.healthy() {
+            return Err("Recovery guard unavailable; parking correction cancelled".into());
+        }
+        self.managed(handle)?;
+        self.pulse();
+        platform::correct_parking(platform::hwnd(handle), target)
     }
     pub fn managed(&self, target: u64) -> Result<crate::model::SavedWindow, String> {
         let saved = load(&self.path)?

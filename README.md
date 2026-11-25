@@ -336,6 +336,8 @@ off-screen; activation can re-maximize it. Normal and snapped/stretched sources
 return to their displayed rectangle rather than an older unsnapped restore size.
 This preserves geometry, not Windows snap-layout membership or snap-assist state.
 
+Parking reserves 256 logical pixels beyond the leftmost edge of the whole virtual desktop (576 physical pixels at 225% scaling). The target uses the higher of source-window and monitor DPI, including DPI-unaware apps, and retains that clearance if off-screen DPI changes. Settled actual bounds are verified asynchronously after enrollment, app/group switches, and explicit parking. Up to three position-only corrections use the actual final width; checks stop within three seconds and a failed regular park restores the source instead of claiming success. Reopening/removing a source or stopping management cancels its pending checks. See [parking clearance manual checks](tests/liveness/PARKING-CLEARANCE.md).
+
 While minimize enrollment is enabled, native foreground, move/size, and top-level
 location events retain up to 512 recent eligible on-screen frames. This captures
 pre-minimize dimensions that are no longer available from minimized icon bounds.

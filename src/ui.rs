@@ -10,6 +10,7 @@ mod group_order_ui;
 mod layout_ui;
 mod membership_ui;
 mod panel_menu;
+mod parking_ui;
 mod peek_ui;
 mod preferences_ui;
 mod replacement_ui;
@@ -42,12 +43,21 @@ const SHOW_PANEL_HOTKEY: i32 = 42;
 struct PendingParking {
     progress: crate::parking::Progress,
     started: Instant,
+    target: Option<crate::parking::Target>,
 }
 impl PendingParking {
+    fn verifying(target: crate::parking::Target) -> Self {
+        Self {
+            progress: crate::parking::Progress::verifying(),
+            started: Instant::now(),
+            target: Some(target),
+        }
+    }
     fn new() -> Self {
         Self {
             progress: crate::parking::Progress::new(),
             started: Instant::now(),
+            target: None,
         }
     }
 }
@@ -103,6 +113,7 @@ struct App {
     desktop_gate: crate::desktop::Gate,
     enabled_since: u32,
     pending_minimize: Vec<(u64, Instant)>,
+    parking_checks: std::collections::HashMap<u64, PendingParking>,
     minimize_groups: std::collections::HashMap<u64, u64>,
     ignore_minimize: std::collections::HashMap<u64, Instant>,
     scroll: i32,
@@ -896,6 +907,8 @@ impl App {
                     }
                 }
                 if let Some(p) = self.previews.get_mut(self.selected) {
+                    self.parking_checks.remove(&p.source.handle);
+                    let was_presented = p.presented;
                     p.parking = None;
                     p.presented = mode == 0;
                     if self.active == Some(p.source.handle) {
@@ -907,6 +920,44 @@ impl App {
                             .and_then(|saved| platform::reveal(&saved))
                     } else if !self.hotkey {
                         Err("Emergency hotkey unavailable; placement disabled".into())
+                    } else if mode == 1 {
+                        let parked = if was_presented {
+                            self.session
+                                .managed(p.source.handle)
+                                .and_then(|identity| {
+                                    platform::working_snapshot(
+                                        platform::hwnd(p.source.handle),
+                                        &identity.property,
+                                        p.latest_placement.as_ref(),
+                                    )
+                                })
+                                .and_then(|mut latest| {
+                                    if latest.frame.is_none() {
+                                        latest.frame =
+                                            p.latest_placement.as_ref().and_then(|w| w.frame);
+                                    }
+                                    crate::model::before_minimize(&mut latest);
+                                    p.latest_placement = Some(latest);
+                                    self.session.park_with_layout(
+                                        platform::hwnd(p.source.handle),
+                                        p.latest_placement.as_ref(),
+                                    )
+                                })
+                        } else {
+                            self.session.park_with_layout(
+                                platform::hwnd(p.source.handle),
+                                p.latest_placement.as_ref(),
+                            )
+                        };
+                        match parked {
+                            Ok(target) => {
+                                self.parking_checks
+                                    .insert(p.source.handle, PendingParking::verifying(target));
+                                SetTimer(self.window, 3, 100, None);
+                                Ok(())
+                            }
+                            Err(error) => Err(error),
+                        }
                     } else {
                         self.session
                             .managed(p.source.handle)
@@ -915,7 +966,7 @@ impl App {
                     if result.is_ok() {
                         p.state = [
                             "Available",
-                            "Parked",
+                            "Parking",
                             "Minimized (experiment)",
                             "Hidden (experiment)",
                         ]
@@ -1111,7 +1162,7 @@ impl App {
         self.watch.take();
         self.pending_minimize.clear();
         self.minimize_groups.clear();
-        if !self.previews.iter().any(|p| p.parking.is_some()) {
+        if self.parking_checks.is_empty() && !self.previews.iter().any(|p| p.parking.is_some()) {
             KillTimer(self.window, 3);
         }
         SetWindowTextW(self.control(AUTO), wide("Resume").as_ptr());
@@ -1137,11 +1188,16 @@ impl App {
             .watch
             .as_ref()
             .and_then(|w| w.geometry(platform::hwnd(c.handle)));
+        let mut target = None;
         let moved = if from_minimize {
             self.session
                 .begin_minimized_parking(platform::hwnd(c.handle), observed.as_ref())
         } else {
-            self.session.apply(platform::hwnd(c.handle), 1)
+            self.session
+                .park_with_layout(platform::hwnd(c.handle), None)
+                .map(|value| {
+                    target = Some(value);
+                })
         };
         if let Err(error) = moved {
             if let Err(restore) = self.session.restore(Some(c.handle)) {
@@ -1173,10 +1229,13 @@ impl App {
             state: if from_minimize {
                 "Preparing preview"
             } else {
-                "Parked"
+                "Parking"
             }
             .into(),
         });
+        if let Some(target) = target {
+            self.queue_parking_check(source_handle, target);
+        }
         self.adopt_app_layout(source_handle);
         self.selected = self.previews.len() - 1;
         if from_minimize {
@@ -1220,10 +1279,12 @@ impl App {
                 continue;
             }
             let handle = self.previews[i].source.handle;
-            let observed = self
-                .session
-                .managed(handle)
-                .and_then(|_| platform::parking_observation(platform::hwnd(handle)));
+            let observed = self.session.managed(handle).and_then(|_| {
+                platform::parking_observation(
+                    platform::hwnd(handle),
+                    self.previews[i].parking.as_ref().and_then(|p| p.target),
+                )
+            });
             let result = (|| -> Result<(), String> {
                 let (normal, offscreen, bounds) = observed?;
                 let pending = self.previews[i].parking.as_mut().unwrap();
@@ -1235,10 +1296,20 @@ impl App {
                     crate::parking::Step::Wait => {}
                     crate::parking::Step::Park => {
                         let latest = self.previews[i].latest_placement.clone();
-                        self.session
+                        let target = self
+                            .session
                             .park_with_layout(platform::hwnd(handle), latest.as_ref())?;
+                        self.previews[i].parking.as_mut().unwrap().target = Some(target);
                         self.previews[i].state = "Parking".into();
                         refresh = true;
+                    }
+                    crate::parking::Step::Correct => {
+                        let target = self.previews[i]
+                            .parking
+                            .as_ref()
+                            .and_then(|p| p.target)
+                            .ok_or("Missing parking target")?;
+                        self.session.correct_parking(handle, target)?;
                     }
                     crate::parking::Step::Attach => {
                         let renderer =
@@ -1281,6 +1352,7 @@ impl App {
     }
     unsafe fn process_minimize(&mut self) {
         self.progress_parking();
+        self.verify_parked_sources();
         let pending = std::mem::take(&mut self.pending_minimize);
         for (handle, started) in pending {
             let h = platform::hwnd(handle);
@@ -1368,7 +1440,10 @@ impl App {
             };
             self.layout();
         }
-        if self.pending_minimize.is_empty() && !self.previews.iter().any(|p| p.parking.is_some()) {
+        if self.pending_minimize.is_empty()
+            && self.parking_checks.is_empty()
+            && !self.previews.iter().any(|p| p.parking.is_some())
+        {
             KillTimer(self.window, 3);
         }
     }
@@ -1451,6 +1526,7 @@ impl App {
         Ok(())
     }
     unsafe fn finish_all(&mut self) -> Result<(), String> {
+        self.parking_checks.clear();
         let _ = self.capture_app_layouts();
         // Recovery must remain available even if a group snapshot cannot be saved.
         let _ = self.leave_custom(None);
@@ -1543,6 +1619,8 @@ impl App {
             .collect::<Vec<_>>();
         let session = &mut self.session;
         let previews = &mut self.previews;
+        let checks = &mut self.parking_checks;
+        let window = self.window;
         let result = crate::sidebar::transition(
             &mut shown,
             &mut self.active,
@@ -1564,11 +1642,13 @@ impl App {
                         crate::model::before_minimize(&mut latest);
                         p.latest_placement = Some(latest);
                         p.parking = None;
-                        session.park_with_layout(
+                        let target = session.park_with_layout(
                             platform::hwnd(handle),
                             p.latest_placement.as_ref(),
                         )?;
-                        p.state = "Parked".into();
+                        checks.insert(handle, PendingParking::verifying(target));
+                        SetTimer(window, 3, 100, None);
+                        p.state = "Parking".into();
                     }
                     crate::sidebar::Action::Show => {
                         session.show(handle, p.latest_placement.as_ref())?;
@@ -2666,6 +2746,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         desktop_gate: crate::desktop::Gate::default(),
         enabled_since: 0,
         pending_minimize: Vec::new(),
+        parking_checks: std::collections::HashMap::new(),
         minimize_groups: Default::default(),
         ignore_minimize: std::collections::HashMap::new(),
         scroll: 0,

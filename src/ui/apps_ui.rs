@@ -1016,10 +1016,12 @@ impl App {
         crate::model::before_minimize(&mut latest);
         p.latest_placement = Some(latest);
         p.parking = None;
-        self.session
+        let target = self
+            .session
             .park_with_layout(platform::hwnd(handle), p.latest_placement.as_ref())?;
         p.presented = false;
-        p.state = "Parked".into();
+        p.state = "Parking".into();
+        self.queue_parking_check(handle, target);
         if self.active == Some(handle) {
             self.active = None;
         }
