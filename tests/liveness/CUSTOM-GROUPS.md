@@ -20,7 +20,7 @@ Status: implemented; manual testing pending on codex/custom-group-layouts.
 
 ## Automated coverage
 
-Shared membership/removal, explicit layout updates, independent arrangements, serialization, identity rejection, cross-session recovery identity rebasing, off-screen placement fallback, active-group autosave isolation, atomic checklist membership edits, real native checkbox state, row-level Remove routing, independent app-layout persistence, scoped minimize removal, and stable recent-group ordering have regression tests. Existing app switching, source recovery, sidebar/flyout, docking, appearance, and picker tests remain enabled. Tests do not manipulate real user windows.
+Shared membership/removal, explicit layout updates, independent arrangements, serialization, identity rejection, cross-session recovery identity rebasing, off-screen placement fallback, active-group autosave isolation, atomic checklist membership edits, real native checkbox state, row-level Remove routing, independent app-layout persistence, scoped minimize removal, and manual-default ordering, bounded moves, independent recent history, ordering-mode roundtrips, legacy preference migration, and recent-group ordering have regression tests. Existing app switching, source recovery, sidebar/flyout, docking, appearance, and picker tests remain enabled. Tests do not manipulate real user windows.
 
 ## Header creation and closed-source regression checks
 
@@ -53,3 +53,33 @@ Shared membership/removal, explicit layout updates, independent arrangements, se
 7. Cancel or X-close the picker; the placeholder and membership remain unchanged and the sidebar is usable.
 8. With no eligible staged windows, Replace explains how to stage a candidate. If the selected window closes during the picker, report the stale choice without replacing/removing the placeholder.
 9. Multiple closed slots from the same app remain independent; replacing one does not automatically fill the others.
+
+## Manual group ordering
+
+1. Start with existing preferences from the previous build. Menu → Group order should show Manual (default). Existing groups retain their saved list sequence instead of moving when activated.
+2. In a group menu (⋯ in preview mode, or right-click → Group actions in the flyout), use Move up / Move down. Only that group's list position changes; membership, saved layouts, and active group remain unchanged. First/last boundary actions are disabled.
+3. Activate groups in different positions. They stay put, with the same solid marker in preview and icon modes, without an Active name prefix or an outer active outline on preview tiles; moving keyboard focus to another tile must not transfer the active marker.
+4. With enough groups to scroll, activate a visible group below the top. Manual mode should preserve the scroll position and avoid an active-first separator/height jump. App tiles remain separated below the group section.
+5. Switch to Recently used from Menu → Group order, Custom groups → Group order, or a group's menu. Active-first/recent ordering and its separator return. Reorder actions explain that Manual mode is required.
+6. Activate several groups in Recently used mode, then switch back to Manual. The previously arranged manual sequence returns. Recent history continues updating independently.
+7. Restart Stage Manager in each mode and verify the selected mode and manual sequence persist. Rename/edit/replace group members without disturbing the sequence. Deleting a group leaves the rest in order; newly created groups append in Manual mode.
+
+## Drag ordering and consistent active markers
+
+1. In Manual mode, drag a custom-group header to a position above/below another group and release at the insertion line. Repeat using the whole custom-group icon in rail mode. Order changes without opening/parking any group or changing membership/layouts.
+2. A small click on the same header/icon still opens the group. Clicking an individual miniature preview still opens only that source through the existing gesture flow.
+3. Drag first to last, last to first, and to its own position. Cancel with Escape or drop outside the sidebar/group area; order must remain unchanged on cancellation.
+4. With many groups, drag near the top/bottom of the viewport and verify automatic scrolling allows access to off-screen destinations. Dragging must not scroll beyond the group section into app-only tiles.
+5. Move a group using the menu after dragging, then drag it again. Both paths use the same saved manual sequence. Restart and verify the sequence persists. Recently used mode keeps normal clicks and disables drag reordering; switch back to Manual to recover the chosen order.
+6. Current group/app uses an identical accent marker with a black border in preview and icon modes. Names no longer include Active. Moving keyboard focus elsewhere must leave the current marker on its actual group/app.
+7. Verify auto-hide stays revealed during dragging, capture is released after drop/cancel, and the sidebar and source windows remain interactive afterwards. Test at 225% scaling and on both docking sides.
+
+## Drag visuals and immediate group info
+
+1. In preview and icon modes, start a group drag. A translucent copy of the visible tile follows the pointer immediately after the drag threshold, while the insertion line still marks the destination. This is a one-time in-memory tile snapshot, not a source-window move or repeated capture.
+2. Test scrolling during drag, releasing at a valid destination, dropping outside, Escape, and losing capture. The copy must disappear immediately and no invisible window may block clicks afterwards. Small clicks retain the existing opening action.
+3. Hover a custom-group title or icon. Its native bubble should appear without a dwell delay, with a bold full group name and separate availability/action lines. Repeat with long names, closed members, Left/Right docking, and 225% scaling.
+4. Move between group names and between Manual/Recently used modes. The actions shown must match the mode; repeated sidebar updates should not reset or flicker the bubble.
+5. Begin dragging while the bubble is visible. It hides during the gesture and normal hover resumes afterwards. Verify that the info bubble and drag copy never activate a source window.
+
+- App-group names and icons use the same immediate titled info bubble as custom groups, with app window/shown counts and Open app / overview guidance. App tooltips must not advertise custom-group dragging. Verify preview and rail modes, long app names, and updates as windows are shown/parked.

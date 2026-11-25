@@ -28,7 +28,10 @@ mod dialogs;
 #[cfg(windows)]
 mod dock;
 #[cfg(windows)]
+mod drag_preview;
+#[cfg(windows)]
 mod geometry;
+mod group_drag;
 #[cfg(windows)]
 mod group_icon;
 mod groups;

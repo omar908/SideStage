@@ -255,11 +255,13 @@ impl App {
         let metrics = self.sidebar_metrics();
         let rail = self.sidebar_mode == crate::sidebar_layout::Mode::Icons;
         let group_count = self.custom_groups.groups.len();
-        let active_gap = if self.active_custom.is_some() && group_count > 1 {
-            self.px(10)
-        } else {
-            0
-        };
+        let active_gap =
+            if self.custom_groups.active_first() && self.active_custom.is_some() && group_count > 1
+            {
+                self.px(10)
+            } else {
+                0
+            };
         let section_gap = if group_count > 0 && apps.len() > group_count {
             self.px(16)
         } else {
@@ -416,22 +418,38 @@ impl App {
             };
             let label = if crate::custom_groups::id(&key).is_some() {
                 let available = members.iter().filter(|m| m.token != 0).count();
-                format!(
-                    "{}{name} · {available}/{} available",
-                    if active { "Active · " } else { "" },
-                    handles.len()
-                )
-            } else if active && shown < handles.len() {
-                format!("{name} · {shown}/{} shown · Active", handles.len())
-            } else if active {
-                format!("{name} · {} windows · Active", handles.len())
-            } else if shown > 0 {
+                format!("{name} · {available}/{} available", handles.len())
+            } else if shown > 0 && shown < handles.len() {
                 format!("{name} · {shown}/{} shown", handles.len())
             } else {
                 format!("{name} · {} windows", handles.len())
             };
             let button = &self.app_controls[&key];
             button.label(&label);
+            if let Some(id) = group_id {
+                let title = self
+                    .custom_groups
+                    .group(id)
+                    .map(|g| g.name.as_str())
+                    .unwrap_or(&name);
+                let available = members.iter().filter(|m| m.available()).count();
+                let details = format!(
+                    "{available}/{} windows available\nClick to open · Right-click for overview{}",
+                    handles.len(),
+                    if self.custom_groups.order == crate::custom_groups::Order::Manual {
+                        "\nDrag to reorder"
+                    } else {
+                        ""
+                    }
+                );
+                button.group_hint(title, &details);
+            } else {
+                let details = format!(
+                    "{} windows · {shown} shown\nClick to open app · Right-click for overview",
+                    handles.len()
+                );
+                button.group_hint(&name, &details);
+            }
             button.rail(
                 if rail && group_id.is_none() {
                     self.previews
@@ -642,7 +660,7 @@ impl App {
             .active_custom
             .and_then(|id| self.custom_groups.group(id).ok())
         {
-            format!("Active group: {}", group.name)
+            format!("Group: {}", group.name)
         } else {
             title
         };
@@ -679,7 +697,10 @@ impl App {
             draw("Use Add all windows, or minimize an app to add it here.\n\nClick a tile to open its windows. Right-click for a spatial overview. Manual Add is in Diagnostics.",[self.px(16),v[1]+self.px(16),v[2]-self.px(16),v[3]],DT_WORDBREAK);
         }
         if let Some(first) = self.tiles.first() {
-            if self.active_custom.is_some() && self.custom_groups.groups.len() > 1 {
+            if self.custom_groups.active_first()
+                && self.active_custom.is_some()
+                && self.custom_groups.groups.len() > 1
+            {
                 let y = first.area[3] + self.px(5);
                 paint.frame(
                     RECT {
@@ -742,7 +763,11 @@ impl App {
                 self.visuals.panel(),
             );
             if active {
-                paint.frame(r, self.visuals.accent());
+                paint.active_marker(
+                    r,
+                    GetDpiForWindow(self.window).max(96),
+                    self.visuals.accent(),
+                );
             }
             if crate::custom_groups::id(&t.key).is_some() {
                 let icon = RECT {
@@ -840,6 +865,7 @@ impl App {
             }
             RestoreDC(dc, local);
         }
+        self.paint_group_drop(&paint);
         RestoreDC(dc, saved);
         paint.finish(&opaque);
     }

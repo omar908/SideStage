@@ -220,7 +220,9 @@ impl App {
             self.active_custom = Some(id);
             self.active_app = Some(custom_groups::key(id));
             self.custom_groups.used(id);
-            self.scroll = 0;
+            if self.custom_groups.active_first() {
+                self.scroll = 0;
+            }
             self.save_preferences();
             if let Some(w) = &self.overview {
                 w.hide();
@@ -262,7 +264,9 @@ impl App {
         self.active_app = Some(custom_groups::key(id));
         self.active_custom = Some(id);
         self.custom_groups.used(id);
-        self.scroll = 0;
+        if self.custom_groups.active_first() {
+            self.scroll = 0;
+        }
         self.save_preferences();
         if let Some(w) = &self.overview {
             w.hide();
@@ -488,22 +492,31 @@ unsafe fn prompt(
     Ok(())
 }
 unsafe fn manage(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Result<(), String> {
-    let name = (*ptr).borrow().custom_groups.group(id)?.name.clone();
-    let action = crate::dialogs::popup(
-        owner,
-        &[
-            Item::Action(1, "Open group (saved layout)".into(), false),
-            Item::Action(2, "Open spatial overview".into(), false),
-            Item::Action(7, "Park group".into(), false),
-            Item::Separator,
-            Item::Action(3, "Save current layout".into(), false),
-            Item::Action(4, "Edit members…".into(), false),
-            Item::Action(5, "Rename group…".into(), false),
-            Item::Separator,
-            Item::Action(6, "Delete group (keep windows managed)".into(), false),
-        ],
-        point(owner),
-    )?;
+    let (name, mut ordering) = {
+        let app = (*ptr).borrow();
+        let name = app.custom_groups.group(id)?.name.clone();
+        let mut items = super::group_order_ui::move_items(&app.custom_groups, id);
+        items.push(super::group_order_ui::menu(app.custom_groups.order));
+        (name, items)
+    };
+    let mut items = vec![
+        Item::Action(1, "Open group (saved layout)".into(), false),
+        Item::Action(2, "Open spatial overview".into(), false),
+        Item::Action(7, "Park group".into(), false),
+        Item::Separator,
+        Item::Action(3, "Save current layout".into(), false),
+        Item::Action(4, "Edit members…".into(), false),
+        Item::Action(5, "Rename group…".into(), false),
+        Item::Separator,
+    ];
+    items.append(&mut ordering);
+    items.push(Item::Separator);
+    items.push(Item::Action(
+        6,
+        "Delete group (keep windows managed)".into(),
+        false,
+    ));
+    let action = crate::dialogs::popup(owner, &items, point(owner))?;
     if action == 4 {
         return super::membership_ui::edit(ptr, owner, id);
     }
@@ -526,6 +539,17 @@ unsafe fn manage(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Result<(), S
         1 => app.open_custom(id, None)?,
         2 => app.open_overview(custom_groups::key(id))?,
         3 => app.save_custom_layout(id)?,
+        8 | 9 => {
+            app.custom_groups.move_group(id, action == 8)?;
+            app.save_preferences();
+        }
+        x if x == GROUP_ORDER_MANUAL as u32 || x == GROUP_ORDER_RECENT as u32 => {
+            app.set_group_order(if x == GROUP_ORDER_MANUAL as u32 {
+                custom_groups::Order::Manual
+            } else {
+                custom_groups::Order::RecentlyUsed
+            });
+        }
         7 => {
             for member in app.custom_members(id).into_iter().filter(|m| m.token != 0) {
                 app.park_member(member.handle)?;
@@ -560,7 +584,16 @@ unsafe fn global(ptr: *const RefCell<App>, owner: HWND) -> Result<(), String> {
         Item::Action(2, "Create group from all staged windows…".into(), false),
         Item::Separator,
     ];
-    let groups = (*ptr).borrow().custom_groups.groups.clone();
+    let groups = {
+        let app = (*ptr).borrow();
+        items.push(super::group_order_ui::menu(app.custom_groups.order));
+        items.push(Item::Separator);
+        app.custom_groups
+            .ordered(app.active_custom)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     for (i, g) in groups.iter().enumerate() {
         items.push(Item::Action(
             1000 + i as u32,
@@ -572,6 +605,16 @@ unsafe fn global(ptr: *const RefCell<App>, owner: HWND) -> Result<(), String> {
     match choice {
         1 => prompt(ptr, owner, None, true),
         2 => prompt(ptr, owner, None, false),
+        x if x == GROUP_ORDER_MANUAL as u32 || x == GROUP_ORDER_RECENT as u32 => {
+            (*ptr)
+                .borrow_mut()
+                .set_group_order(if x == GROUP_ORDER_MANUAL as u32 {
+                    custom_groups::Order::Manual
+                } else {
+                    custom_groups::Order::RecentlyUsed
+                });
+            Ok(())
+        }
         c if c >= 1000 => {
             if let Some(g) = groups.get((c - 1000) as usize) {
                 manage(ptr, owner, g.id)
@@ -662,7 +705,11 @@ pub(super) unsafe fn handle(
     w: WPARAM,
     l: LPARAM,
 ) -> bool {
-    if !((msg == WM_COMMAND && matches!(w & 0xffff, CUSTOM_GROUPS | CUSTOM_GROUP_MENU | NEW_GROUP))
+    if !((msg == WM_COMMAND
+        && matches!(
+            w & 0xffff,
+            CUSTOM_GROUPS | CUSTOM_GROUP_MENU | NEW_GROUP | GROUP_ORDER_MANUAL | GROUP_ORDER_RECENT
+        ))
         || msg == MANAGE
         || msg == ADD
         || msg == REPLACE)
@@ -687,29 +734,39 @@ pub(super) unsafe fn handle(
         windows_sys::core::w!("StageManager.MenuOpen"),
         1usize as HANDLE,
     );
-    let result = if msg == WM_COMMAND && w & 0xffff == NEW_GROUP {
-        let visible = (*ptr).borrow().previews.is_empty();
-        prompt(ptr, owner, None, visible)
-    } else if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
-        let id = (*ptr)
-            .borrow()
-            .custom_buttons
-            .iter()
-            .find(|(_, button)| button.handle == l as HWND)
-            .map(|(id, _)| *id);
-        if let Some(id) = id {
-            manage(ptr, owner, id)
-        } else {
+    let result =
+        if msg == WM_COMMAND && matches!(w & 0xffff, GROUP_ORDER_MANUAL | GROUP_ORDER_RECENT) {
+            (*ptr)
+                .borrow_mut()
+                .set_group_order(if w & 0xffff == GROUP_ORDER_MANUAL {
+                    custom_groups::Order::Manual
+                } else {
+                    custom_groups::Order::RecentlyUsed
+                });
             Ok(())
-        }
-    } else {
-        match msg {
-            MANAGE => manage(ptr, owner, w as u64),
-            ADD => add_window(ptr, owner, w as u64, l as u64),
-            REPLACE => super::replacement_ui::replace(ptr, owner, w as u64, l as u64),
-            _ => global(ptr, owner),
-        }
-    };
+        } else if msg == WM_COMMAND && w & 0xffff == NEW_GROUP {
+            let visible = (*ptr).borrow().previews.is_empty();
+            prompt(ptr, owner, None, visible)
+        } else if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
+            let id = (*ptr)
+                .borrow()
+                .custom_buttons
+                .iter()
+                .find(|(_, button)| button.handle == l as HWND)
+                .map(|(id, _)| *id);
+            if let Some(id) = id {
+                manage(ptr, owner, id)
+            } else {
+                Ok(())
+            }
+        } else {
+            match msg {
+                MANAGE => manage(ptr, owner, w as u64),
+                ADD => add_window(ptr, owner, w as u64, l as u64),
+                REPLACE => super::replacement_ui::replace(ptr, owner, w as u64, l as u64),
+                _ => global(ptr, owner),
+            }
+        };
     RemovePropW(owner, property);
     RemovePropW(owner, windows_sys::core::w!("StageManager.MenuOpen"));
     if let Ok(mut app) = (*ptr).try_borrow_mut() {

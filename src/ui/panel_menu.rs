@@ -2,6 +2,7 @@
 use super::*;
 pub(super) struct Snapshot {
     paused: bool,
+    group_order: crate::custom_groups::Order,
     mode: crate::sidebar_layout::Mode,
     auto_hide: bool,
     panel: crate::panel_geometry::Options,
@@ -12,6 +13,7 @@ impl Default for Snapshot {
     fn default() -> Self {
         Self {
             paused: true,
+            group_order: Default::default(),
             mode: Default::default(),
             auto_hide: false,
             panel: Default::default(),
@@ -24,6 +26,7 @@ impl App {
     pub(super) fn menu_snapshot(&self) -> Snapshot {
         Snapshot {
             paused: !self.auto_enroll,
+            group_order: self.custom_groups.order,
             mode: self.sidebar_mode,
             auto_hide: self.auto_hide.enabled,
             panel: self.panel,
@@ -35,6 +38,7 @@ impl App {
 pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
     let Snapshot {
         paused,
+        group_order,
         mode,
         auto_hide,
         panel,
@@ -56,6 +60,7 @@ pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
         Item::Action(SIDEBAR_AUTO_HIDE as u32, "Auto-hide".into(), auto_hide),
         Item::Action(HOVER_PEEK as u32, "Hover peek".into(), hover_peek),
         Item::Action(CUSTOM_GROUPS as u32, "Custom groups…".into(), false),
+        super::group_order_ui::menu(group_order),
         Item::Submenu(
             "Panel background".into(),
             vec![
