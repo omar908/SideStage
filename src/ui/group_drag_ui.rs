@@ -22,10 +22,31 @@ impl App {
         if let Some(drag) = self.group_drag.as_mut() {
             drag.update(point, threshold, viewport, &rows);
         }
+        if let Some(drag) = self.group_drag.as_ref().filter(|d| d.dragging) {
+            if !self.drag_preview_attempted {
+                self.drag_preview_attempted = true;
+                if let Some(tile) = self
+                    .tiles
+                    .iter()
+                    .find(|t| crate::custom_groups::id(&t.key) == Some(drag.id))
+                {
+                    let area = crate::spatial_model::intersection(tile.area, viewport);
+                    self.drag_preview = crate::drag_preview::Window::new(self.window, area).ok();
+                }
+            }
+            if let Some(preview) = &self.drag_preview {
+                preview.follow([point[0] - drag.start[0], point[1] - drag.start[1]]);
+            }
+        }
         InvalidateRect(self.window, null(), 0);
     }
     pub(super) unsafe fn cancel_group_drag(&mut self) {
         self.group_drag = None;
+        self.drag_preview.take();
+        self.drag_preview_attempted = false;
+        for button in self.app_controls.values() {
+            button.set_hint_active(true);
+        }
         KillTimer(self.window, TIMER);
         if GetCapture() == self.window {
             ReleaseCapture();
@@ -73,10 +94,13 @@ pub(super) unsafe fn handle(
         let point = app.drag_point();
         app.cancel_peek();
         app.set_sidebar_hover(None);
+        for button in app.app_controls.values() {
+            button.set_hint_active(false);
+        }
         app.group_drag = Some(crate::group_drag::Drag::new(id, point));
         SetCapture(h);
         if GetCapture() != h {
-            app.group_drag = None;
+            app.cancel_group_drag();
             return Some(0);
         }
         SetFocus(h);

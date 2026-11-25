@@ -426,12 +426,23 @@ impl App {
             };
             let button = &self.app_controls[&key];
             button.label(&label);
-            if group_id.is_some() {
-                if self.custom_groups.order == crate::custom_groups::Order::Manual {
-                    button.hint(&format!("{label} — Drag the header/icon to reorder"));
-                } else {
-                    button.hint(&label);
-                }
+            if let Some(id) = group_id {
+                let title = self
+                    .custom_groups
+                    .group(id)
+                    .map(|g| g.name.as_str())
+                    .unwrap_or(&name);
+                let available = members.iter().filter(|m| m.available()).count();
+                let details = format!(
+                    "{available}/{} windows available\nClick to open · Right-click for overview{}",
+                    handles.len(),
+                    if self.custom_groups.order == crate::custom_groups::Order::Manual {
+                        "\nDrag to reorder"
+                    } else {
+                        ""
+                    }
+                );
+                button.group_hint(title, &details);
             }
             button.rail(
                 if rail && group_id.is_none() {

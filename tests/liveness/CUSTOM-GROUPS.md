@@ -73,3 +73,11 @@ Shared membership/removal, explicit layout updates, independent arrangements, se
 5. Move a group using the menu after dragging, then drag it again. Both paths use the same saved manual sequence. Restart and verify the sequence persists. Recently used mode keeps normal clicks and disables drag reordering; switch back to Manual to recover the chosen order.
 6. Current group/app uses an identical accent marker with a black border in preview and icon modes. Names no longer include Active. Moving keyboard focus elsewhere must leave the current marker on its actual group/app.
 7. Verify auto-hide stays revealed during dragging, capture is released after drop/cancel, and the sidebar and source windows remain interactive afterwards. Test at 225% scaling and on both docking sides.
+
+## Drag visuals and immediate group info
+
+1. In preview and icon modes, start a group drag. A translucent copy of the visible tile follows the pointer immediately after the drag threshold, while the insertion line still marks the destination. This is a one-time in-memory tile snapshot, not a source-window move or repeated capture.
+2. Test scrolling during drag, releasing at a valid destination, dropping outside, Escape, and losing capture. The copy must disappear immediately and no invisible window may block clicks afterwards. Small clicks retain the existing opening action.
+3. Hover a custom-group title or icon. Its native bubble should appear without a dwell delay, with a bold full group name and separate availability/action lines. Repeat with long names, closed members, Left/Right docking, and 225% scaling.
+4. Move between group names and between Manual/Recently used modes. The actions shown must match the mode; repeated sidebar updates should not reset or flicker the bubble.
+5. Begin dragging while the bubble is visible. It hides during the gesture and normal hover resumes afterwards. Verify that the info bubble and drag copy never activate a source window.

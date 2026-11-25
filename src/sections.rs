@@ -13,6 +13,7 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::*,
+        HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::IsWindowEnabled,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -25,6 +26,8 @@ pub struct Button {
     rail_icon: Cell<(u64, HICON)>,
     tooltip: HWND,
     tip_text: RefCell<Vec<u16>>,
+    tip_title: RefCell<Vec<u16>>,
+    tip_dpi: Cell<u32>,
 }
 impl Button {
     pub unsafe fn new(owner: HWND, id: usize, label: &str, font: HFONT) -> Result<Self, String> {
@@ -72,7 +75,10 @@ impl Button {
             WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             windows_sys::core::w!("tooltips_class32"),
             null(),
-            WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+            WS_POPUP
+                | TTS_ALWAYSTIP
+                | TTS_NOPREFIX
+                | if id == APP_TOGGLE { TTS_BALLOON } else { 0 },
             0,
             0,
             0,
@@ -110,6 +116,8 @@ impl Button {
             rail_icon: Cell::new((0, null_mut())),
             tooltip,
             tip_text: RefCell::new(text),
+            tip_title: RefCell::new(Vec::new()),
+            tip_dpi: Cell::new(0),
         })
     }
     pub unsafe fn label(&self, label: &str) {
@@ -154,6 +162,46 @@ impl Button {
             *self.tip_text.borrow_mut() = text;
         }
         self.refresh_disabled_hint();
+    }
+    /// Stable native title/body infotip, configured once per DPI to avoid hover flicker.
+    pub unsafe fn group_hint(&self, title: &str, body: &str) {
+        self.hint(body);
+        if self.tooltip.is_null() {
+            return;
+        }
+        let title = wide(title);
+        if *self.tip_title.borrow() != title {
+            SendMessageW(self.tooltip, TTM_SETTITLEW, 0, title.as_ptr() as isize);
+            *self.tip_title.borrow_mut() = title;
+        }
+        let dpi = GetDpiForWindow(self.handle).max(96);
+        if self.tip_dpi.replace(dpi) != dpi {
+            SendMessageW(self.tooltip, TTM_SETDELAYTIME, TTDT_INITIAL as usize, 0);
+            SendMessageW(self.tooltip, TTM_SETDELAYTIME, TTDT_RESHOW as usize, 0);
+            SendMessageW(self.tooltip, TTM_SETDELAYTIME, TTDT_AUTOPOP as usize, 15000);
+            SendMessageW(
+                self.tooltip,
+                TTM_SETMAXTIPWIDTH,
+                0,
+                (320. * dpi as f64 / 96.).round() as isize,
+            );
+            let p = (10. * dpi as f64 / 96.).round() as i32;
+            let margin = RECT {
+                left: p,
+                top: p,
+                right: p,
+                bottom: p,
+            };
+            SendMessageW(self.tooltip, TTM_SETMARGIN, 0, &margin as *const _ as isize);
+        }
+    }
+    pub unsafe fn set_hint_active(&self, active: bool) {
+        if !self.tooltip.is_null() {
+            if !active {
+                SendMessageW(self.tooltip, TTM_POP, 0, 0);
+            }
+            SendMessageW(self.tooltip, TTM_ACTIVATE, usize::from(active), 0);
+        }
     }
     unsafe fn refresh_disabled_hint(&self) {
         if self.tooltip.is_null() || GetDlgCtrlID(self.handle) != SHOW_DESKTOP as i32 {
@@ -324,6 +372,63 @@ unsafe extern "system" fn group_drag_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn group_infotip_has_immediate_delays_and_stable_title_body_configuration() {
+        unsafe {
+            let owner = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("").as_ptr(),
+                0,
+                0,
+                0,
+                400,
+                200,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            let button = Button::new(owner, APP_TOGGLE, "Workspace", null_mut()).unwrap();
+            for _ in 0..3 {
+                button.group_hint(
+                    "Research",
+                    "3 windows available\nClick to open · Drag to reorder",
+                );
+            }
+            assert_eq!(
+                SendMessageW(button.tooltip, TTM_GETDELAYTIME, TTDT_INITIAL as usize, 0),
+                0
+            );
+            assert_eq!(
+                SendMessageW(button.tooltip, TTM_GETDELAYTIME, TTDT_RESHOW as usize, 0),
+                0
+            );
+            assert_ne!(
+                GetWindowLongPtrW(button.tooltip, GWL_STYLE) as u32 & TTS_BALLOON,
+                0
+            );
+            // SETTITLE is supported without a v6 manifest; GETTITLE is not on that control version.
+            assert_ne!(
+                SendMessageW(
+                    button.tooltip,
+                    TTM_SETTITLEW,
+                    0,
+                    wide("Research").as_ptr() as isize
+                ),
+                0
+            );
+            button.set_hint_active(false);
+            button.set_hint_active(true);
+            assert_eq!(*button.tip_title.borrow(), wide("Research"));
+            assert_eq!(
+                *button.tip_text.borrow(),
+                wide("3 windows available\nClick to open · Drag to reorder")
+            );
+            drop(button);
+            DestroyWindow(owner);
+        }
+    }
     #[test]
     fn disabled_action_hint_is_registered_on_the_parent_and_cleared_on_enable() {
         unsafe {
