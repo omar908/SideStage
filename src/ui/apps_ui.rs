@@ -443,6 +443,12 @@ impl App {
                     }
                 );
                 button.group_hint(title, &details);
+            } else {
+                let details = format!(
+                    "{} windows · {shown} shown\nClick to open app · Right-click for overview",
+                    handles.len()
+                );
+                button.group_hint(&name, &details);
             }
             button.rail(
                 if rail && group_id.is_none() {

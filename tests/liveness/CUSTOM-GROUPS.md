@@ -81,3 +81,5 @@ Shared membership/removal, explicit layout updates, independent arrangements, se
 3. Hover a custom-group title or icon. Its native bubble should appear without a dwell delay, with a bold full group name and separate availability/action lines. Repeat with long names, closed members, Left/Right docking, and 225% scaling.
 4. Move between group names and between Manual/Recently used modes. The actions shown must match the mode; repeated sidebar updates should not reset or flicker the bubble.
 5. Begin dragging while the bubble is visible. It hides during the gesture and normal hover resumes afterwards. Verify that the info bubble and drag copy never activate a source window.
+
+- App-group names and icons use the same immediate titled info bubble as custom groups, with app window/shown counts and Open app / overview guidance. App tooltips must not advertise custom-group dragging. Verify preview and rail modes, long app names, and updates as windows are shown/parked.
