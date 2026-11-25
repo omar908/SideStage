@@ -311,6 +311,7 @@ mod tests {
                 normal: [x, 0, x + 800, 600],
                 normal_screen: Some([x, 0, x + 800, 600]),
                 frame: Some([x, 0, x + 800, 600]),
+                region: None,
             },
         }
     }

@@ -205,7 +205,15 @@ pub fn snapshot(h: HWND, property: &str) -> Result<SavedWindow, String> {
         None
     };
     let r = placement.rcNormalPosition;
+    let normal_screen = [
+        r.left + offset[0],
+        r.top + offset[1],
+        r.right + offset[0],
+        r.bottom + offset[1],
+    ];
+    let region = frame.and_then(|outer| capture_region(h, normal_screen, outer, placement.showCmd));
     Ok(SavedWindow {
+        region,
         hwnd: h as u64,
         pid,
         process_created: created,
@@ -225,6 +233,250 @@ pub fn snapshot(h: HWND, property: &str) -> Result<SavedWindow, String> {
     })
 }
 
+/// Geometry captured before minimize, including the OS normal rectangle used to recognize a snap.
+pub fn capture_region(
+    h: HWND,
+    normal_screen: [i32; 4],
+    outer: [i32; 4],
+    show: u32,
+) -> Option<crate::adaptive_layout::Region> {
+    if show == SW_SHOWMAXIMIZED as u32 {
+        return None;
+    }
+    unsafe {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+            return None;
+        }
+        let mut visible = RECT::default();
+        if DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            &mut visible as *mut _ as _,
+            size_of::<RECT>() as u32,
+        ) < 0
+        {
+            visible = RECT {
+                left: outer[0],
+                top: outer[1],
+                right: outer[2],
+                bottom: outer[3],
+            };
+        }
+        crate::adaptive_layout::Region::detect(
+            normal_screen,
+            outer,
+            [visible.left, visible.top, visible.right, visible.bottom],
+            [
+                info.rcWork.left,
+                info.rcWork.top,
+                info.rcWork.right,
+                info.rcWork.bottom,
+            ],
+            [
+                info.rcMonitor.left,
+                info.rcMonitor.top,
+                info.rcMonitor.right,
+                info.rcMonitor.bottom,
+            ],
+            (6. * GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32,
+        )
+    }
+}
+pub fn work_area(monitor: HMONITOR) -> Option<[i32; 4]> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    (unsafe { GetMonitorInfoW(monitor, &mut info) } != 0).then_some([
+        info.rcWork.left,
+        info.rcWork.top,
+        info.rcWork.right,
+        info.rcWork.bottom,
+    ])
+}
+fn region_work(region: &crate::adaptive_layout::Region) -> Option<[i32; 4]> {
+    let r = region.monitor;
+    let rect = RECT {
+        left: r[0],
+        top: r[1],
+        right: r[2],
+        bottom: r[3],
+    };
+    work_area(unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) })
+}
+/// Upgrade older saved geometry using the source's current invisible-frame margins.
+/// It never moves a source and declines geometry that does not resemble a native snap.
+pub fn infer_saved_region(
+    saved: &SavedWindow,
+    monitor: HMONITOR,
+) -> Option<crate::adaptive_layout::Region> {
+    if let Some(region) = &saved.region {
+        return Some(region.clone());
+    }
+    if saved.show == SW_SHOWMAXIMIZED as u32 {
+        return None;
+    }
+    let frame = saved.frame?;
+    let normal = saved.normal_screen?;
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return None;
+    }
+    let rect = RECT {
+        left: frame[0],
+        top: frame[1],
+        right: frame[2],
+        bottom: frame[3],
+    };
+    if unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) } != monitor {
+        return None;
+    }
+    let mut visible = frame;
+    if same_window(saved) {
+        unsafe {
+            let mut current = RECT::default();
+            let mut dwm = RECT::default();
+            if GetWindowRect(hwnd(saved.hwnd), &mut current) != 0
+                && DwmGetWindowAttribute(
+                    hwnd(saved.hwnd),
+                    DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                    &mut dwm as *mut _ as _,
+                    size_of::<RECT>() as u32,
+                ) >= 0
+            {
+                let outer = [current.left, current.top, current.right, current.bottom];
+                let inner = [dwm.left, dwm.top, dwm.right, dwm.bottom];
+                for i in 0..4 {
+                    visible[i] += (inner[i] - outer[i]).clamp(-32, 32);
+                }
+            }
+        }
+    }
+    crate::adaptive_layout::Region::detect(
+        normal,
+        frame,
+        visible,
+        [
+            info.rcWork.left,
+            info.rcWork.top,
+            info.rcWork.right,
+            info.rcWork.bottom,
+        ],
+        [
+            info.rcMonitor.left,
+            info.rcMonitor.top,
+            info.rcMonitor.right,
+            info.rcMonitor.bottom,
+        ],
+        14,
+    )
+}
+pub fn region_matches(region: &crate::adaptive_layout::Region, frame: [i32; 4]) -> bool {
+    region_work(region).is_some_and(|work| region.matches(frame, work, 2))
+}
+pub fn resolved_layout(saved: &SavedWindow) -> SavedWindow {
+    let mut result = saved.clone();
+    if saved.show != SW_SHOWMAXIMIZED as u32 {
+        if let Some(frame) = saved.region.as_ref().and_then(|r| r.frame(region_work(r)?)) {
+            result.frame = Some(frame);
+        }
+    }
+    result
+}
+/// A programmatic restore can clear native snap metadata. Retain our region only
+/// while the source still occupies the expected rectangle; a user move clears it.
+pub fn working_snapshot(
+    h: HWND,
+    property: &str,
+    previous: Option<&SavedWindow>,
+) -> Result<SavedWindow, String> {
+    let mut saved = snapshot(h, property)?;
+    if saved.show != SW_SHOWMAXIMIZED as u32 {
+        if let Some(region) = previous
+            .filter(|p| {
+                p.hwnd == saved.hwnd
+                    && p.pid == saved.pid
+                    && p.process_created == saved.process_created
+            })
+            .and_then(|p| p.region.as_ref())
+            .filter(|r| {
+                saved
+                    .frame
+                    .is_some_and(|f| region_work(r).is_some_and(|w| r.matches(f, w, 2)))
+            })
+        {
+            saved.region = Some(region.clone());
+        }
+    }
+    Ok(saved)
+}
+/// Reflow only an identity-checked shown source, without activating or raising it.
+pub fn reflow_shown(
+    saved: &SavedWindow,
+    before: [i32; 4],
+    after: [i32; 4],
+) -> Result<SavedWindow, String> {
+    if !same_window(saved) {
+        return Err("Managed source closed or changed identity".into());
+    }
+    let h = hwnd(saved.hwnd);
+    if unsafe { IsIconic(h) } != 0 {
+        return Ok(saved.clone());
+    }
+    if saved.show == SW_SHOWMAXIMIZED as u32 {
+        let mut resolved = saved.clone();
+        if unsafe { IsZoomed(h) } != 0 {
+            if let Some(frame) = saved.frame {
+                let target = std::array::from_fn(|i| {
+                    after[i].saturating_add(frame[i].saturating_sub(before[i]))
+                });
+                if unsafe {
+                    SetWindowPos(
+                        h,
+                        null_mut(),
+                        target[0],
+                        target[1],
+                        target[2] - target[0],
+                        target[3] - target[1],
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                    )
+                } == 0
+                {
+                    return Err(err("Recalculate maximized layout"));
+                }
+                resolved.frame = Some(target);
+            }
+        }
+        return Ok(resolved);
+    }
+    let resolved = resolved_layout(saved);
+    if saved.region.is_some() {
+        if let Some(frame) = resolved.frame {
+            if unsafe {
+                SetWindowPos(
+                    h,
+                    null_mut(),
+                    frame[0],
+                    frame[1],
+                    frame[2] - frame[0],
+                    frame[3] - frame[1],
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                )
+            } == 0
+            {
+                return Err(err("Recalculate snapped layout"));
+            }
+        }
+    }
+    Ok(resolved)
+}
 pub fn same_window(saved: &SavedWindow) -> bool {
     let h = hwnd(saved.hwnd);
     unsafe {
@@ -260,7 +512,7 @@ pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
 /// Managed activation re-maximizes against the current work area. The original
 /// journal restore path continues to use reveal without this adjustment.
 pub fn reveal_for_activation(saved: &SavedWindow) -> Result<(), String> {
-    reveal_placement(saved, true)
+    reveal_placement(&resolved_layout(saved), true)
 }
 
 fn reveal_placement(saved: &SavedWindow, refresh_maximized: bool) -> Result<(), String> {

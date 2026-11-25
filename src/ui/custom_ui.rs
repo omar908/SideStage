@@ -87,7 +87,11 @@ impl App {
             return Err("Window is still preparing; try again shortly".into());
         }
         let mut layout = if p.presented && IsIconic(platform::hwnd(handle)) == 0 {
-            platform::snapshot(platform::hwnd(handle), &current.property)?
+            platform::working_snapshot(
+                platform::hwnd(handle),
+                &current.property,
+                p.latest_placement.as_ref(),
+            )?
         } else {
             p.latest_placement.clone().unwrap_or(current)
         };
@@ -157,11 +161,13 @@ impl App {
                                     e.title
                                 )
                             },
-                            frame: e
-                                .layout
-                                .frame
-                                .or(e.layout.normal_screen)
-                                .unwrap_or(e.layout.normal),
+                            frame: {
+                                let layout = platform::resolved_layout(&e.layout);
+                                layout
+                                    .frame
+                                    .or(layout.normal_screen)
+                                    .unwrap_or(layout.normal)
+                            },
                             focused: p.is_some() && self.active == Some(e.layout.hwnd),
                             ready: p.is_some_and(|p| p.parking.is_none()),
                         }

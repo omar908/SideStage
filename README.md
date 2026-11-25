@@ -111,6 +111,8 @@ Names, membership, recent order, app placements, and group layouts persist in pr
 
 See [custom group manual checks](tests/liveness/CUSTOM-GROUPS.md).
 
+Managed snapped layouts retain their proportions when the sidebar changes the available desktop area. Visible windows reflow without activation; parked windows and saved group layouts resolve when opened. Native snap recognition uses the separate restore rectangle and anchored visible bounds, including invisible frame margins. Freely positioned windows keep their chosen size. User moves out of a snap clear the relative layout; original crash/watchdog recovery geometry is unchanged. See [layout recalculation checks](tests/liveness/LAYOUT-REFLOW.md).
+
 ## Hover peek
 
 Hover an individual sidebar window preview for about 500 ms to inspect a larger, non-activating preview. Leaving the original mini-preview dismisses it immediately. The enlarged peek does not accept input; click the original mini-preview to open only that window. Escape also dismisses. App headers and icon rail icons do not open a peek or full flyout on hover. Use **Menu → Hover peek** to disable/enable it; the choice is saved. See [hover peek and manual checks](tests/liveness/HOVER-PEEK.md).

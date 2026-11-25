@@ -9,6 +9,7 @@ pub struct Observation {
     pub created: u64,
     pub bounds: [i32; 4],
     pub show: u32,
+    pub region: Option<crate::adaptive_layout::Region>,
     seen: Instant,
 }
 impl Observation {
@@ -21,6 +22,7 @@ impl Observation {
         }
         saved.frame = Some(self.bounds);
         saved.show = self.show;
+        saved.region = self.region.clone();
         true
     }
 }
@@ -93,6 +95,39 @@ impl History {
                 created,
                 bounds: [r.left, r.top, r.right, r.bottom],
                 show: p.showCmd,
+                region: {
+                    let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+                    let work = platform::work_area(monitor);
+                    let mut info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if GetMonitorInfoW(monitor, &mut info) != 0 {
+                        let x = work.map(|w| w[0] - info.rcMonitor.left).unwrap_or(0);
+                        let y = work.map(|w| w[1] - info.rcMonitor.top).unwrap_or(0);
+                        let n = p.rcNormalPosition;
+                        platform::capture_region(
+                            h,
+                            [n.left + x, n.top + y, n.right + x, n.bottom + y],
+                            [r.left, r.top, r.right, r.bottom],
+                            p.showCmd,
+                        )
+                        .or_else(|| {
+                            self.windows
+                                .get(&handle)
+                                .filter(|o| o.pid == pid && o.created == created)
+                                .and_then(|o| o.region.clone())
+                                .filter(|region| {
+                                    platform::region_matches(
+                                        region,
+                                        [r.left, r.top, r.right, r.bottom],
+                                    )
+                                })
+                        })
+                    } else {
+                        None
+                    }
+                },
                 seen: Instant::now(),
             },
         );
@@ -109,6 +144,7 @@ mod tests {
             created: 3,
             bounds: [0, 0, 1920, 1080],
             show: 3,
+            region: None,
             seen: Instant::now(),
         };
         let mut saved = SavedWindow {
@@ -123,6 +159,7 @@ mod tests {
             normal: [20, 30, 820, 630],
             normal_screen: None,
             frame: None,
+            region: None,
         };
         assert!(observation.apply_to(&mut saved));
         assert_eq!(saved.show, 3);

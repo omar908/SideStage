@@ -5,6 +5,7 @@ mod custom_ui;
 mod dock_ui;
 mod group_actions;
 mod group_flow;
+mod layout_ui;
 mod membership_ui;
 mod panel_menu;
 mod peek_ui;
@@ -1062,6 +1063,9 @@ impl App {
         } else {
             (r.right - r.left).max(self.px(crate::sidebar_layout::RAIL_WIDTH))
         };
+        let monitor = MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST);
+        let before = platform::work_area(monitor);
+        let layouts = self.prepare_layout_reflow(monitor);
         if let Some(dock) = &mut self.dock {
             dock.place(
                 MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST),
@@ -1069,6 +1073,14 @@ impl App {
                 self.auto_hide.enabled.then_some(edge),
                 self.panel.side,
             )?;
+        }
+        if let (Some(before), Some(after)) = (before, platform::work_area(monitor)) {
+            if before != after {
+                self.reflow_layouts(layouts, before, after);
+                if !self.resizing_sidebar {
+                    self.save_preferences();
+                }
+            }
         }
         Ok(())
     }
@@ -1288,7 +1300,11 @@ impl App {
                         Ok(original) => {
                             let observed = self.watch.as_ref().and_then(|w| w.geometry(h));
                             if self.previews[index].presented {
-                                match platform::snapshot(h, &original.property) {
+                                match platform::working_snapshot(
+                                    h,
+                                    &original.property,
+                                    self.previews[index].latest_placement.as_ref(),
+                                ) {
                                     Ok(mut latest) => {
                                         if let Some(o) = &observed {
                                             o.apply_to(&mut latest);
@@ -1419,9 +1435,10 @@ impl App {
         for p in self.previews.iter_mut().filter(|p| p.presented) {
             if let Some(identity) = &p.identity {
                 if platform::same_window(identity) {
-                    p.latest_placement = Some(platform::snapshot(
+                    p.latest_placement = Some(platform::working_snapshot(
                         platform::hwnd(p.source.handle),
                         &identity.property,
+                        p.latest_placement.as_ref(),
                     )?);
                 }
             }
@@ -1534,8 +1551,11 @@ impl App {
                     .ok_or("Managed card no longer exists")?;
                 match action {
                     crate::sidebar::Action::Park => {
-                        let mut latest =
-                            platform::snapshot(platform::hwnd(handle), &original.property)?;
+                        let mut latest = platform::working_snapshot(
+                            platform::hwnd(handle),
+                            &original.property,
+                            p.latest_placement.as_ref(),
+                        )?;
                         crate::model::before_minimize(&mut latest);
                         p.latest_placement = Some(latest);
                         p.parking = None;

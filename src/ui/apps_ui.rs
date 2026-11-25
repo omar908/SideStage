@@ -970,7 +970,11 @@ impl App {
         if !p.presented {
             return Ok(());
         }
-        let mut latest = platform::snapshot(platform::hwnd(handle), &original.property)?;
+        let mut latest = platform::working_snapshot(
+            platform::hwnd(handle),
+            &original.property,
+            p.latest_placement.as_ref(),
+        )?;
         if latest.frame.is_none() {
             if let Some(o) = self
                 .watch
