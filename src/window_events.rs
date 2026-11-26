@@ -1,4 +1,4 @@
-//! Out-of-context notifications, with lightweight pre-minimize geometry history.
+//! Native window-event source. Callbacks record geometry and post typed enrollment events; policy lives in tracking.
 use crate::geometry::{History, Observation};
 use std::{
     cell::RefCell,
@@ -10,13 +10,14 @@ use windows_sys::Win32::{
     UI::{Accessibility::*, WindowsAndMessaging::*},
 };
 pub const MESSAGE: u32 = WM_APP + 3;
+pub const FOREGROUND_MESSAGE: u32 = WM_APP + 27;
 static DESTINATION: AtomicIsize = AtomicIsize::new(0);
 thread_local! {static HISTORY:RefCell<Weak<RefCell<History>>>=const {RefCell::new(Weak::new())};}
-pub struct Watch {
+pub struct Source {
     hooks: Vec<HWINEVENTHOOK>,
     history: Rc<RefCell<History>>,
 }
-impl Watch {
+impl Source {
     pub fn new(destination: HWND) -> Result<Self, String> {
         let history = Rc::new(RefCell::new(History::default()));
         for c in crate::platform::windows() {
@@ -52,7 +53,7 @@ impl Watch {
             };
             if hook.is_null() {
                 return Err(crate::platform::err(
-                    "Watch window geometry/minimize events",
+                    "Source window geometry/minimize events",
                 ));
             }
             watch.hooks.push(hook);
@@ -96,14 +97,19 @@ unsafe extern "system" fn event(
             }
         }
     });
-    if kind == EVENT_SYSTEM_MINIMIZESTART {
+    if matches!(kind, EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_FOREGROUND) {
         let destination = DESTINATION.load(Ordering::Relaxed) as HWND;
         if !destination.is_null() {
-            PostMessageW(destination, MESSAGE, source as usize, time as isize);
+            let message = if kind == EVENT_SYSTEM_FOREGROUND {
+                FOREGROUND_MESSAGE
+            } else {
+                MESSAGE
+            };
+            PostMessageW(destination, message, source as usize, time as isize);
         }
     }
 }
-impl Drop for Watch {
+impl Drop for Source {
     fn drop(&mut self) {
         DESTINATION.store(0, Ordering::Relaxed);
         HISTORY.with(|h| *h.borrow_mut() = Weak::new());
@@ -112,5 +118,43 @@ impl Drop for Watch {
                 UnhookWinEvent(hook);
             }
         }
+    }
+}
+
+/// Keep native message decoding out of the application coordinator.
+pub fn decode(message: u32, w: usize, l: isize) -> Option<crate::tracking::Event> {
+    match message {
+        MESSAGE => Some(crate::tracking::Event::MinimizeStarted {
+            window: w as u64,
+            at: l as u32,
+        }),
+        FOREGROUND_MESSAGE => Some(crate::tracking::Event::ForegroundChanged {
+            window: w as u64,
+            at: l as u32,
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn decoding_retains_window_and_wrapped_native_timestamp() {
+        assert_eq!(
+            decode(FOREGROUND_MESSAGE, 42, -1),
+            Some(crate::tracking::Event::ForegroundChanged {
+                window: 42,
+                at: u32::MAX
+            })
+        );
+        assert_eq!(decode(0, 42, -1), None);
+        assert_eq!(
+            decode(MESSAGE, 42, -1),
+            Some(crate::tracking::Event::MinimizeStarted {
+                window: 42,
+                at: u32::MAX
+            })
+        );
     }
 }

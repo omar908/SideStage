@@ -30,7 +30,7 @@ impl App {
     pub(super) fn menu_snapshot(&self) -> Snapshot {
         let (can_view_desktop, desktop_label) = self.desktop_action();
         Snapshot {
-            paused: !self.auto_enroll,
+            paused: !self.tracking.control_pauses(self.wake_refresh.pending()),
             can_view_desktop,
             desktop_label,
             group_order: self.custom_groups.order,

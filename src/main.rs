@@ -32,14 +32,13 @@ mod dialogs;
 mod dock;
 #[cfg(windows)]
 mod drag_preview;
+mod focus_flow;
 #[cfg(windows)]
 mod geometry;
 mod group_drag;
 #[cfg(windows)]
 mod group_icon;
 mod groups;
-#[cfg(windows)]
-mod minimize;
 mod model;
 mod panel_background;
 mod panel_geometry;
@@ -68,7 +67,13 @@ mod spatial;
 mod spatial_model;
 mod spread_model;
 #[cfg(windows)]
+mod system_clock;
+mod tracking;
+#[cfg(windows)]
 mod ui;
+mod watchdog;
+#[cfg(windows)]
+mod window_events;
 
 fn main() {
     #[cfg(windows)]

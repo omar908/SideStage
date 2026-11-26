@@ -9,7 +9,7 @@ use std::{
     os::windows::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::Threading::*};
 
@@ -420,22 +420,27 @@ pub fn guard(args: &[String]) -> Result<(), String> {
     let stop = open_event(&args[1], "stop")?;
     let ready = open_event(&args[1], "ready")?;
     let path = Path::new(&args[2]);
+    let mut watchdog = crate::watchdog::Watchdog::new(crate::system_clock::awake_time()?);
     unsafe {
         SetEvent(ready.0);
     }
     let handles = [parent.0, beat.0, stop.0];
-    let mut last = Instant::now();
     loop {
         let wait =
             unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, 1000) };
-        if wait == WAIT_OBJECT_0 + 1 {
-            last = Instant::now();
-            continue;
-        }
-        if wait == WAIT_OBJECT_0
-            || wait == WAIT_OBJECT_0 + 2
-            || wait == WAIT_FAILED
-            || last.elapsed() >= Duration::from_secs(8)
+        let event = if wait == WAIT_OBJECT_0 {
+            crate::watchdog::Event::ParentExited
+        } else if wait == WAIT_OBJECT_0 + 1 {
+            crate::watchdog::Event::Heartbeat
+        } else if wait == WAIT_OBJECT_0 + 2 {
+            crate::watchdog::Event::Stop
+        } else if wait == WAIT_TIMEOUT {
+            crate::watchdog::Event::Poll
+        } else {
+            crate::watchdog::Event::Fault
+        };
+        if watchdog.observe(event, crate::system_clock::awake_time().ok())
+            == crate::watchdog::Decision::Recover
         {
             unsafe {
                 SetEvent(recovered.0);
