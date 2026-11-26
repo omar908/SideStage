@@ -314,7 +314,10 @@ No release publishing, autostart, or installer has been added.
 - `spatial`: modeless native spatial overview and preview lifecycle.
 - `parking`: asynchronous minimize-enrollment readiness and timeout policy.
 - `dock`: Shell appbar work-area reservation and cleanup.
-- `minimize`: out-of-context minimize/geometry notifications.
+- `window_events`: native out-of-context minimize/geometry notification source.
+- `tracking`: testable enrollment intent, hook ownership, stale-event filtering, refresh retries, and display-topology policy.
+- `ui/tracking_ui`: power/display lifecycle adapter, capture refresh, and docking repair.
+- `watchdog` / `system_clock`: testable recovery decisions and Windows awake-only time.
 - `geometry`: bounded pre-minimize outer bounds, matched by process identity.
 - `capture`: worker-owned WinRT/D3D11 capture and bounded frame cache.
 - `preview`: selectable DWM/WGC rendering.
@@ -352,3 +355,9 @@ Diagnostics shows actual versus saved outer size for the selected source. These
 are outer pixels; restored versus maximized chrome/client space can differ. App
 constraints or DPI transitions can adjust requested dimensions, so native results
 need manual validation. Group behavior is unchanged by this sizing change.
+
+### Sleep and resume tracking
+
+Suspend releases event hooks and freezes pending parking deadlines. Resume refreshes passive previews, repairs docking, and replaces the hook source before accepting new minimize events. Enrollment that was explicitly paused stays paused. Refresh retries are bounded; Diagnostics reports failures and Resume can retry tracking. Consecutive automatic/interactive resume broadcasts do not reset a successfully refreshed source twice.
+
+The recovery guard still detects eight seconds without a heartbeat while Windows is awake; its clock excludes sleep and hibernation. Parent exit, stop, wait failures, clock failures, and genuine freezes retain recovery behavior. A guard intervention stays latched and requires restarting the prototype. Original crash-recovery placements and journal ownership are unchanged. Physical monitor layout changes still restore windows and stop enrollment; work-area-only changes do not. Focus enrollment and taskbar/Alt+Tab activation behavior are unchanged in this phase. See [sleep/resume checks](tests/liveness/SLEEP-RESUME.md).

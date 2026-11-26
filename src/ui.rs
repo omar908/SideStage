@@ -14,6 +14,7 @@ mod parking_ui;
 mod peek_ui;
 mod preferences_ui;
 mod replacement_ui;
+mod tracking_ui;
 use crate::controls::*;
 use crate::{
     platform::{self, wide, Candidate, Handle, Monitor},
@@ -42,21 +43,21 @@ const HOTKEY: i32 = 41;
 const SHOW_PANEL_HOTKEY: i32 = 42;
 struct PendingParking {
     progress: crate::parking::Progress,
-    started: Instant,
+    deadline: crate::parking::Deadline,
     target: Option<crate::parking::Target>,
 }
 impl PendingParking {
     fn verifying(target: crate::parking::Target) -> Self {
         Self {
             progress: crate::parking::Progress::verifying(),
-            started: Instant::now(),
+            deadline: crate::parking::Deadline::new(),
             target: Some(target),
         }
     }
     fn new() -> Self {
         Self {
             progress: crate::parking::Progress::new(),
-            started: Instant::now(),
+            deadline: crate::parking::Deadline::new(),
             target: None,
         }
     }
@@ -110,10 +111,10 @@ struct App {
     dock: Option<crate::dock::Dock>,
     dock_check: Instant,
     fullscreen_app: bool,
-    watch: Option<crate::minimize::Watch>,
-    auto_enroll: bool,
+    tracking: crate::tracking::Tracker<crate::window_events::Source>,
+    wake_refresh: crate::tracking::Refresh,
+    tracking_displays: Vec<crate::tracking::Display>,
     desktop_gate: crate::desktop::Gate,
-    enabled_since: u32,
     pending_minimize: Vec<(u64, Instant)>,
     parking_checks: std::collections::HashMap<u64, PendingParking>,
     minimize_groups: std::collections::HashMap<u64, u64>,
@@ -384,7 +385,13 @@ impl App {
         SendMessageW(self.control(SOURCE), CB_SETCURSEL, 0, 0);
     }
     unsafe fn refresh_monitors(&mut self) {
-        self.monitors = platform::monitors();
+        self.set_monitors(platform::monitors());
+    }
+    unsafe fn set_monitors(&mut self, monitors: Vec<Monitor>) {
+        self.monitors = monitors;
+        if self.tracking_displays.is_empty() {
+            self.tracking_displays = Self::display_signature(&self.monitors);
+        }
         SendMessageW(self.control(MONITOR), CB_RESETCONTENT, 0, 0);
         for m in &self.monitors {
             SendMessageW(
@@ -891,7 +898,7 @@ impl App {
                 Ok(())
             }
             AUTO => {
-                if self.auto_enroll {
+                if self.tracking.control_pauses(self.wake_refresh.pending()) {
                     self.pause_enrollment();
                     Ok(())
                 } else {
@@ -988,27 +995,7 @@ impl App {
             }
             REMOVE => self.remove_card(self.selected),
             RESTORE => self.activate_selected(),
-            RESTORE_ALL => {
-                self.cancel_peek();
-                self.set_auto_hide(false);
-                self.pause_enrollment();
-                let r = self.finish_all();
-                if r.is_ok() {
-                    self.active = None;
-                    self.previews.clear();
-                    self.groups.clear();
-                    if let Some(w) = &self.overview {
-                        w.hide();
-                    }
-                    self.app_focus.clear();
-                    self.active_app = None;
-                    self.active_group = None;
-                    self.selected = 0;
-                    self.scroll = 0;
-                    self.dock.take();
-                }
-                r
-            }
+            RESTORE_ALL => self.restore_all_and_stop(),
             _ => return,
         };
         self.update_font();
@@ -1155,33 +1142,6 @@ impl App {
         }
         Ok(())
     }
-    unsafe fn start_enrollment(&mut self) -> Result<(), String> {
-        if !self.hotkey || !self.session.healthy() {
-            return Err("Recovery unavailable; automatic enrollment stays paused".into());
-        }
-        if self.watch.is_none() {
-            self.watch = Some(crate::minimize::Watch::new(self.window)?);
-        }
-        if self.dock.is_none() {
-            self.dock = Some(crate::dock::Dock::new(self.window)?);
-        }
-        self.place_dock()?;
-        self.enabled_since = windows_sys::Win32::System::SystemInformation::GetTickCount();
-        self.auto_enroll = true;
-        self.desktop_gate.reset();
-        SetWindowTextW(self.control(AUTO), wide("Pause").as_ptr());
-        Ok(())
-    }
-    unsafe fn pause_enrollment(&mut self) {
-        self.auto_enroll = false;
-        self.watch.take();
-        self.pending_minimize.clear();
-        self.minimize_groups.clear();
-        if self.parking_checks.is_empty() && !self.previews.iter().any(|p| p.parking.is_some()) {
-            KillTimer(self.window, 3);
-        }
-        SetWindowTextW(self.control(AUTO), wide("Resume").as_ptr());
-    }
     unsafe fn add_source(&mut self, c: Candidate, from_minimize: bool) -> Result<(), String> {
         let source_handle = c.handle;
         if self.previews.len() >= crate::model::MAX_MANAGED {
@@ -1200,8 +1160,8 @@ impl App {
             self.place_dock()?;
         }
         let observed = self
-            .watch
-            .as_ref()
+            .tracking
+            .source()
             .and_then(|w| w.geometry(platform::hwnd(c.handle)));
         let mut target = None;
         let moved = if from_minimize {
@@ -1260,14 +1220,10 @@ impl App {
         Ok(())
     }
     unsafe fn queue_minimize(&mut self, handle: u64, event_time: u32) {
-        if !self.auto_enroll || (event_time.wrapping_sub(self.enabled_since) as i32) < 0 {
-            return;
-        }
-        if self
-            .ignore_minimize
-            .get(&handle)
-            .is_some_and(|t| t.elapsed().as_secs_f64() < 1.5)
-        {
+        if !self.tracking.accepts_minimize(
+            event_time,
+            self.ignore_minimize.get(&handle).map(|t| t.elapsed()),
+        ) {
             return;
         }
         if self.pending_minimize.len() < crate::model::MAX_MANAGED
@@ -1306,7 +1262,7 @@ impl App {
                 let step =
                     pending
                         .progress
-                        .poll(pending.started.elapsed(), normal, offscreen, bounds);
+                        .poll(pending.deadline.elapsed(), normal, offscreen, bounds);
                 match step {
                     crate::parking::Step::Wait => {}
                     crate::parking::Step::Park => {
@@ -1390,7 +1346,7 @@ impl App {
                     match self.session.managed(handle) {
                         Err(e) => Err(e),
                         Ok(original) => {
-                            let observed = self.watch.as_ref().and_then(|w| w.geometry(h));
+                            let observed = self.tracking.source().and_then(|w| w.geometry(h));
                             if self.previews[index].presented {
                                 match platform::working_snapshot(
                                     h,
@@ -1708,9 +1664,7 @@ impl App {
         let previous_count = self.previews.len();
         self.session.pulse();
         if !self.session.healthy() {
-            self.pause_enrollment();
-            self.notice =
-                "Recovery guard stopped/intervened. Restart before more experiments.".into();
+            self.block_tracking();
         }
         self.check_dock();
         self.previews.retain(|p| {
@@ -2094,6 +2048,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         KillTimer(h, 4);
         KillTimer(h, 5);
         KillTimer(h, 6);
+        KillTimer(h, tracking_ui::TIMER);
         UnregisterHotKey(h, HOTKEY);
         UnregisterHotKey(h, SHOW_PANEL_HOTKEY);
         PostQuitMessage(0);
@@ -2149,6 +2104,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_SIZE
             | WM_DPICHANGED
             | WM_DISPLAYCHANGE
+            | WM_POWERBROADCAST
+            | tracking_ui::MESSAGE
             | WM_COMMAND
             | WM_TIMER
             | WM_HOTKEY
@@ -2169,7 +2126,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_ENTERSIZEMOVE
             | WM_EXITSIZEMOVE
             | crate::dock::MESSAGE
-            | crate::minimize::MESSAGE
+            | crate::window_events::MESSAGE
             | crate::spatial::PREFS_CHANGED
             | crate::spatial::ACTION
             | custom_ui::MANAGE
@@ -2181,6 +2138,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
+    }
+    if let Some(result) = tracking_ui::handle(ptr, h, msg, w, l) {
+        return result;
     }
     if let Some(result) = group_drag_ui::handle(ptr, h, msg, w, l) {
         return result;
@@ -2309,12 +2269,6 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             }
             0
         }
-        WM_DISPLAYCHANGE => {
-            app.command(RESTORE_ALL, 0);
-            app.refresh_monitors();
-            app.move_to_monitor();
-            0
-        }
         crate::dock::MESSAGE => {
             if w == windows_sys::Win32::UI::Shell::ABN_POSCHANGED as usize {
                 if let Err(e) = app.place_dock() {
@@ -2405,8 +2359,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             app.layout();
             0
         }
-        crate::minimize::MESSAGE => {
-            app.queue_minimize(w as u64, l as u32);
+        crate::window_events::MESSAGE => {
+            app.handle_window_event(crate::window_events::decode(w, l));
             0
         }
         WM_ENTERSIZEMOVE => {
@@ -2684,7 +2638,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             match app.finish_all() {
                 Ok(()) => {
                     app.dock.take();
-                    app.watch.take();
+                    app.tracking.pause();
                     app.diagnostics.take();
                     app.overview.take();
                     app.peek.take();
@@ -2758,10 +2712,10 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         dock: None,
         dock_check: Instant::now(),
         fullscreen_app: false,
-        watch: None,
-        auto_enroll: false,
+        tracking: Default::default(),
+        wake_refresh: Default::default(),
+        tracking_displays: vec![],
         desktop_gate: crate::desktop::Gate::default(),
-        enabled_since: 0,
         pending_minimize: Vec::new(),
         parking_checks: std::collections::HashMap::new(),
         minimize_groups: Default::default(),
@@ -2927,7 +2881,7 @@ unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) {
         };
         let managed = app.previews.len();
         let queued = app.pending_minimize.len();
-        let enabled = app.auto_enroll && app.hotkey && app.session.healthy();
+        let enabled = app.tracking.enabled() && app.hotkey && app.session.healthy();
         if !app.desktop_gate.eligible(managed, queued, enabled) {
             return;
         }

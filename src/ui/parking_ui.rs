@@ -1,6 +1,30 @@
 //! Bounded post-move verification for regular managed parking actions.
 use super::*;
 impl App {
+    /// Keep management records and the recovery journal when any restoration fails.
+    pub(super) unsafe fn restore_all_and_stop(&mut self) -> Result<(), String> {
+        self.cancel_peek();
+        self.pause_enrollment();
+        // Explicit Stop must not leave a delayed initial-park action armed.
+        for p in &mut self.previews {
+            p.parking = None;
+        }
+        self.finish_all()?;
+        self.active = None;
+        self.previews.clear();
+        self.groups.clear();
+        if let Some(w) = &self.overview {
+            w.hide();
+        }
+        self.app_focus.clear();
+        self.active_app = None;
+        self.active_group = None;
+        self.selected = 0;
+        self.scroll = 0;
+        self.dock.take();
+        Ok(())
+    }
+
     /// Leave the workspace intact while parking its currently shown managed sources.
     pub(super) unsafe fn park_desktop_workspace(&mut self) -> Result<(), String> {
         self.cancel_peek();
@@ -184,7 +208,7 @@ impl App {
                     platform::parking_observation(platform::hwnd(handle), pending.target)?;
                 match pending
                     .progress
-                    .poll(pending.started.elapsed(), normal, clear, bounds)
+                    .poll(pending.deadline.elapsed(), normal, clear, bounds)
                 {
                     crate::parking::Step::Attach => {
                         changed = true;

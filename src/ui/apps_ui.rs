@@ -176,7 +176,7 @@ impl App {
         let eligible = self.desktop_gate.eligible(
             self.previews.len(),
             self.pending_minimize.len(),
-            self.auto_enroll && self.hotkey && self.session.healthy(),
+            self.tracking.enabled() && self.hotkey && self.session.healthy(),
         );
         let enabled = eligible && crate::desktop::has_open_windows();
         EnableWindow(self.control(SHOW_DESKTOP), enabled.into());
@@ -184,7 +184,7 @@ impl App {
             b.hint(self.desktop_gate.hint(
                 self.previews.len(),
                 self.pending_minimize.len(),
-                self.auto_enroll && self.hotkey && self.session.healthy(),
+                self.tracking.enabled() && self.hotkey && self.session.healthy(),
                 enabled,
             ));
         }
@@ -654,7 +654,11 @@ impl App {
                         .filter(|t| crate::custom_groups::id(&t.key).is_none())
                         .count(),
                     self.previews.len(),
-                    if self.auto_enroll { "" } else { " · Paused" }
+                    if self.tracking.enabled() {
+                        ""
+                    } else {
+                        " · Paused"
+                    }
                 )
             });
         let title = if let Some(group) = self
@@ -1004,8 +1008,8 @@ impl App {
         )?;
         if latest.frame.is_none() {
             if let Some(o) = self
-                .watch
-                .as_ref()
+                .tracking
+                .source()
                 .and_then(|w| w.geometry(platform::hwnd(handle)))
             {
                 o.apply_to(&mut latest);

@@ -1,4 +1,4 @@
-//! Out-of-context notifications, with lightweight pre-minimize geometry history.
+//! Native window-event source. Callbacks record geometry and post typed enrollment events; policy lives in tracking.
 use crate::geometry::{History, Observation};
 use std::{
     cell::RefCell,
@@ -12,11 +12,11 @@ use windows_sys::Win32::{
 pub const MESSAGE: u32 = WM_APP + 3;
 static DESTINATION: AtomicIsize = AtomicIsize::new(0);
 thread_local! {static HISTORY:RefCell<Weak<RefCell<History>>>=const {RefCell::new(Weak::new())};}
-pub struct Watch {
+pub struct Source {
     hooks: Vec<HWINEVENTHOOK>,
     history: Rc<RefCell<History>>,
 }
-impl Watch {
+impl Source {
     pub fn new(destination: HWND) -> Result<Self, String> {
         let history = Rc::new(RefCell::new(History::default()));
         for c in crate::platform::windows() {
@@ -52,7 +52,7 @@ impl Watch {
             };
             if hook.is_null() {
                 return Err(crate::platform::err(
-                    "Watch window geometry/minimize events",
+                    "Source window geometry/minimize events",
                 ));
             }
             watch.hooks.push(hook);
@@ -103,7 +103,7 @@ unsafe extern "system" fn event(
         }
     }
 }
-impl Drop for Watch {
+impl Drop for Source {
     fn drop(&mut self) {
         DESTINATION.store(0, Ordering::Relaxed);
         HISTORY.with(|h| *h.borrow_mut() = Weak::new());
@@ -112,5 +112,28 @@ impl Drop for Watch {
                 UnhookWinEvent(hook);
             }
         }
+    }
+}
+
+/// Keep native message decoding out of the application coordinator.
+pub fn decode(w: usize, l: isize) -> crate::tracking::Event {
+    crate::tracking::Event::MinimizeStarted {
+        window: w as u64,
+        at: l as u32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn decoding_retains_window_and_wrapped_native_timestamp() {
+        assert_eq!(
+            decode(42, -1),
+            crate::tracking::Event::MinimizeStarted {
+                window: 42,
+                at: u32::MAX
+            }
+        );
     }
 }

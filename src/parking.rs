@@ -98,10 +98,70 @@ impl Progress {
         }
     }
 }
+/// Parking work is bounded by active processing time across an explicit suspend/resume.
+pub struct Deadline {
+    started: std::time::Instant,
+    frozen: Option<std::time::Duration>,
+}
+impl Deadline {
+    pub fn new() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            frozen: None,
+        }
+    }
+    fn elapsed_at(&self, now: std::time::Instant) -> std::time::Duration {
+        self.frozen
+            .unwrap_or_else(|| now.saturating_duration_since(self.started))
+    }
+    pub fn elapsed(&self) -> std::time::Duration {
+        self.elapsed_at(std::time::Instant::now())
+    }
+    fn pause_at(&mut self, now: std::time::Instant) {
+        if self.frozen.is_none() {
+            self.frozen = Some(self.elapsed_at(now));
+        }
+    }
+    pub fn pause(&mut self) {
+        self.pause_at(std::time::Instant::now());
+    }
+    fn resume_at(&mut self, now: std::time::Instant) {
+        if let Some(elapsed) = self.frozen.take() {
+            self.started = now.checked_sub(elapsed).unwrap_or(now);
+        }
+    }
+    pub fn resume(&mut self) {
+        self.resume_at(std::time::Instant::now());
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn sleep_does_not_expire_pending_parking_and_duplicate_notifications_do_not_reset_work() {
+        let base = std::time::Instant::now();
+        let mut deadline = Deadline {
+            started: base,
+            frozen: None,
+        };
+        deadline.pause_at(base + Duration::from_millis(500));
+        deadline.pause_at(base + Duration::from_secs(3600));
+        assert_eq!(
+            deadline.elapsed_at(base + Duration::from_secs(3600)),
+            Duration::from_millis(500)
+        );
+        deadline.resume_at(base + Duration::from_secs(3600));
+        deadline.resume_at(base + Duration::from_secs(3601));
+        assert_eq!(
+            deadline.elapsed_at(base + Duration::from_secs(3601)),
+            Duration::from_millis(1500)
+        );
+        assert_eq!(
+            deadline.elapsed_at(base + Duration::from_millis(3602500)),
+            Duration::from_secs(3)
+        );
+    }
     #[test]
     fn clearance_scales_in_physical_pixels_and_covers_dpi_unaware_sources() {
         for (dpi, pixels) in [
