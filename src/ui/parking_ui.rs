@@ -1,6 +1,26 @@
 //! Bounded post-move verification for regular managed parking actions.
 use super::*;
 impl App {
+    /// Leave the workspace intact while parking its currently shown managed sources.
+    pub(super) unsafe fn park_desktop_workspace(&mut self) -> Result<(), String> {
+        self.cancel_peek();
+        self.cancel_group_drag();
+        if let Some(overview) = &self.overview {
+            overview.hide();
+        }
+        self.capture_app_layouts()?;
+        let previous_group = self.active_custom;
+        let previous_app = self.active_app.clone();
+        if let Err(error) = self.activate_stage(&[], None, None) {
+            self.active_custom = previous_group.filter(|id| self.custom_groups.group(*id).is_ok());
+            self.active_app = previous_app;
+            return Err(error);
+        }
+        self.active_app = None;
+        self.save_preferences();
+        Ok(())
+    }
+
     pub(super) unsafe fn queue_parking_check(
         &mut self,
         handle: u64,

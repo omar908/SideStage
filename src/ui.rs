@@ -844,6 +844,7 @@ impl App {
                 Ok(())
             }
             REPAIR_DOCK => self.repair_dock(),
+            VIEW_DESKTOP => self.park_desktop_workspace(),
             BACKGROUND_DEFAULT => {
                 self.background = None;
                 self.visuals.set_sidebar_background(None);
@@ -1006,6 +1007,9 @@ impl App {
         };
         self.update_font();
         self.notice = match result {
+            Ok(()) if id == VIEW_DESKTOP => {
+                "Managed windows parked; group membership and layouts preserved".into()
+            }
             Ok(()) => "Ready. Click an app tile to open its windows.".into(),
             Err(e) => e,
         };

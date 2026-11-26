@@ -82,6 +82,53 @@ pub fn open_individual(
 mod tests {
     use super::*;
     #[test]
+    fn empty_stage_parks_only_shown_sources_without_opening_or_focusing_anything() {
+        let mut shown = vec![11, 22];
+        let mut active = Some(22);
+        let mut calls = vec![];
+        transition(&mut shown, &mut active, &[], None, |action, id| {
+            calls.push((action, id));
+            Ok(())
+        })
+        .unwrap();
+        assert!(shown.is_empty());
+        assert_eq!(active, None);
+        assert_eq!(calls, vec![(Action::Park, 11), (Action::Park, 22)]);
+        transition(&mut shown, &mut active, &[], None, |_, _| {
+            panic!("Already showing the desktop")
+        })
+        .unwrap();
+    }
+    #[test]
+    fn desktop_parking_failure_restores_the_previous_shown_workspace() {
+        let mut shown = vec![11, 22];
+        let mut active = Some(22);
+        let mut calls = vec![];
+        assert!(
+            transition(&mut shown, &mut active, &[], None, |action, id| {
+                calls.push((action, id));
+                if action == Action::Park && id == 22 {
+                    Err("Refused parking".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+        );
+        shown.sort_unstable();
+        assert_eq!(shown, vec![11, 22]);
+        assert_eq!(active, Some(22));
+        assert_eq!(
+            calls,
+            vec![
+                (Action::Park, 11),
+                (Action::Park, 22),
+                (Action::Show, 11),
+                (Action::Focus, 22)
+            ]
+        );
+    }
+    #[test]
     fn group_switch_parks_previous_members_and_focuses_only_once() {
         let mut shown = vec![1, 2];
         let mut active = Some(2);

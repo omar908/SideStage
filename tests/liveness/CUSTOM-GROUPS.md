@@ -83,3 +83,11 @@ Shared membership/removal, explicit layout updates, independent arrangements, se
 5. Begin dragging while the bubble is visible. It hides during the gesture and normal hover resumes afterwards. Verify that the info bubble and drag copy never activate a source window.
 
 - App-group names and icons use the same immediate titled info bubble as custom groups, with app window/shown counts and Open app / overview guidance. App tooltips must not advertise custom-group dragging. Verify preview and rail modes, long app names, and updates as windows are shown/parked.
+
+## Desktop view and marker-only icon tiles
+
+1. Activate a custom group, move/resize some members, then choose Menu → Show desktop. Its managed windows park without removing any membership. No group should retain the current indicator while all are parked.
+2. Open the group again. Its latest arrangement returns; other groups and independent app layouts remain unchanged. Repeat from an app tile, an empty active custom group, and with additional individually shown managed windows.
+3. Repeated invocation must never toggle all windows back onto the screen. Unmanaged windows remain untouched. Open a group normally to return; Show desktop is separate from Add all windows.
+4. If a source refuses parking, existing transactional rollback and bounded verification keep it recoverable. Test rapid Show desktop → open group during pending checks.
+5. In the icon rail, a current group/app uses only the left marker, without an outer square. Keyboard focus uses a small underline so it stays distinguishable from the current marker. Mini-preview behavior stays unchanged.
