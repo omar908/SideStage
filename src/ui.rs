@@ -3,6 +3,7 @@ mod auto_hide_ui;
 mod background_ui;
 mod custom_ui;
 mod dock_ui;
+mod focus_ui;
 mod group_actions;
 mod group_drag_ui;
 mod group_flow;
@@ -1143,6 +1144,21 @@ impl App {
         Ok(())
     }
     unsafe fn add_source(&mut self, c: Candidate, from_minimize: bool) -> Result<(), String> {
+        self.enroll_source(
+            c,
+            if from_minimize {
+                focus_ui::Enrollment::Minimized
+            } else {
+                focus_ui::Enrollment::Park
+            },
+        )
+    }
+    unsafe fn enroll_source(
+        &mut self,
+        c: Candidate,
+        mode: focus_ui::Enrollment,
+    ) -> Result<(), String> {
+        let from_minimize = mode == focus_ui::Enrollment::Minimized;
         let source_handle = c.handle;
         if self.previews.len() >= crate::model::MAX_MANAGED {
             return Err("Sidebar capacity (128) reached; source left alone".into());
@@ -1164,7 +1180,9 @@ impl App {
             .source()
             .and_then(|w| w.geometry(platform::hwnd(c.handle)));
         let mut target = None;
-        let moved = if from_minimize {
+        let moved = if mode == focus_ui::Enrollment::Visible {
+            self.session.track(platform::hwnd(c.handle))
+        } else if from_minimize {
             self.session
                 .begin_minimized_parking(platform::hwnd(c.handle), observed.as_ref())
         } else {
@@ -1197,11 +1215,13 @@ impl App {
             source: c,
             chrome,
             parking: from_minimize.then(PendingParking::new),
-            presented: false,
+            presented: mode == focus_ui::Enrollment::Visible,
             latest_placement: Some(identity.clone()),
             identity: Some(identity),
             thumbnail,
-            state: if from_minimize {
+            state: if mode == focus_ui::Enrollment::Visible {
+                "Shown"
+            } else if from_minimize {
                 "Preparing preview"
             } else {
                 "Parking"
@@ -1211,7 +1231,9 @@ impl App {
         if let Some(target) = target {
             self.queue_parking_check(source_handle, target);
         }
-        self.adopt_app_layout(source_handle);
+        if mode != focus_ui::Enrollment::Visible {
+            self.adopt_app_layout(source_handle);
+        }
         self.selected = self.previews.len() - 1;
         if from_minimize {
             SetTimer(self.window, 3, 100, None);
@@ -2127,6 +2149,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_EXITSIZEMOVE
             | crate::dock::MESSAGE
             | crate::window_events::MESSAGE
+            | crate::window_events::FOREGROUND_MESSAGE
             | crate::spatial::PREFS_CHANGED
             | crate::spatial::ACTION
             | custom_ui::MANAGE
@@ -2213,7 +2236,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     }
     // Win32 may synchronously reenter this procedure during a native call.
     let Ok(mut borrowed) = (*ptr).try_borrow_mut() else {
-        if msg == crate::dock::MESSAGE || msg == crate::spatial::ACTION {
+        if matches!(
+            msg,
+            crate::dock::MESSAGE
+                | crate::spatial::ACTION
+                | crate::window_events::MESSAGE
+                | crate::window_events::FOREGROUND_MESSAGE
+        ) {
             PostMessageW(h, msg, w, l);
             return 0;
         }
@@ -2359,8 +2388,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             app.layout();
             0
         }
-        crate::window_events::MESSAGE => {
-            app.handle_window_event(crate::window_events::decode(w, l));
+        crate::window_events::MESSAGE | crate::window_events::FOREGROUND_MESSAGE => {
+            if let Some(event) = crate::window_events::decode(msg, w, l) {
+                app.handle_window_event(event);
+            }
             0
         }
         WM_ENTERSIZEMOVE => {

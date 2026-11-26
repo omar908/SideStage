@@ -21,6 +21,7 @@ impl App {
     pub(super) unsafe fn handle_window_event(&mut self, event: Event) {
         match event {
             Event::MinimizeStarted { window, at } => self.queue_minimize(window, at),
+            Event::ForegroundChanged { window, at } => self.follow_foreground(window, at),
         }
     }
     pub(super) unsafe fn start_enrollment(&mut self) -> Result<(), String> {

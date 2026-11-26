@@ -3,6 +3,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     MinimizeStarted { window: u64, at: u32 },
+    ForegroundChanged { window: u64, at: u32 },
 }
 pub struct Tracker<T> {
     source: Option<T>,

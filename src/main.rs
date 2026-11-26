@@ -32,6 +32,7 @@ mod dialogs;
 mod dock;
 #[cfg(windows)]
 mod drag_preview;
+mod focus_flow;
 #[cfg(windows)]
 mod geometry;
 mod group_drag;
