@@ -12,3 +12,7 @@ Manual checks (not yet executed by automation):
 - Verify Remove, Restore all/stop, and emergency recovery still restore layouts. After Stop, focus enrollment stays stopped until explicit Resume. A future focus can re-enroll a removed window while enrollment is running.
 
 Regression coverage: pure foreground policy tests exercise new enrollment, parked app activation, presented-member no-op, paused/stale/ineligible/minimized/in-flight suppression. Native decoding tests preserve event type, HWND and wrapped timestamps. Existing shared sidebar/group/recovery tests continue to cover the reused activation, enrollment safety, placement and recovery paths. Native shell focus timing still needs this manual checklist.
+
+## First-focus readiness
+
+Launch a new Notepad or Explorer window and leave it focused, without switching away. It should enroll on that first focus, allowing up to one second for title/visibility initialization. Launch a window and immediately switch away: its deferred event must not enroll or reactivate it. Pause enrollment during the readiness delay: it must cancel. Readiness retries are bounded to ten 100ms checks of the original foreground event, with original timestamp validation; excluded windows never bypass eligibility checks.

@@ -114,6 +114,7 @@ struct App {
     fullscreen_app: bool,
     tracking: crate::tracking::Tracker<crate::window_events::Source>,
     wake_refresh: crate::tracking::Refresh,
+    focus_readiness: Option<crate::focus_flow::Readiness>,
     tracking_displays: Vec<crate::tracking::Display>,
     desktop_gate: crate::desktop::Gate,
     pending_minimize: Vec<(u64, Instant)>,
@@ -2071,6 +2072,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         KillTimer(h, 5);
         KillTimer(h, 6);
         KillTimer(h, tracking_ui::TIMER);
+        KillTimer(h, focus_ui::TIMER);
         UnregisterHotKey(h, HOTKEY);
         UnregisterHotKey(h, SHOW_PANEL_HOTKEY);
         PostQuitMessage(0);
@@ -2161,6 +2163,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
+    }
+    if msg == WM_TIMER && w == focus_ui::TIMER {
+        if let Ok(mut app) = (*ptr).try_borrow_mut() {
+            app.retry_foreground();
+        }
+        return 0;
     }
     if let Some(result) = tracking_ui::handle(ptr, h, msg, w, l) {
         return result;
@@ -2745,6 +2753,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         fullscreen_app: false,
         tracking: Default::default(),
         wake_refresh: Default::default(),
+        focus_readiness: None,
         tracking_displays: vec![],
         desktop_gate: crate::desktop::Gate::default(),
         pending_minimize: Vec::new(),

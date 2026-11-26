@@ -1,5 +1,6 @@
 //! Native foreground reconciliation, sharing enrollment and app activation actions.
 use super::*;
+pub(super) const TIMER: usize = 8;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Enrollment {
     Park,
@@ -7,7 +8,32 @@ pub(super) enum Enrollment {
     Visible,
 }
 impl App {
-    pub(super) unsafe fn follow_foreground(&mut self, handle: u64, at: u32) {
+    pub(super) unsafe fn cancel_foreground_retry(&mut self) {
+        self.focus_readiness = None;
+        KillTimer(self.window, TIMER);
+    }
+    pub(super) unsafe fn queue_foreground(&mut self, handle: u64, at: u32) {
+        self.cancel_foreground_retry();
+        if self.follow_foreground(handle, at) {
+            self.focus_readiness = Some(crate::focus_flow::Readiness::new(handle, at));
+            SetTimer(self.window, TIMER, 100, None);
+        }
+    }
+    pub(super) unsafe fn retry_foreground(&mut self) {
+        let Some(mut pending) = self.focus_readiness.take() else {
+            KillTimer(self.window, TIMER);
+            return;
+        };
+        let accepting = self.tracking.accepts(pending.timestamp());
+        if let Some((handle, at)) = pending.next(GetForegroundWindow() as u64, accepting) {
+            if self.follow_foreground(handle, at) {
+                self.focus_readiness = Some(pending);
+                return;
+            }
+        }
+        KillTimer(self.window, TIMER);
+    }
+    unsafe fn follow_foreground(&mut self, handle: u64, at: u32) -> bool {
         use crate::focus_flow::{Action, Context};
         let h = platform::hwnd(handle);
         let candidate = platform::candidate(h);
@@ -23,12 +49,15 @@ impl App {
                 || self.parking_checks.contains_key(&handle),
             pending_minimize: self.pending_minimize.iter().any(|p| p.0 == handle),
         });
+        if action == Action::WaitForEligibility {
+            return true;
+        }
         if action == Action::Ignore {
-            return;
+            return false;
         }
         if !self.session.healthy() {
             self.block_tracking();
-            return;
+            return false;
         }
         let result = match action {
             Action::EnrollVisible => self
@@ -50,11 +79,12 @@ impl App {
                     .clone();
                 self.activate_app(&key, Some(handle))
             }
-            Action::Ignore => unreachable!(),
+            Action::Ignore | Action::WaitForEligibility => unreachable!(),
         };
         if let Err(error) = result {
             self.notice = format!("Foreground tracking: {error}");
         }
         self.layout();
+        false
     }
 }

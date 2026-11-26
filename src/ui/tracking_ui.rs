@@ -21,7 +21,7 @@ impl App {
     pub(super) unsafe fn handle_window_event(&mut self, event: Event) {
         match event {
             Event::MinimizeStarted { window, at } => self.queue_minimize(window, at),
-            Event::ForegroundChanged { window, at } => self.follow_foreground(window, at),
+            Event::ForegroundChanged { window, at } => self.queue_foreground(window, at),
         }
     }
     pub(super) unsafe fn start_enrollment(&mut self) -> Result<(), String> {
@@ -67,6 +67,9 @@ impl App {
         SetWindowTextW(self.control(AUTO), wide("Resume").as_ptr());
     }
     fn clear_tracking_events(&mut self) {
+        unsafe {
+            self.cancel_foreground_retry();
+        }
         self.pending_minimize.clear();
         self.minimize_groups.clear();
     }
