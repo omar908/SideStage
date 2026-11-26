@@ -358,6 +358,7 @@ impl App {
                 [0, 0, v[2], self.px(self.sidebar_metrics().header)],
             );
         }
+        self.layout_view_desktop(v);
         self.update_desktop_button();
         for id in [VIEW, GROUPS] {
             ShowWindow(self.control(id), SW_HIDE);
@@ -675,7 +676,7 @@ impl App {
                 [
                     self.px(14),
                     self.px(46),
-                    client.right - self.px(14),
+                    client.right - self.px(44),
                     self.px(68),
                 ],
                 DT_SINGLELINE | DT_END_ELLIPSIS,
@@ -1016,10 +1017,12 @@ impl App {
         crate::model::before_minimize(&mut latest);
         p.latest_placement = Some(latest);
         p.parking = None;
-        self.session
+        let target = self
+            .session
             .park_with_layout(platform::hwnd(handle), p.latest_placement.as_ref())?;
         p.presented = false;
-        p.state = "Parked".into();
+        p.state = "Parking".into();
+        self.queue_parking_check(handle, target);
         if self.active == Some(handle) {
             self.active = None;
         }

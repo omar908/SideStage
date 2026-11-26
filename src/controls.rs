@@ -55,3 +55,5 @@ pub const NEW_GROUP: usize = 133;
 
 pub const GROUP_ORDER_MANUAL: usize = 134;
 pub const GROUP_ORDER_RECENT: usize = 135;
+
+pub const VIEW_DESKTOP: usize = 136;

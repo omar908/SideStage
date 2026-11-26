@@ -83,3 +83,20 @@ Shared membership/removal, explicit layout updates, independent arrangements, se
 5. Begin dragging while the bubble is visible. It hides during the gesture and normal hover resumes afterwards. Verify that the info bubble and drag copy never activate a source window.
 
 - App-group names and icons use the same immediate titled info bubble as custom groups, with app window/shown counts and Open app / overview guidance. App tooltips must not advertise custom-group dragging. Verify preview and rail modes, long app names, and updates as windows are shown/parked.
+
+## Desktop view and marker-only icon tiles
+
+1. Activate a custom group, move/resize some members, then choose Menu → Show desktop. Its managed windows park without removing any membership. No group should retain the current indicator while all are parked.
+2. Open the group again. Its latest arrangement returns; other groups and independent app layouts remain unchanged. Repeat from an app tile, an empty active custom group, and with additional individually shown managed windows.
+3. A second click while all managed sources are parked returns to the previous group/workspace, not every app. Unmanaged windows remain untouched. Opening another group/app makes the next click show the desktop for the new workspace. Show desktop remains separate from Add all windows.
+4. If a source refuses parking, existing transactional rollback and bounded verification keep it recoverable. Test rapid Show desktop → open group during pending checks.
+5. In the icon rail, a current group/app uses only the left marker, without an outer square. Keyboard focus uses a small underline so it stays distinguishable from the current marker. Mini-preview behavior stays unchanged.
+
+## Sidebar desktop/return toggle
+
+1. Locate the monitor icon in both modes: beside New group in the icon rail, and on the second header row in preview mode. Resize through narrow and wide widths; it must not overlap Menu, auto-hide, New group, Add all, or status text, and must not add a header row.
+2. Activate a custom group, adjust a member, focus a different member, then click the monitor. Windows park with membership/layouts preserved. The icon gains a return arrow and the tooltip/menu reads Return to the group name.
+3. Click again while all are parked. The previous group and saved geometry return, with the previous focused member where available. The icon/menu returns to Show desktop. Repeat via the menu to verify both controls share the same action.
+4. Repeat with an app group and with individually shown windows from multiple apps outside a custom group. Only the previously shown window set returns for the app workspace; other parked/unmanaged sources stay unchanged.
+5. While showing the desktop, close a source, delete/rename a group, or stop managing a member. Closed/recycled identities must not open as a different window. A deleted group is not recreated. Surviving app-workspace windows can still return; unavailable targets explain why no restore is possible.
+6. Open a different group/app instead of using Return. The next monitor click must park that new workspace; its following click returns there. Test rapid toggling during parking verification, auto-hide, restart (bookmark intentionally clears), and disabled-state tooltips.

@@ -625,7 +625,10 @@ pub fn normalize_for_parking(h: HWND) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn parking_observation(h: HWND) -> Result<(bool, bool, [i32; 4]), String> {
+pub fn parking_observation(
+    h: HWND,
+    target: Option<crate::parking::Target>,
+) -> Result<(bool, bool, [i32; 4]), String> {
     unsafe {
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r) == 0 {
@@ -636,12 +639,13 @@ pub fn parking_observation(h: HWND) -> Result<(bool, bool, [i32; 4]), String> {
             && IsZoomed(h) == 0
             && r.right > r.left
             && r.bottom > r.top;
-        let offscreen = r.right <= GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let offscreen =
+            target.is_some_and(|target| target.contains([r.left, r.top, r.right, r.bottom]));
         Ok((normal, offscreen, [r.left, r.top, r.right, r.bottom]))
     }
 }
 /// Preserve the requested displayed outer size, including maximized/snap frames.
-pub fn park_at_size(h: HWND, desired: Option<[i32; 4]>) -> Result<(), String> {
+pub fn park_at_size(h: HWND, desired: Option<[i32; 4]>) -> Result<crate::parking::Target, String> {
     unsafe {
         let mut current = RECT::default();
         if GetWindowRect(h, &mut current) == 0 {
@@ -673,9 +677,26 @@ pub fn park_at_size(h: HWND, desired: Option<[i32; 4]>) -> Result<(), String> {
         if width <= 0 || height <= 0 {
             return Err("Cannot park invalid window dimensions".into());
         }
-        let x = GetSystemMetrics(SM_XVIRTUALSCREEN)
-            .saturating_sub(width)
-            .saturating_sub(100);
+        // A DPI-unaware source can report 96 DPI on a scaled monitor.
+        let bounds = RECT {
+            left: frame[0],
+            top: frame[1],
+            right: frame[2],
+            bottom: frame[3],
+        };
+        let mut dpi_x = 96;
+        let mut dpi_y = 96;
+        let monitor = MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST);
+        if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) < 0 {
+            dpi_x = 96;
+            dpi_y = 96;
+        }
+        let target = crate::parking::Target::new(
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetDpiForWindow(h),
+            dpi_x.max(dpi_y),
+        );
+        let x = target.x(width);
         if SetWindowPos(
             h,
             null_mut(),
@@ -688,13 +709,39 @@ pub fn park_at_size(h: HWND, desired: Option<[i32; 4]>) -> Result<(), String> {
         {
             return Err(err("Park at displayed size"));
         }
+        Ok(target)
+    }
+}
+/// Correct translation using the app's actual settled width, without resizing it.
+pub fn correct_parking(h: HWND, target: crate::parking::Target) -> Result<(), String> {
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(h, &mut rect) == 0 {
+            return Err(err("Read final parking bounds"));
+        }
+        let width = rect.right.saturating_sub(rect.left);
+        if width <= 0 || rect.bottom <= rect.top {
+            return Err("Invalid final parking bounds".into());
+        }
+        if SetWindowPos(
+            h,
+            null_mut(),
+            target.x(width),
+            rect.top,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
+        ) == 0
+        {
+            return Err(err("Correct final parking position"));
+        }
     }
     Ok(())
 }
 pub fn change(h: HWND, mode: usize) -> Result<(), String> {
     unsafe {
         match mode {
-            1 => return park_at_size(h, None),
+            1 => return park_at_size(h, None).map(|_| ()),
             2 => {
                 if ShowWindowAsync(h, SW_MINIMIZE) == 0 {
                     return Err(err("Minimize"));

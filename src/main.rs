@@ -20,6 +20,9 @@ mod demo;
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod desktop_icon;
+mod desktop_view;
+#[cfg(windows)]
 mod detail_preview;
 #[cfg(windows)]
 mod diagnostics;

@@ -33,7 +33,7 @@ pub fn add_all_layout(mode: Mode, width: i32) -> AddAllLayout {
     } else if width < 240 {
         AddAllLayout {
             short: true,
-            rect: [6, 44, (width - 6).min(136), 72],
+            rect: [6, 44, (width - 44).min(136), 72],
             show_counts: false,
         }
     } else {
@@ -51,7 +51,7 @@ pub struct NewGroupLayout {
 pub fn new_group_layout(mode: Mode, width: i32) -> NewGroupLayout {
     if mode == Mode::Icons {
         NewGroupLayout {
-            rect: [2, 76, width - 2, 104],
+            rect: [2, 76, (width / 2) - 2, 104],
             icon_only: true,
         }
     } else if width >= 320 {
@@ -69,6 +69,13 @@ pub fn new_group_layout(mode: Mode, width: i32) -> NewGroupLayout {
             rect: [68, 10, 96, 38],
             icon_only: true,
         }
+    }
+}
+pub fn view_desktop_layout(mode: Mode, width: i32) -> Rect {
+    if mode == Mode::Icons {
+        [width / 2 + 2, 76, width - 2, 104]
+    } else {
+        [width - 38, 44, width - 6, 72]
     }
 }
 pub struct Metrics {
@@ -182,6 +189,33 @@ mod tests {
             assert_eq!(resized_mode(Mode::Icons, dip(104.)), Mode::Icons);
             assert_eq!(resized_mode(Mode::Icons, dip(108.)), Mode::Previews);
             assert_eq!(resized_mode(Mode::Previews, dip(120.)), Mode::Previews);
+        }
+    }
+    #[test]
+    fn desktop_action_fits_both_fixed_headers_without_overlapping_other_actions() {
+        for mode in [Mode::Icons, Mode::Previews] {
+            for width in [72, 101, 108, 156, 180, 239, 240, 260, 320, 480, 1024] {
+                if mode == Mode::Previews && width < 101 {
+                    continue;
+                }
+                let desktop = view_desktop_layout(mode, width);
+                assert!(desktop[0] >= 0 && desktop[2] <= width && desktop[2] - desktop[0] >= 28);
+                assert!(desktop[1] >= 0 && desktop[3] <= metrics(mode, width).header);
+                for other in [
+                    add_all_layout(mode, width).rect,
+                    new_group_layout(mode, width).rect,
+                ] {
+                    let overlap = spatial_model::intersection(desktop, other);
+                    assert!(
+                        overlap[2] <= overlap[0] || overlap[3] <= overlap[1],
+                        "{mode:?} width={width}"
+                    );
+                }
+                assert_eq!(
+                    metrics(mode, width).header,
+                    if mode == Mode::Icons { 116 } else { 76 }
+                );
+            }
         }
     }
     #[test]

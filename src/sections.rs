@@ -100,7 +100,7 @@ impl Button {
                 ..Default::default()
             };
             SendMessageW(tooltip, TTM_ADDTOOLW, 0, &info as *const _ as isize);
-            if id == SHOW_DESKTOP {
+            if matches!(id, SHOW_DESKTOP | VIEW_DESKTOP) {
                 let rect_tool = TTTOOLINFOW {
                     uFlags: TTF_SUBCLASS,
                     uId: h as usize + 1,
@@ -135,7 +135,10 @@ impl Button {
             if !self.tooltip.is_null() {
                 for id in [self.handle as usize, self.handle as usize + 1] {
                     if id != self.handle as usize
-                        && GetDlgCtrlID(self.handle) != SHOW_DESKTOP as i32
+                        && !matches!(
+                            GetDlgCtrlID(self.handle) as usize,
+                            SHOW_DESKTOP | VIEW_DESKTOP
+                        )
                     {
                         continue;
                     }
@@ -204,7 +207,12 @@ impl Button {
         }
     }
     unsafe fn refresh_disabled_hint(&self) {
-        if self.tooltip.is_null() || GetDlgCtrlID(self.handle) != SHOW_DESKTOP as i32 {
+        if self.tooltip.is_null()
+            || !matches!(
+                GetDlgCtrlID(self.handle) as usize,
+                SHOW_DESKTOP | VIEW_DESKTOP
+            )
+        {
             return;
         }
         // Disabled buttons do not receive mouse messages. A parent-relative tool

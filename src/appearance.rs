@@ -705,8 +705,10 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 }
             }
             let primary = d.CtlID == 303;
-            if (!ghost && d.CtlID != crate::controls::APP_TOGGLE as u32)
-                || d.itemState & ODS_FOCUS != 0
+            let rail = GetPropW(d.hwndItem, windows_sys::core::w!("StageManager.Rail")) as usize;
+            if rail == 0
+                && ((!ghost && d.CtlID != crate::controls::APP_TOGGLE as u32)
+                    || d.itemState & ODS_FOCUS != 0)
             {
                 FrameRect(
                     dc,
@@ -744,6 +746,39 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             } else {
                 null_mut()
             };
+            if d.CtlID == crate::controls::VIEW_DESKTOP as u32 {
+                crate::desktop_icon::draw(
+                    dc,
+                    d.rcItem,
+                    if d.itemState & ODS_DISABLED != 0 {
+                        s.muted
+                    } else if s.high_contrast {
+                        s.text
+                    } else {
+                        0xffffff
+                    },
+                    !GetPropW(
+                        d.hwndItem,
+                        windows_sys::core::w!("StageManager.DesktopReturn"),
+                    )
+                    .is_null(),
+                );
+                if !old.is_null() {
+                    SelectObject(dc, old);
+                }
+                if buffer != 0 {
+                    if ghost {
+                        opaque_drawn_pixels(buffer, d.rcItem);
+                    } else {
+                        BufferedPaintSetAlpha(buffer, null(), 255);
+                    }
+                    if d.itemState & ODS_DISABLED != 0 {
+                        fade_buffer(buffer, d.rcItem, 144);
+                    }
+                    EndBufferedPaint(buffer, 1);
+                }
+                return Some(1);
+            }
             if d.CtlID == crate::controls::NEW_GROUP as u32
                 && !GetPropW(d.hwndItem, windows_sys::core::w!("StageManager.IconOnly")).is_null()
             {
@@ -810,7 +845,6 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 }
                 return Some(1);
             }
-            let rail = GetPropW(d.hwndItem, windows_sys::core::w!("StageManager.Rail")) as usize;
             if rail != 0 {
                 // The same APP_TOGGLE control retains its caption and action in either layout.
                 let dpi = GetDpiForWindow(h).max(96) as f64 / 96.;
@@ -861,12 +895,21 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                         BufferedPaintSetAlpha(buffer, &r, 255);
                     }
                 }
-                if !GetPropW(d.hwndItem, windows_sys::core::w!("StageManager.RailActive")).is_null()
-                    || d.itemState & ODS_FOCUS != 0
-                {
-                    FrameRect(dc, &d.rcItem, s.accent);
+                // Keep keyboard focus visible without an outer square around icon tiles.
+                if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
+                    let px = |v: f64| {
+                        (v * GetDpiForWindow(d.hwndItem).max(96) as f64 / 96.).round() as i32
+                    };
+                    let focus = RECT {
+                        left: d.rcItem.left + px(12.),
+                        right: d.rcItem.right - px(12.),
+                        top: d.rcItem.bottom - px(4.),
+                        bottom: d.rcItem.bottom - px(1.),
+                    };
+                    FillRect(dc, &focus, s.accent);
+                    FrameRect(dc, &focus, GetStockObject(BLACK_BRUSH) as HBRUSH);
                     if buffer != 0 {
-                        opaque_frame(buffer, dc, d.rcItem);
+                        BufferedPaintSetAlpha(buffer, &focus, 255);
                     }
                 }
                 // Focus can outline a different button; the solid marker identifies the actual active group/app.
@@ -1445,6 +1488,102 @@ unsafe fn draw_active_marker(dc: HDC, rect: RECT, accent: HBRUSH) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn active_rail_keeps_marker_without_outer_square_even_with_keyboard_focus() {
+        unsafe {
+            let owner = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("").as_ptr(),
+                0,
+                0,
+                0,
+                160,
+                180,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            let button = CreateWindowExW(
+                0,
+                wide("BUTTON").as_ptr(),
+                wide("Group").as_ptr(),
+                WS_CHILD | BS_OWNERDRAW as u32,
+                0,
+                0,
+                160,
+                180,
+                owner,
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            assert!(!owner.is_null() && !button.is_null());
+            SetPropW(
+                button,
+                windows_sys::core::w!("StageManager.Rail"),
+                2usize as HANDLE,
+            );
+            SetPropW(
+                button,
+                windows_sys::core::w!("StageManager.GroupIcon"),
+                1usize as HANDLE,
+            );
+            SetPropW(
+                button,
+                windows_sys::core::w!("StageManager.RailActive"),
+                1usize as HANDLE,
+            );
+            let surface = RefCell::new(Surface::new(false));
+            SetPropW(owner, PROPERTY, &surface as *const RefCell<Surface> as _);
+            let dc = CreateCompatibleDC(null_mut());
+            let bitmap = CreateBitmap(160, 180, 1, 32, null());
+            assert!(!dc.is_null() && !bitmap.is_null());
+            let old = SelectObject(dc, bitmap);
+            let rect = RECT {
+                left: 0,
+                top: 0,
+                right: 160,
+                bottom: 180,
+            };
+            for state in [0, ODS_FOCUS, ODS_FOCUS | ODS_NOFOCUSRECT] {
+                let item = DRAWITEMSTRUCT {
+                    CtlType: ODT_BUTTON,
+                    CtlID: crate::controls::APP_TOGGLE as u32,
+                    itemState: state,
+                    hwndItem: button,
+                    hDC: dc,
+                    rcItem: rect,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    handle(owner, WM_DRAWITEM, 0, &item as *const _ as isize),
+                    Some(1)
+                );
+                GdiFlush();
+                let panel = brush_color(surface.borrow().panel);
+                for (x, y) in [(0, 0), (159, 0), (0, 179), (159, 179)] {
+                    assert_eq!(
+                        GetPixel(dc, x, y),
+                        panel,
+                        "outer square for focus state {state}"
+                    );
+                }
+                let marker = active_marker_rect(rect, GetDpiForWindow(button).max(96));
+                assert_eq!(
+                    GetPixel(dc, marker.left + 1, marker.top + 1),
+                    brush_color(surface.borrow().accent)
+                );
+            }
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            RemovePropW(owner, PROPERTY);
+            DestroyWindow(owner);
+        }
+    }
+
     #[test]
     fn flyout_child_text_has_light_and_dark_outline_pixels_including_selected_rows() {
         unsafe {
