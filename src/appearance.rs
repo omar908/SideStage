@@ -746,6 +746,39 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             } else {
                 null_mut()
             };
+            if d.CtlID == crate::controls::VIEW_DESKTOP as u32 {
+                crate::desktop_icon::draw(
+                    dc,
+                    d.rcItem,
+                    if d.itemState & ODS_DISABLED != 0 {
+                        s.muted
+                    } else if s.high_contrast {
+                        s.text
+                    } else {
+                        0xffffff
+                    },
+                    !GetPropW(
+                        d.hwndItem,
+                        windows_sys::core::w!("StageManager.DesktopReturn"),
+                    )
+                    .is_null(),
+                );
+                if !old.is_null() {
+                    SelectObject(dc, old);
+                }
+                if buffer != 0 {
+                    if ghost {
+                        opaque_drawn_pixels(buffer, d.rcItem);
+                    } else {
+                        BufferedPaintSetAlpha(buffer, null(), 255);
+                    }
+                    if d.itemState & ODS_DISABLED != 0 {
+                        fade_buffer(buffer, d.rcItem, 144);
+                    }
+                    EndBufferedPaint(buffer, 1);
+                }
+                return Some(1);
+            }
             if d.CtlID == crate::controls::NEW_GROUP as u32
                 && !GetPropW(d.hwndItem, windows_sys::core::w!("StageManager.IconOnly")).is_null()
             {

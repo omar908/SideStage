@@ -3,6 +3,7 @@ use super::*;
 pub(super) struct Snapshot {
     paused: bool,
     can_view_desktop: bool,
+    desktop_label: String,
     group_order: crate::custom_groups::Order,
     mode: crate::sidebar_layout::Mode,
     auto_hide: bool,
@@ -15,6 +16,7 @@ impl Default for Snapshot {
         Self {
             paused: true,
             can_view_desktop: false,
+            desktop_label: "Show desktop".into(),
             group_order: Default::default(),
             mode: Default::default(),
             auto_hide: false,
@@ -26,10 +28,11 @@ impl Default for Snapshot {
 }
 impl App {
     pub(super) fn menu_snapshot(&self) -> Snapshot {
+        let (can_view_desktop, desktop_label) = self.desktop_action();
         Snapshot {
             paused: !self.auto_enroll,
-            can_view_desktop: self.hotkey
-                && (self.active_custom.is_some() || self.previews.iter().any(|p| p.presented)),
+            can_view_desktop,
+            desktop_label,
             group_order: self.custom_groups.order,
             mode: self.sidebar_mode,
             auto_hide: self.auto_hide.enabled,
@@ -43,6 +46,7 @@ pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
     let Snapshot {
         paused,
         can_view_desktop,
+        desktop_label,
         group_order,
         mode,
         auto_hide,
@@ -53,9 +57,9 @@ pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
     use crate::dialogs::Item;
     let items = vec![
         if can_view_desktop {
-            Item::Action(VIEW_DESKTOP as u32, "Show desktop".into(), false)
+            Item::Action(VIEW_DESKTOP as u32, desktop_label, false)
         } else {
-            Item::Disabled("Show desktop".into())
+            Item::Disabled(desktop_label)
         },
         Item::Action(
             AUTO as u32,

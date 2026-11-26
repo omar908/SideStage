@@ -358,6 +358,7 @@ impl App {
                 [0, 0, v[2], self.px(self.sidebar_metrics().header)],
             );
         }
+        self.layout_view_desktop(v);
         self.update_desktop_button();
         for id in [VIEW, GROUPS] {
             ShowWindow(self.control(id), SW_HIDE);
@@ -675,7 +676,7 @@ impl App {
                 [
                     self.px(14),
                     self.px(46),
-                    client.right - self.px(14),
+                    client.right - self.px(44),
                     self.px(68),
                 ],
                 DT_SINGLELINE | DT_END_ELLIPSIS,

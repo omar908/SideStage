@@ -95,6 +95,8 @@ struct App {
     menu_button: Option<crate::sections::Button>,
     desktop_button: Option<crate::sections::Button>,
     new_group_button: Option<crate::sections::Button>,
+    view_desktop_button: Option<crate::sections::Button>,
+    desktop_return: Option<crate::desktop_view::Bookmark>,
     tiles: Vec<apps_ui::Tile>,
     group_drag: Option<crate::group_drag::Drag>,
     drag_preview: Option<crate::drag_preview::Window>,
@@ -262,6 +264,10 @@ impl App {
         new_group.hint("New custom group from all staged windows");
         self.controls.push((NEW_GROUP, new_group.handle));
         self.new_group_button = Some(new_group);
+        let view_desktop =
+            crate::sections::Button::new(self.window, VIEW_DESKTOP, "Show desktop", self.font)?;
+        self.controls.push((VIEW_DESKTOP, view_desktop.handle));
+        self.view_desktop_button = Some(view_desktop);
         self.auto_hide_button = Some(crate::sections::Button::new(
             self.window,
             SIDEBAR_AUTO_HIDE,
@@ -844,7 +850,7 @@ impl App {
                 Ok(())
             }
             REPAIR_DOCK => self.repair_dock(),
-            VIEW_DESKTOP => self.park_desktop_workspace(),
+            VIEW_DESKTOP => self.toggle_desktop_view(),
             BACKGROUND_DEFAULT => {
                 self.background = None;
                 self.visuals.set_sidebar_background(None);
@@ -1008,7 +1014,12 @@ impl App {
         self.update_font();
         self.notice = match result {
             Ok(()) if id == VIEW_DESKTOP => {
-                "Managed windows parked; group membership and layouts preserved".into()
+                if self.active_custom.is_some() || self.previews.iter().any(|p| p.presented) {
+                    "Previous workspace restored"
+                } else {
+                    "Managed windows parked; group membership and layouts preserved"
+                }
+                .into()
             }
             Ok(()) => "Ready. Click an app tile to open its windows.".into(),
             Err(e) => e,
@@ -2732,6 +2743,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         menu_button: None,
         desktop_button: None,
         new_group_button: None,
+        view_desktop_button: None,
+        desktop_return: None,
         tiles: Vec::new(),
         group_drag: None,
         drag_preview: None,
