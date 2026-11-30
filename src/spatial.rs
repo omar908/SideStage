@@ -17,8 +17,11 @@ use windows_sys::Win32::{
         SystemServices::{SS_NOPREFIX, SS_OWNERDRAW},
     },
     UI::{
+        Controls::WM_MOUSELEAVE,
         HiDpi::*,
-        Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
+        Input::KeyboardAndMouse::{
+            EnableWindow, GetFocus, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+        },
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
@@ -82,6 +85,9 @@ struct State {
     row_removals: Vec<(HWND, Option<(u64, u64)>)>,
     row_replacements: Vec<(HWND, Option<(u64, u64)>)>,
     list_action_target: Option<(u64, u64)>,
+    title_tip: crate::title_tooltip::Tip,
+    title_target: Option<(u64, u64)>,
+    title_surface: HWND,
 }
 pub struct Window {
     pub handle: HWND,
@@ -135,6 +141,9 @@ impl Window {
             row_removals: Vec::new(),
             row_replacements: Vec::new(),
             list_action_target: None,
+            title_tip: Default::default(),
+            title_target: None,
+            title_surface: null_mut(),
         }));
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -393,6 +402,33 @@ impl Drop for Window {
     }
 }
 impl State {
+    unsafe fn title_hint(&mut self, target: Option<(u64, u64)>, surface: HWND) {
+        self.title_target = target;
+        self.title_surface = surface;
+        if let Some(e) = self
+            .entries
+            .iter()
+            .find(|e| Some((e.data.handle, e.data.token)) == target)
+        {
+            self.title_tip
+                .show(GetAncestor(surface, GA_ROOT), &e.data.title);
+            let mut tracking = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: surface,
+                dwHoverTime: 0,
+            };
+            TrackMouseEvent(&mut tracking);
+        } else {
+            self.title_target = None;
+            self.title_tip.hide();
+        }
+    }
+    unsafe fn clear_title_hint(&mut self) {
+        self.title_target = None;
+        self.title_tip.hide();
+    }
+
     fn px(&self, v: i32) -> i32 {
         (v as f64 * self.dpi.max(96) as f64 / 96.).round() as i32
     }
@@ -771,6 +807,9 @@ impl State {
             }
         }
         self.layout_remove(h);
+        if let Some(target) = self.title_target {
+            self.title_hint(Some(target), self.title_surface);
+        }
         EnableWindow(GetDlgItem(h, OPEN as i32), self.selected.is_some().into());
         EnableWindow(
             GetDlgItem(h, ONLY as i32),
@@ -1141,6 +1180,7 @@ unsafe fn hide(h: HWND, state: &RefCell<State>) {
         if let Some(peer) = s.underlay.as_ref() {
             ShowWindow(peer.handle, SW_HIDE);
         }
+        s.clear_title_hint();
         s.visible = false;
         s.list_press = None;
         s.list_action_target = None;
@@ -1277,6 +1317,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         return 0;
     }
     if msg == WM_CONTEXTMENU {
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.clear_title_hint();
+        }
         let (target, point) = {
             let Ok(s) = (*ptr).try_borrow() else {
                 return 0;
@@ -1418,6 +1461,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         };
         match msg {
             WM_MOUSEWHEEL if s.spread => {
+                s.clear_title_hint();
                 s.spread_wheel += ((w >> 16) as u16) as i16 as i32;
                 let steps = s.spread_wheel / 120;
                 s.spread_wheel %= 120;
@@ -1452,9 +1496,20 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 }
                 return 0;
             }
+            WM_MOUSELEAVE => {
+                s.clear_title_hint();
+                return 0;
+            }
             WM_MOUSEMOVE => {
                 let x = (l as u16) as i16 as i32;
                 let y = ((l >> 16) as u16) as i16 as i32;
+                let hint = s.hit_at(h, x, y).and_then(|handle| {
+                    s.entries
+                        .iter()
+                        .find(|e| e.data.handle == handle)
+                        .map(|e| (handle, e.data.token))
+                });
+                s.title_hint(hint, h);
                 let hovered = if spatial_model::contains(s.canvas(h), x, y) {
                     s.hit_at(h, x, y).filter(|id| {
                         s.entries
@@ -1733,15 +1788,29 @@ unsafe extern "system" fn list_procedure(
     if ptr.is_null() {
         return DefSubclassProc(list, msg, w, l);
     }
-    if msg == WM_MOUSEMOVE {
-        hover_list_row(parent, list, list_target_at(list, parent, l));
+    if msg == WM_MOUSELEAVE {
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.clear_title_hint();
+        }
+    } else if msg == WM_MOUSEMOVE {
+        let target = list_target_at(list, parent, l);
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.title_hint(target, list);
+        }
+        hover_list_row(parent, list, target);
     } else if msg == WM_VSCROLL {
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.clear_title_hint();
+        }
         let result = DefSubclassProc(list, msg, w, l);
         if let Ok(mut s) = (*ptr).try_borrow_mut() {
             s.layout_remove(parent);
         }
         return result;
     } else if msg == WM_MOUSEWHEEL {
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            s.clear_title_hint();
+        }
         let result = DefSubclassProc(list, msg, w, l);
         if let Ok(mut s) = (*ptr).try_borrow_mut() {
             s.layout_remove(parent);
@@ -1782,6 +1851,39 @@ unsafe extern "system" fn list_procedure(
 #[cfg(test)]
 mod list_tests {
     use super::*;
+    #[test]
+    fn full_title_tips_cover_live_and_closed_entries_without_changing_actions() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            let list = GetDlgItem(window.handle, WINDOWS as i32);
+            let mut members = fixture_members();
+            members[0].ready = false;
+            members[0].title = format!("Live — {}", "long title ".repeat(60));
+            members[1].ready = false;
+            members[1].closed = true;
+            members[1].token = 0;
+            members[1].title = format!("Application closed — {}", "saved title ".repeat(60));
+            let mut s = window.state.borrow_mut();
+            s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+            let selected = s.selected;
+            s.title_hint(Some((1, 10)), list);
+            assert_eq!(s.title_tip.text(), members[0].title);
+            s.layout(window.handle);
+            assert_eq!(s.title_surface, list);
+            assert_eq!(s.title_tip.text(), members[0].title);
+            s.title_hint(Some((2, 0)), window.handle);
+            assert_eq!(s.title_tip.text(), members[1].title);
+            assert_eq!(s.selected, selected);
+            assert!(s.actions.is_empty());
+            s.title_hint(None, list);
+            assert!(!s.title_tip.active());
+            s.title_hint(Some((2, 0)), list);
+            drop(s);
+            window.hide();
+            assert!(!window.state.borrow().title_tip.active());
+            assert!(window.state.borrow().title_target.is_none());
+        }
+    }
     fn fixture_members() -> Vec<Member> {
         vec![
             Member {

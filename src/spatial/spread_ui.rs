@@ -171,6 +171,7 @@ impl State {
         opaque
     }
     pub(super) unsafe fn scroll_spread(&mut self, h: HWND, target: i32) {
+        self.clear_title_hint();
         let max = self
             .spread_layout
             .as_ref()

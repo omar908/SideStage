@@ -216,6 +216,9 @@ impl Session {
             .iter()
             .any(|w| w.hwnd == h as u64 && platform::same_window(w))
         {
+            if let Some(reason) = platform::exclusion_reason(h) {
+                return Err(format!("Window excluded from enrollment: {reason}"));
+            }
             if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(h) } == 0 {
                 return Err("Select a visible window first".into());
             }

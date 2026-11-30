@@ -179,23 +179,7 @@ impl Button {
         }
         let dpi = GetDpiForWindow(self.handle).max(96);
         if self.tip_dpi.replace(dpi) != dpi {
-            SendMessageW(self.tooltip, TTM_SETDELAYTIME, TTDT_INITIAL as usize, 0);
-            SendMessageW(self.tooltip, TTM_SETDELAYTIME, TTDT_RESHOW as usize, 0);
-            SendMessageW(self.tooltip, TTM_SETDELAYTIME, TTDT_AUTOPOP as usize, 15000);
-            SendMessageW(
-                self.tooltip,
-                TTM_SETMAXTIPWIDTH,
-                0,
-                (320. * dpi as f64 / 96.).round() as isize,
-            );
-            let p = (10. * dpi as f64 / 96.).round() as i32;
-            let margin = RECT {
-                left: p,
-                top: p,
-                right: p,
-                bottom: p,
-            };
-            SendMessageW(self.tooltip, TTM_SETMARGIN, 0, &margin as *const _ as isize);
+            crate::title_tooltip::configure(self.tooltip, dpi);
         }
     }
     pub unsafe fn set_hint_active(&self, active: bool) {

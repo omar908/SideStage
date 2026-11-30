@@ -9,9 +9,7 @@ use std::{
 };
 static NEXT_CARD_TOKEN: AtomicU64 = AtomicU64::new(1);
 use windows_sys::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    System::{LibraryLoader::GetModuleHandleW, Threading::QueryFullProcessImageNameW},
+    Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::*,
 };
 pub struct Chrome {
@@ -45,15 +43,8 @@ impl Chrome {
         }
         SendMessageW(button, WM_SETFONT, font as usize, 0);
         let icon = copy_window_icon(source);
-        let (app_name, app_key) = platform::process(platform::pid(source))
-            .ok()
-            .and_then(|p| {
-                let mut text = vec![0u16; 32768];
-                let mut count = text.len() as u32;
-                if QueryFullProcessImageNameW(p.0, 0, text.as_mut_ptr(), &mut count) == 0 {
-                    return None;
-                }
-                let name = String::from_utf16_lossy(&text[..count as usize]);
+        let (app_name, app_key) = platform::process_image(platform::pid(source))
+            .and_then(|name| {
                 std::path::Path::new(&name)
                     .file_stem()
                     .map(|s| (s.to_string_lossy().into_owned(), name.to_lowercase()))
