@@ -76,8 +76,22 @@ pub fn pid(h: HWND) -> u32 {
     }
     pid
 }
+/// Shared image identity for app grouping and enrollment exclusions.
+pub fn process_image(pid: u32) -> Option<String> {
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return None;
+    }
+    let p = Handle(raw);
+    let mut text = vec![0u16; 32768];
+    let mut count = text.len() as u32;
+    if unsafe { QueryFullProcessImageNameW(p.0, 0, text.as_mut_ptr(), &mut count) } == 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&text[..count as usize]))
+}
 pub fn title(h: HWND) -> String {
-    let mut text = vec![0u16; 512];
+    let mut text = vec![0u16; (unsafe { GetWindowTextLengthW(h) }.max(0) as usize + 1).max(512)];
     let n = unsafe { GetWindowTextW(h, text.as_mut_ptr(), text.len() as i32) };
     String::from_utf16_lossy(&text[..n.max(0) as usize])
 }
@@ -86,6 +100,12 @@ pub fn title(h: HWND) -> String {
 pub struct Candidate {
     pub handle: u64,
     pub title: String,
+}
+pub fn exclusion_reason(h: HWND) -> Option<&'static str> {
+    let mut class = [0u16; 256];
+    let n = unsafe { GetClassNameW(h, class.as_mut_ptr(), class.len() as i32) };
+    let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+    crate::window_exclusions::reason(process_image(pid(h)).as_deref(), &class)
 }
 pub fn candidate(h: HWND) -> Option<Candidate> {
     unsafe {
@@ -100,13 +120,7 @@ pub fn candidate(h: HWND) -> Option<Candidate> {
         {
             return None;
         }
-        let mut class = [0u16; 128];
-        let n = GetClassNameW(h, class.as_mut_ptr(), class.len() as i32);
-        let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
-        if matches!(
-            class.as_str(),
-            "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW"
-        ) {
+        if exclusion_reason(h).is_some() {
             return None;
         }
         let mut cloaked = 0u32;

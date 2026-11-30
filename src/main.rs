@@ -68,12 +68,15 @@ mod spatial_model;
 mod spread_model;
 #[cfg(windows)]
 mod system_clock;
+#[cfg(windows)]
+mod title_tooltip;
 mod tracking;
 #[cfg(windows)]
 mod ui;
 mod watchdog;
 #[cfg(windows)]
 mod window_events;
+mod window_exclusions;
 
 fn main() {
     #[cfg(windows)]
