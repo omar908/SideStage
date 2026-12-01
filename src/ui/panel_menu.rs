@@ -9,6 +9,7 @@ pub(super) struct Snapshot {
     auto_hide: bool,
     panel: crate::panel_geometry::Options,
     hover_peek: bool,
+    preview_sizes: crate::preview_size::Settings,
     background: Option<crate::panel_background::Background>,
 }
 impl Default for Snapshot {
@@ -22,6 +23,7 @@ impl Default for Snapshot {
             auto_hide: false,
             panel: Default::default(),
             hover_peek: true,
+            preview_sizes: Default::default(),
             background: None,
         }
     }
@@ -38,6 +40,7 @@ impl App {
             auto_hide: self.auto_hide.enabled,
             panel: self.panel,
             hover_peek: self.hover_peek,
+            preview_sizes: self.preview_sizes,
             background: self.background,
         }
     }
@@ -52,6 +55,7 @@ pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
         auto_hide,
         panel,
         hover_peek,
+        preview_sizes,
         background,
     } = snapshot;
     use crate::dialogs::Item;
@@ -73,6 +77,7 @@ pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
         ),
         Item::Action(SIDEBAR_AUTO_HIDE as u32, "Auto-hide".into(), auto_hide),
         Item::Action(HOVER_PEEK as u32, "Hover peek".into(), hover_peek),
+        super::preview_size_ui::menu(preview_sizes),
         Item::Action(CUSTOM_GROUPS as u32, "Custom groups…".into(), false),
         super::group_order_ui::menu(group_order),
         Item::Submenu(

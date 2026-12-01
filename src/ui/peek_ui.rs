@@ -122,10 +122,12 @@ impl App {
                         if self.peek.is_none() {
                             self.peek = Some(crate::peek::Window::new(self.window)?);
                         }
-                        self.peek
-                            .as_ref()
-                            .unwrap()
-                            .show(member, self.backend, anchor)
+                        self.peek.as_ref().unwrap().show(
+                            member,
+                            self.backend,
+                            anchor,
+                            self.preview_sizes.hover_percent,
+                        )
                     })();
                     if let Err(e) = result {
                         self.notice = e;

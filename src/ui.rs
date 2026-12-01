@@ -14,6 +14,7 @@ mod panel_menu;
 mod parking_ui;
 mod peek_ui;
 mod preferences_ui;
+mod preview_size_ui;
 mod replacement_ui;
 mod tracking_ui;
 use crate::controls::*;
@@ -85,6 +86,7 @@ struct App {
     preferred_monitor: Option<String>,
     overview_list_visible: bool,
     hover_peek: bool,
+    preview_sizes: crate::preview_size::Settings,
     background: Option<crate::panel_background::Background>,
     background_swatches: Vec<crate::panel_background::Background>,
     peek: Option<crate::peek::Window>,
@@ -456,14 +458,28 @@ impl App {
             self.notice = error;
         }
     }
-    fn sidebar_metrics(&self) -> crate::sidebar_layout::Metrics {
-        let mut r = RECT::default();
+    fn sidebar_content_width(&self) -> i32 {
         unsafe {
-            GetClientRect(self.window, &mut r);
+            let mut outer = RECT::default();
+            let mut client = RECT::default();
+            GetWindowRect(self.window, &mut outer);
+            GetClientRect(self.window, &mut client);
+            if self.app_mode {
+                crate::sidebar_layout::content_width(
+                    self.sidebar_mode,
+                    outer.right - outer.left,
+                    client.right,
+                    GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(self.window).max(96)),
+                )
+            } else {
+                client.right
+            }
         }
+    }
+    fn sidebar_metrics(&self) -> crate::sidebar_layout::Metrics {
         crate::sidebar_layout::metrics(
             self.sidebar_mode,
-            (r.right as f64 / self.scale).round() as i32,
+            (self.sidebar_content_width() as f64 / self.scale).round() as i32,
         )
     }
     unsafe fn remember_preview_width(&mut self) {
@@ -525,7 +541,7 @@ impl App {
             } else {
                 230
             }),
-            r.right,
+            self.sidebar_content_width(),
             r.bottom,
         ]
     }
@@ -2183,6 +2199,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         background_ui::edit(ptr, h);
         return 0;
     }
+    if msg == WM_COMMAND && preview_size_ui::handles(w & 0xffff) {
+        preview_size_ui::choose(ptr, h, w & 0xffff);
+        return 0;
+    }
     if msg == WM_COMMAND && w & 0xffff == TARGET_CUSTOM {
         auto_hide_ui::custom_target(ptr, h);
         return 0;
@@ -2720,6 +2740,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         preferred_monitor: prefs.monitor.clone(),
         overview_list_visible: prefs.list_visible,
         hover_peek: prefs.hover_peek,
+        preview_sizes: prefs.preview_sizes,
         background: prefs.background,
         background_swatches: prefs.background_swatches,
         peek: None,

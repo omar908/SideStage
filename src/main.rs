@@ -52,6 +52,7 @@ mod platform;
 mod preferences;
 #[cfg(windows)]
 mod preview;
+mod preview_size;
 #[cfg(windows)]
 mod recovery;
 #[cfg(windows)]

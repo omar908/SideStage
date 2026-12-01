@@ -1073,11 +1073,16 @@ impl App {
         self.overview
             .as_ref()
             .unwrap()
+            .set_size_percent(self.preview_sizes.flyout_percent);
+        self.overview
+            .as_ref()
+            .unwrap()
             .show(key, name, members, monitors, self.backend, anchor)
     }
     pub(super) unsafe fn sync_overview(&self) {
         if let Some(w) = &self.overview {
             if w.visible() {
+                w.set_size_percent(self.preview_sizes.flyout_percent);
                 let key = w.key();
                 let members = self.app_members(&key);
                 if let Some(anchor) = self.overview_anchor(&key) {
