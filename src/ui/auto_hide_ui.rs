@@ -201,9 +201,7 @@ pub(super) unsafe fn custom_target(ptr: *const RefCell<App>, owner: HWND) {
         match result {
             Ok(Some(answer)) => match crate::panel_geometry::Target::parse(&answer.name) {
                 Ok(target) => {
-                    let mut options = app.panel;
-                    options.target = target;
-                    app.set_panel_options(options);
+                    app.run_setting(crate::settings_model::Change::Target(target));
                 }
                 Err(e) => app.show_error(e),
             },

@@ -5,7 +5,7 @@ pub(super) unsafe fn edit(ptr: *const RefCell<App>, owner: HWND) {
     if !GetPropW(owner, property).is_null() {
         return;
     }
-    let (current, swatches) = {
+    let (current, swatches, dialog_owner) = {
         let Ok(mut app) = (*ptr).try_borrow_mut() else {
             return;
         };
@@ -14,6 +14,11 @@ pub(super) unsafe fn edit(ptr: *const RefCell<App>, owner: HWND) {
         (
             app.visuals.sidebar_background(),
             app.background_swatches.clone(),
+            app.settings_window
+                .as_ref()
+                .map(|w| w.handle)
+                .filter(|h| IsWindowVisible(*h) != 0)
+                .unwrap_or(owner),
         )
     };
     SetPropW(
@@ -22,18 +27,17 @@ pub(super) unsafe fn edit(ptr: *const RefCell<App>, owner: HWND) {
         1usize as HANDLE,
     );
     SetPropW(owner, property, 1usize as HANDLE);
-    let result = crate::color_picker::show(owner, current, swatches);
+    let result = crate::color_picker::show(dialog_owner, current, swatches);
     RemovePropW(owner, property);
     RemovePropW(owner, windows_sys::core::w!("StageManager.MenuOpen"));
     if let Ok(mut app) = (*ptr).try_borrow_mut() {
         app.auto_hide.hold_open();
         match result {
             Ok(Some(answer)) => {
-                app.background = Some(answer.background);
                 app.background_swatches = answer.swatches;
-                app.visuals.set_sidebar_background(app.background);
-                app.save_preferences();
-                app.layout();
+                app.run_setting(crate::settings_model::Change::Background(Some(
+                    answer.background,
+                )));
             }
             Ok(None) => {}
             Err(e) => app.show_error(e),

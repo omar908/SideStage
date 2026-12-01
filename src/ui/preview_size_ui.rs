@@ -1,6 +1,6 @@
 //! Menu adapter for independent overlay size preferences. Native dialogs hold no App borrow.
 use super::*;
-use crate::preview_size::{self, Kind, Settings};
+use crate::preview_size::{self, Kind};
 const PRESETS: [u16; 7] = [50, 75, 100, 125, 150, 175, 200];
 const HOVER: usize = 140;
 const FLYOUT: usize = 150;
@@ -19,42 +19,6 @@ fn choice(id: usize) -> Option<(Kind, Option<u16>)> {
 }
 pub(super) fn handles(id: usize) -> bool {
     choice(id).is_some()
-}
-pub(super) fn menu(settings: Settings) -> crate::dialogs::Item {
-    use crate::dialogs::Item;
-    Item::Submenu(
-        "Preview sizes".into(),
-        [
-            (HOVER, Kind::Hover, "Hover preview"),
-            (FLYOUT, Kind::Flyout, "Window overview"),
-        ]
-        .into_iter()
-        .map(|(base, kind, label)| {
-            let current = settings.get(kind);
-            let mut items = PRESETS
-                .into_iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    Item::Action(
-                        (base + i) as u32,
-                        if p == 100 {
-                            "100% — Standard (default)".into()
-                        } else {
-                            format!("{p}%")
-                        },
-                        current == p,
-                    )
-                })
-                .collect::<Vec<_>>();
-            items.push(Item::Action(
-                (base + PRESETS.len()) as u32,
-                "Custom percentage…".into(),
-                !PRESETS.contains(&current),
-            ));
-            Item::Submenu(format!("{label} ({current}%)"), items)
-        })
-        .collect(),
-    )
 }
 pub(super) unsafe fn choose(ptr: *const RefCell<App>, owner: HWND, id: usize) {
     let Some((kind, preset)) = choice(id) else {
@@ -99,14 +63,10 @@ pub(super) unsafe fn choose(ptr: *const RefCell<App>, owner: HWND, id: usize) {
     if let Ok(mut app) = (*ptr).try_borrow_mut() {
         app.auto_hide.hold_open();
         if let Some(percent) = percent {
-            if let Err(error) = app.preview_sizes.set(kind, percent) {
-                app.show_error(error);
-                return;
-            }
-            app.cancel_peek();
-            app.save_preferences();
-            app.sync_overview();
-            app.layout();
+            app.run_setting(match kind {
+                Kind::Hover => crate::settings_model::Change::HoverSize(percent),
+                Kind::Flyout => crate::settings_model::Change::FlyoutSize(percent),
+            });
         }
     }
 }

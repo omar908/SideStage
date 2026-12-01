@@ -252,6 +252,33 @@ mod tests {
         assert!(invalid.validate().is_err());
     }
     #[test]
+    fn failed_atomic_save_can_be_retried_without_touching_recovery() {
+        let dir = std::env::temp_dir().join(format!(
+            "stage-settings-retry-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("preferences.json");
+        let recovery = dir.join("recovery.json");
+        fs::write(&recovery, b"recovery remains intact").unwrap();
+        let (mut store, _, _) = Store::open(path.clone());
+        fs::create_dir(&path).unwrap();
+        let prefs = Preferences {
+            hover_peek: false,
+            ..Default::default()
+        };
+        assert!(store.save(&prefs).is_err());
+        fs::remove_dir(&path).unwrap();
+        store.save(&prefs).unwrap();
+        assert_eq!(Store::open(path).1, prefs);
+        assert_eq!(fs::read(recovery).unwrap(), b"recovery remains intact");
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn malformed_preferences_fall_back_without_rewriting_the_file() {
         let path =
             std::env::temp_dir().join(format!("bad-stage-prefs-{}.json", std::process::id()));

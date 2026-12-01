@@ -27,7 +27,7 @@ impl Chrome {
         let button = CreateWindowExW(
             0,
             wide("BUTTON").as_ptr(),
-            wide("Remove").as_ptr(),
+            wide("Stop managing").as_ptr(),
             WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
             0,
             0,

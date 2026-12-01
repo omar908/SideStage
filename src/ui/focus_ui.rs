@@ -1,12 +1,6 @@
 //! Native foreground reconciliation, sharing enrollment and app activation actions.
 use super::*;
 pub(super) const TIMER: usize = 8;
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Enrollment {
-    Park,
-    Minimized,
-    Visible,
-}
 impl App {
     pub(super) unsafe fn cancel_foreground_retry(&mut self) {
         self.focus_readiness = None;
@@ -61,7 +55,7 @@ impl App {
         }
         let result = match action {
             Action::EnrollVisible => self
-                .enroll_source(candidate.unwrap(), Enrollment::Visible)
+                .enroll_source(candidate.unwrap(), crate::enrollment::Intent::Focus)
                 .and_then(|()| {
                     self.active = Some(handle);
                     self.capture_app_window(handle)?;

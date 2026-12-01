@@ -7,6 +7,21 @@ pub struct Rule {
 }
 pub const RULES: &[Rule] = &[
     Rule {
+        executable: Some("SearchHost.exe"),
+        class: None,
+        reason: "Windows Search interface",
+    },
+    Rule {
+        executable: Some("SearchUI.exe"),
+        class: None,
+        reason: "Windows Search interface",
+    },
+    Rule {
+        executable: Some("StartMenuExperienceHost.exe"),
+        class: None,
+        reason: "Windows Start menu",
+    },
+    Rule {
         executable: Some("ShellExperienceHost.exe"),
         class: None,
         reason: "Windows shell interface",
@@ -61,6 +76,34 @@ pub fn reason(image: Option<&str>, class: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn search_and_start_interfaces_are_excluded_by_exact_names() {
+        for exe in [
+            "SearchHost.exe",
+            "SearchUI.exe",
+            "StartMenuExperienceHost.exe",
+        ] {
+            assert!(reason(Some(exe), "AnyClass").is_some());
+            assert!(reason(
+                Some(&format!(
+                    r"C:\Windows\SystemApps\Package\{}",
+                    exe.to_uppercase()
+                )),
+                "AnyClass"
+            )
+            .is_some());
+            for near in [format!("Other{exe}"), format!("{exe}.bak")] {
+                assert_eq!(reason(Some(&near), "AnyClass"), None);
+            }
+        }
+        for exe in [
+            "explorer.exe",
+            "ApplicationFrameHost.exe",
+            "MySearchHost.exe",
+        ] {
+            assert_eq!(reason(Some(exe), "NormalWindow"), None);
+        }
+    }
     #[test]
     fn lock_app_is_excluded_by_exact_executable_identity_in_any_path_or_case() {
         for image in [
