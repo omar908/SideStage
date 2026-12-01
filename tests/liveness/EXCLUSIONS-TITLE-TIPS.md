@@ -2,6 +2,8 @@
 
 ## Manual checks
 
+- Open/dismiss the Windows shell surface that previously enrolled ShellExperienceHost. It should stay out of Stage Manager; ordinary Explorer windows should still enroll. Remove any previously saved shell-host entry explicitly.
+
 - With enrollment enabled, lock Windows and unlock again. The lock-screen app should not enroll, while a normal newly focused window and a minimized window still do. Repeat after sleep/resume if practical.
 - Remove an already saved lock-screen entry explicitly. Existing group membership is preserved by migration; do not expect old placeholders to disappear automatically. Exclusion never prevents recovery/restoration of an already journaled window.
 - Open a custom group with long-titled live windows and closed placeholders. In the flyout, hover names in the list and their previews: both display the complete stored title, including Unicode, spaces and ampersands, with the same appearance and immediate timing as group hints.

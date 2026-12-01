@@ -7,6 +7,11 @@ pub struct Rule {
 }
 pub const RULES: &[Rule] = &[
     Rule {
+        executable: Some("ShellExperienceHost.exe"),
+        class: None,
+        reason: "Windows shell interface",
+    },
+    Rule {
         executable: Some("LockApp.exe"),
         class: None,
         reason: "Windows lock screen",
@@ -72,6 +77,26 @@ mod tests {
             "notepad.exe",
         ] {
             assert_eq!(reason(Some(image), "NormalWindow"), None);
+        }
+    }
+    #[test]
+    fn shell_experience_host_is_excluded_without_excluding_explorer_or_other_hosts() {
+        for image in [
+            "ShellExperienceHost.exe",
+            r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\SHELLEXPERIENCEHOST.EXE",
+        ] {
+            assert_eq!(
+                reason(Some(image), "Windows.UI.Core.CoreWindow"),
+                Some("Windows shell interface")
+            );
+        }
+        for image in [
+            "explorer.exe",
+            "ApplicationFrameHost.exe",
+            "ShellExperienceHostHelper.exe",
+            "ShellExperienceHost.exe.bak",
+        ] {
+            assert_eq!(reason(Some(image), "Windows.UI.Core.CoreWindow"), None);
         }
     }
     #[test]

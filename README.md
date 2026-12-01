@@ -368,7 +368,7 @@ With enrollment enabled, focusing an eligible top-level app window enrolls it in
 
 ### Window exclusions and full-title hints
 
-The shared window eligibility filter excludes LockApp.exe (Windows lock screen) and desktop/taskbar classes. New journal enrollment checks the same policy, including saved-group reconnection; restoring or removing already managed sources remains possible. Existing saved group entries are retained rather than silently deleted: remove an old lock-screen entry explicitly. Unknown process identities keep the existing eligibility checks rather than excluding all inaccessible applications.
+The shared window eligibility filter excludes LockApp.exe (Windows lock screen), ShellExperienceHost.exe (Windows shell interface), and desktop/taskbar classes. New journal enrollment checks the same policy, including saved-group reconnection; restoring or removing already managed sources remains possible. Existing saved group entries are retained rather than silently deleted: remove an old lock-screen entry explicitly. Unknown process identities keep the existing eligibility checks rather than excluding all inaccessible applications.
 
 Add exclusions to src/window_exclusions.rs: a rule may match an exact executable basename, an exact window class, or both together. Matches ignore ASCII case, executable comparisons accept full Windows paths, and both supplied selectors must match. Empty rules never match; localized titles and broad name substrings are deliberately avoided. Executable identity lookup is shared with app grouping.
 
