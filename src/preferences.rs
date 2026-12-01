@@ -16,6 +16,7 @@ pub struct Preferences {
     pub docking: Options,
     pub auto_hide: bool,
     pub hover_peek: bool,
+    pub preview_sizes: crate::preview_size::Settings,
     pub background: Option<crate::panel_background::Background>,
     pub background_swatches: Vec<crate::panel_background::Background>,
     pub backend: Backend,
@@ -32,6 +33,7 @@ impl Default for Preferences {
             docking: Options::default(),
             auto_hide: false,
             hover_peek: true,
+            preview_sizes: Default::default(),
             background: None,
             background_swatches: Vec::new(),
             backend: Backend::Dwm,
@@ -43,6 +45,7 @@ impl Default for Preferences {
 impl Preferences {
     fn validate(&self) -> Result<(), String> {
         self.custom_groups.validate()?;
+        self.preview_sizes.validate()?;
         if self.version != 1 {
             return Err("Unsupported preferences version".into());
         }
@@ -169,6 +172,10 @@ mod tests {
             },
             auto_hide: true,
             hover_peek: false,
+            preview_sizes: crate::preview_size::Settings {
+                hover_percent: 150,
+                flyout_percent: 75,
+            },
             background: Some(crate::panel_background::Background {
                 color: 0x123456,
                 opacity: 40,
@@ -227,6 +234,7 @@ mod tests {
                 .unwrap();
         assert_eq!(partial.docking.target, Target::Narrow);
         assert_eq!(partial.layout, Mode::Previews);
+        assert_eq!(partial.preview_sizes, Default::default());
         partial.validate().unwrap();
         let mut invalid = Preferences {
             preview_width: 1,
@@ -237,6 +245,9 @@ mod tests {
         invalid.version = 99;
         assert!(invalid.validate().is_err());
         invalid.version = 1;
+        invalid.preview_sizes.hover_percent = 201;
+        assert!(invalid.validate().is_err());
+        invalid.preview_sizes = Default::default();
         invalid.docking.target = Target::Custom(100.);
         assert!(invalid.validate().is_err());
     }

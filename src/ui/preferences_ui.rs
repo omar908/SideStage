@@ -18,6 +18,7 @@ impl App {
             docking: self.panel,
             auto_hide: self.auto_hide.enabled,
             hover_peek: self.hover_peek,
+            preview_sizes: self.preview_sizes,
             background: self.background,
             background_swatches: self.background_swatches.clone(),
             backend: self.backend,

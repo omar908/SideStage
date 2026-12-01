@@ -75,6 +75,7 @@ impl Window {
         member: Member,
         backend: Backend,
         anchor: Rect,
+        percent: u16,
     ) -> Result<(), String> {
         let r = RECT {
             left: anchor[0],
@@ -98,7 +99,11 @@ impl Window {
                 info.rcWork.right,
                 info.rcWork.bottom,
             ],
-            ((760. * scale) as i32, (520. * scale) as i32),
+            crate::preview_size::preferred(
+                crate::preview_size::Kind::Hover,
+                percent,
+                GetDpiForWindow(self.state.borrow().owner),
+            ),
             (8. * scale) as i32,
         );
         {

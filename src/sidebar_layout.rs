@@ -9,6 +9,38 @@ pub enum Mode {
 }
 pub const PREVIEW_WIDTH: i32 = 260;
 pub const RAIL_WIDTH: i32 = 72;
+/// Reserve the same preview gutter whether Windows currently draws a scrollbar or not.
+pub fn content_width(mode: Mode, outer: i32, client: i32, gutter: i32) -> i32 {
+    if mode == Mode::Previews {
+        client.min(outer.saturating_sub(gutter.max(0))).max(1)
+    } else {
+        client.max(1)
+    }
+}
+#[cfg(test)]
+mod scrollbar_tests {
+    use super::*;
+    #[test]
+    fn scrollbar_threshold_does_not_change_preview_width_or_tile_height() {
+        for dpi in [96, 120, 144, 192, 216, 240] {
+            for logical in [108, 156, 260, 480] {
+                let outer = (logical as f64 * dpi as f64 / 96.).round() as i32;
+                let gutter = (17. * dpi as f64 / 96.).round() as i32;
+                let no_scroll = content_width(Mode::Previews, outer, outer, gutter);
+                let scroll = content_width(Mode::Previews, outer, outer - gutter, gutter);
+                assert_eq!(no_scroll, scroll);
+                let dip = |w: i32| (w as f64 * 96. / dpi as f64).round() as i32;
+                assert_eq!(
+                    metrics(Mode::Previews, dip(no_scroll)).step,
+                    metrics(Mode::Previews, dip(scroll)).step
+                );
+            }
+        }
+        assert_eq!(content_width(Mode::Icons, 72, 72, 17), 72);
+        assert_eq!(content_width(Mode::Previews, 1, 1, 17), 1);
+    }
+}
+
 /// Hysteresis avoids repeated mode changes around one drag position.
 pub fn resized_mode(mode: Mode, width: i32) -> Mode {
     match mode {

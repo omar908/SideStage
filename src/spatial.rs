@@ -88,6 +88,7 @@ struct State {
     title_tip: crate::title_tooltip::Tip,
     title_target: Option<(u64, u64)>,
     title_surface: HWND,
+    size_percent: u16,
 }
 pub struct Window {
     pub handle: HWND,
@@ -144,6 +145,7 @@ impl Window {
             title_tip: Default::default(),
             title_target: None,
             title_surface: null_mut(),
+            size_percent: 100,
         }));
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -268,6 +270,9 @@ impl Window {
     pub unsafe fn visible(&self) -> bool {
         IsWindowVisible(self.handle) != 0
     }
+    pub unsafe fn set_size_percent(&self, percent: u16) {
+        self.state.borrow_mut().size_percent = percent.clamp(50, 200);
+    }
     pub unsafe fn show(
         &self,
         key: String,
@@ -361,7 +366,11 @@ impl Window {
                 info.rcWork.right,
                 info.rcWork.bottom,
             ],
-            ((900. * scale).round() as i32, (640. * scale).round() as i32),
+            crate::preview_size::preferred(
+                crate::preview_size::Kind::Flyout,
+                self.state.borrow().size_percent,
+                GetDpiForWindow(owner),
+            ),
             (8. * scale).round() as i32,
         );
         let mut current = RECT::default();
