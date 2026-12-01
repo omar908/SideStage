@@ -235,6 +235,13 @@ pub unsafe fn style_button(h: HWND) {
     let len = GetClassNameW(h, class.as_mut_ptr(), 32);
     if String::from_utf16_lossy(&class[..len.max(0) as usize]).eq_ignore_ascii_case("button") {
         let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+        let kind = style & BS_TYPEMASK as u32;
+        if kind != BS_PUSHBUTTON as u32
+            && kind != BS_DEFPUSHBUTTON as u32
+            && kind != BS_OWNERDRAW as u32
+        {
+            return;
+        }
         SetWindowLongPtrW(
             h,
             GWL_STYLE,
@@ -1487,6 +1494,42 @@ unsafe fn draw_active_marker(dc: HDC, rect: RECT, accent: HBRUSH) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn styling_preserves_native_checkbox_radio_and_group_semantics() {
+        unsafe {
+            for kind in [
+                BS_CHECKBOX,
+                BS_AUTOCHECKBOX,
+                BS_3STATE,
+                BS_AUTO3STATE,
+                BS_RADIOBUTTON,
+                BS_AUTORADIOBUTTON,
+                BS_GROUPBOX,
+            ] {
+                let h = CreateWindowExW(
+                    0,
+                    windows_sys::core::w!("BUTTON"),
+                    windows_sys::core::w!("test"),
+                    WS_POPUP | kind as u32,
+                    0,
+                    0,
+                    100,
+                    30,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()),
+                    std::ptr::null(),
+                );
+                assert!(!h.is_null());
+                style_button(h);
+                assert_eq!(
+                    GetWindowLongPtrW(h, GWL_STYLE) as u32 & BS_TYPEMASK as u32,
+                    kind as u32
+                );
+                DestroyWindow(h);
+            }
+        }
+    }
     use super::*;
     #[test]
     fn active_rail_keeps_marker_without_outer_square_even_with_keyboard_focus() {

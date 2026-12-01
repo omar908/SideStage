@@ -3,6 +3,7 @@ mod auto_hide_ui;
 mod background_ui;
 mod custom_ui;
 mod dock_ui;
+mod enrollment_ui;
 mod focus_ui;
 mod group_actions;
 mod group_drag_ui;
@@ -16,6 +17,7 @@ mod peek_ui;
 mod preferences_ui;
 mod preview_size_ui;
 mod replacement_ui;
+mod settings_ui;
 mod tracking_ui;
 use crate::controls::*;
 use crate::{
@@ -127,6 +129,8 @@ struct App {
     wheel_remainder: i32,
     controls: Vec<(usize, HWND)>,
     diagnostics: Option<crate::diagnostics::Window>,
+    settings_window: Option<crate::settings_window::Window>,
+    settings_save_error: Option<String>,
     font: HFONT,
     bold_font: HFONT,
     candidates: Vec<Candidate>,
@@ -206,7 +210,7 @@ impl App {
             (
                 REMOVE,
                 "BUTTON",
-                "Remove from sidebar",
+                "Stop managing selected (restore window)",
                 BS_PUSHBUTTON as u32,
             ),
             (
@@ -491,17 +495,18 @@ impl App {
     }
     unsafe fn set_sidebar_mode(&mut self, mode: crate::sidebar_layout::Mode) {
         self.cancel_peek();
-        self.set_auto_hide(false);
         if self.sidebar_mode == mode {
             return;
         }
+        self.reveal_panel();
         self.remember_preview_width();
         self.apply_sidebar_mode(mode);
-        let width = self.px(if mode == crate::sidebar_layout::Mode::Icons {
+        self.expanded_width = if mode == crate::sidebar_layout::Mode::Icons {
             crate::sidebar_layout::RAIL_WIDTH
         } else {
             self.preview_width
-        });
+        };
+        let width = self.px(self.expanded_width);
         let mut bounds = RECT::default();
         GetWindowRect(self.window, &mut bounds);
         SetWindowPos(
@@ -857,57 +862,18 @@ impl App {
         }
     }
     unsafe fn command(&mut self, id: usize, notification: u32) {
+        if let Some(change) = self.setting_command(id, notification) {
+            self.run_setting(change);
+            return;
+        }
         let result = match id {
-            DOCK_LEFT | DOCK_RIGHT | TARGET_PIXEL | TARGET_NARROW | TARGET_STANDARD
-            | TARGET_WIDE => {
-                use crate::panel_geometry::{Side, Target};
-                let mut options = self.panel;
-                match id {
-                    DOCK_LEFT => options.side = Side::Left,
-                    DOCK_RIGHT => options.side = Side::Right,
-                    TARGET_PIXEL => options.target = Target::VisiblePixel,
-                    TARGET_NARROW => options.target = Target::Narrow,
-                    TARGET_STANDARD => options.target = Target::Standard,
-                    TARGET_WIDE => options.target = Target::Wide,
-                    _ => {}
-                }
-                self.set_panel_options(options);
-                Ok(())
-            }
             REPAIR_DOCK => self.repair_dock(),
             VIEW_DESKTOP => self.toggle_desktop_view(),
-            BACKGROUND_DEFAULT => {
-                self.background = None;
-                self.visuals.set_sidebar_background(None);
-                Ok(())
-            }
-            HOVER_PEEK => {
-                self.hover_peek = !self.hover_peek;
-                self.cancel_peek();
-                Ok(())
-            }
-            SIDEBAR_AUTO_HIDE => {
-                self.set_auto_hide(!self.auto_hide.enabled);
-                Ok(())
-            }
-            SIDEBAR_PREVIEWS => {
-                self.set_sidebar_mode(crate::sidebar_layout::Mode::Previews);
-                Ok(())
-            }
-            SIDEBAR_ICONS => {
-                self.set_sidebar_mode(crate::sidebar_layout::Mode::Icons);
-                Ok(())
-            }
             DIAGNOSTICS => {
                 self.sync_diagnostics();
                 if let Some(d) = &self.diagnostics {
                     d.show();
                 }
-                Ok(())
-            }
-            BACKEND if notification == CBN_SELCHANGE => self.switch_backend(),
-            MONITOR if notification == CBN_SELCHANGE => {
-                self.move_to_monitor();
                 Ok(())
             }
             REFRESH => {
@@ -1030,24 +996,7 @@ impl App {
             Err(e) => e,
         };
         self.layout();
-        if matches!(
-            id,
-            BACKGROUND_DEFAULT
-                | HOVER_PEEK
-                | SIDEBAR_AUTO_HIDE
-                | SIDEBAR_PREVIEWS
-                | SIDEBAR_ICONS
-                | DOCK_LEFT
-                | DOCK_RIGHT
-                | TARGET_PIXEL
-                | TARGET_NARROW
-                | TARGET_STANDARD
-                | TARGET_WIDE
-                | BACKEND
-                | MONITOR
-        ) {
-            self.save_preferences();
-        }
+        self.sync_settings();
     }
     unsafe fn remove_card(&mut self, index: usize) -> Result<(), String> {
         self.cancel_peek();
@@ -1158,104 +1107,6 @@ impl App {
                 }
             }
         }
-        Ok(())
-    }
-    unsafe fn add_source(&mut self, c: Candidate, from_minimize: bool) -> Result<(), String> {
-        self.enroll_source(
-            c,
-            if from_minimize {
-                focus_ui::Enrollment::Minimized
-            } else {
-                focus_ui::Enrollment::Park
-            },
-        )
-    }
-    unsafe fn enroll_source(
-        &mut self,
-        c: Candidate,
-        mode: focus_ui::Enrollment,
-    ) -> Result<(), String> {
-        let from_minimize = mode == focus_ui::Enrollment::Minimized;
-        let source_handle = c.handle;
-        if self.previews.len() >= crate::model::MAX_MANAGED {
-            return Err("Sidebar capacity (128) reached; source left alone".into());
-        }
-        if self.previews.iter().any(|p| p.source.handle == c.handle) {
-            return Err("Window is already in the sidebar".into());
-        }
-        if !self.hotkey {
-            return Err("Emergency hotkey unavailable; cannot park sources".into());
-        }
-        let thumbnail = Renderer::create(self.backend, self.window, platform::hwnd(c.handle))?;
-        let chrome = crate::cards::Chrome::new(self.window, platform::hwnd(c.handle), self.font)?;
-        if self.dock.is_none() {
-            self.dock = Some(crate::dock::Dock::new(self.window)?);
-            self.place_dock()?;
-        }
-        let observed = self
-            .tracking
-            .source()
-            .and_then(|w| w.geometry(platform::hwnd(c.handle)));
-        let mut target = None;
-        let moved = if mode == focus_ui::Enrollment::Visible {
-            self.session.track(platform::hwnd(c.handle))
-        } else if from_minimize {
-            self.session
-                .begin_minimized_parking(platform::hwnd(c.handle), observed.as_ref())
-        } else {
-            self.session
-                .park_with_layout(platform::hwnd(c.handle), None)
-                .map(|value| {
-                    target = Some(value);
-                })
-        };
-        if let Err(error) = moved {
-            if let Err(restore) = self.session.restore(Some(c.handle)) {
-                self.previews.push(Preview {
-                    custom_scope: None,
-                    source: c.clone(),
-                    chrome,
-                    parking: None,
-                    presented: false,
-                    identity: self.session.managed(c.handle).ok(),
-                    latest_placement: None,
-                    thumbnail,
-                    state: "Recovery needed".into(),
-                });
-                return Err(format!("{error}; {restore}"));
-            }
-            return Err(error);
-        }
-        let identity = self.session.managed(c.handle)?;
-        self.previews.push(Preview {
-            custom_scope: None,
-            source: c,
-            chrome,
-            parking: from_minimize.then(PendingParking::new),
-            presented: mode == focus_ui::Enrollment::Visible,
-            latest_placement: Some(identity.clone()),
-            identity: Some(identity),
-            thumbnail,
-            state: if mode == focus_ui::Enrollment::Visible {
-                "Shown"
-            } else if from_minimize {
-                "Preparing preview"
-            } else {
-                "Parking"
-            }
-            .into(),
-        });
-        if let Some(target) = target {
-            self.queue_parking_check(source_handle, target);
-        }
-        if mode != focus_ui::Enrollment::Visible {
-            self.adopt_app_layout(source_handle);
-        }
-        self.selected = self.previews.len() - 1;
-        if from_minimize {
-            SetTimer(self.window, 3, 100, None);
-        }
-        self.reveal_selected();
         Ok(())
     }
     unsafe fn queue_minimize(&mut self, handle: u64, event_time: u32) {
@@ -1698,6 +1549,7 @@ impl App {
         self.activate_stage(&keep, None, active_group)
     }
     unsafe fn tick(&mut self) {
+        self.sync_settings();
         self.ignore_minimize
             .retain(|_, t| t.elapsed().as_secs_f64() < 1.5);
         let previous_count = self.previews.len();
@@ -2146,6 +1998,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_DISPLAYCHANGE
             | WM_POWERBROADCAST
             | tracking_ui::MESSAGE
+            | crate::settings_window::MESSAGE
             | WM_COMMAND
             | WM_TIMER
             | WM_HOTKEY
@@ -2184,6 +2037,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         if let Ok(mut app) = (*ptr).try_borrow_mut() {
             app.retry_foreground();
         }
+        return 0;
+    }
+    if settings_ui::handle(ptr, h, msg, w) {
         return 0;
     }
     if let Some(result) = tracking_ui::handle(ptr, h, msg, w, l) {
@@ -2785,6 +2641,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         wheel_remainder: 0,
         controls: Vec::new(),
         diagnostics: None,
+        settings_window: None,
+        settings_save_error: None,
         font: null_mut(),
         bold_font: null_mut(),
         candidates: Vec::new(),
@@ -2903,6 +2761,12 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 .as_ref()
                 .map(|d| d.handle)
                 .unwrap_or(null_mut());
+            let settings = app
+                .borrow()
+                .settings_window
+                .as_ref()
+                .map(|w| w.handle)
+                .unwrap_or(null_mut());
             let overview = app
                 .borrow()
                 .overview
@@ -2910,9 +2774,12 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 .map(|w| w.handle)
                 .unwrap_or(null_mut());
             crate::spatial::dismiss_outside(overview, &msg);
-            if (overview.is_null()
-                || IsWindowVisible(overview) == 0
-                || IsDialogMessageW(overview, &msg) == 0)
+            if (settings.is_null()
+                || IsWindowVisible(settings) == 0
+                || IsDialogMessageW(settings, &msg) == 0)
+                && (overview.is_null()
+                    || IsWindowVisible(overview) == 0
+                    || IsDialogMessageW(overview, &msg) == 0)
                 && (diagnostics.is_null()
                     || IsWindowVisible(diagnostics) == 0
                     || IsDialogMessageW(diagnostics, &msg) == 0)
@@ -2923,6 +2790,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
             }
         }
         app.borrow_mut().previews.clear();
+        app.borrow_mut().settings_window.take();
         app.borrow_mut().diagnostics.take();
         app.borrow_mut().overview.take();
         if !app.borrow().font.is_null() {

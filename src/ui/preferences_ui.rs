@@ -2,8 +2,20 @@
 use super::*;
 impl App {
     pub(super) unsafe fn save_preferences(&mut self) {
+        if let Err(e) = self.save_preferences_result() {
+            self.notice = format!("Preferences were not saved: {e}");
+            self.sync_diagnostics();
+        }
+        self.sync_settings();
+    }
+    pub(super) unsafe fn save_preferences_result(&mut self) -> Result<(), String> {
+        let result = self.persist_preferences();
+        self.settings_save_error = result.as_ref().err().cloned();
+        result
+    }
+    unsafe fn persist_preferences(&mut self) -> Result<(), String> {
         if self.preference_store.is_none() {
-            return;
+            return Ok(());
         }
         let index = SendMessageW(self.control(MONITOR), CB_GETCURSEL, 0, 0) as usize;
         let monitor = self
@@ -33,10 +45,8 @@ impl App {
         self.preferred_monitor = prefs.monitor.clone();
         self.overview_list_visible = prefs.list_visible;
         if let Some(store) = self.preference_store.as_mut() {
-            if let Err(e) = store.save(&prefs) {
-                self.notice = format!("Preferences were not saved: {e}");
-                self.sync_diagnostics();
-            }
+            store.save(&prefs)?;
         }
+        Ok(())
     }
 }

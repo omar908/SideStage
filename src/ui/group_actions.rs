@@ -68,47 +68,7 @@ impl App {
             .unwrap_or_else(|| prefix.into())
     }
     pub(super) unsafe fn track_visible(&mut self, c: Candidate) -> Result<(), String> {
-        let source_handle = c.handle;
-        if let Some(p) = self
-            .previews
-            .iter_mut()
-            .find(|p| p.source.handle == c.handle)
-        {
-            self.session.managed(c.handle)?;
-            if p.parking.is_some() {
-                return Err("Window is still being parked; try again after it finishes".into());
-            }
-            p.presented = true;
-            p.state = "Shown".into();
-            return Ok(());
-        }
-        if self.previews.len() >= crate::model::MAX_MANAGED {
-            return Err("Sidebar capacity reached".into());
-        }
-        if !self.hotkey || !self.session.healthy() {
-            return Err("Recovery unavailable; cannot manage windows".into());
-        }
-        let thumbnail = Renderer::create(self.backend, self.window, platform::hwnd(c.handle))?;
-        let chrome = crate::cards::Chrome::new(self.window, platform::hwnd(c.handle), self.font)?;
-        if self.dock.is_none() {
-            self.dock = Some(crate::dock::Dock::new(self.window)?);
-            self.place_dock()?;
-        }
-        self.session.track(platform::hwnd(c.handle))?;
-        let identity = self.session.managed(c.handle)?;
-        self.previews.push(Preview {
-            custom_scope: None,
-            source: c,
-            chrome,
-            parking: None,
-            presented: true,
-            latest_placement: Some(identity.clone()),
-            identity: Some(identity),
-            thumbnail,
-            state: "Shown".into(),
-        });
-        self.adopt_app_layout(source_handle);
-        Ok(())
+        self.enroll_source(c, crate::enrollment::Intent::Group)
     }
     unsafe fn workspace_group(
         &mut self,

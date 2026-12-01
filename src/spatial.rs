@@ -242,6 +242,12 @@ impl Window {
             DestroyWindow(handle);
             return Err(platform::err("Bind overview list clicks"));
         }
+        SetWindowSubclass(
+            GetDlgItem(handle, ROW_REMOVE as i32),
+            Some(removal_hint_proc),
+            1,
+            handle as usize,
+        );
         let result = Self { handle, state };
         result.state.borrow().visuals.clear_foreground();
         result.state.borrow_mut().visuals.attach(handle);
@@ -836,7 +842,7 @@ impl State {
         let help = if self.spread {
             "Scroll to browse. Hover or arrows select; click/Enter opens only."
         } else if crate::custom_groups::id(&self.key).is_some() {
-            "Remove drops group membership only. Group actions edits members."
+            "Remove: this group only. Stop managing: restore and untrack. Close: ask the app to close."
         } else {
             "Click a name or preview to open only. Open app restores all."
         };
@@ -890,6 +896,7 @@ impl State {
                     if button.is_null() {
                         break;
                     }
+                    SetWindowSubclass(button, Some(removal_hint_proc), 1, h as usize);
                     self.row_removals.push((button, None));
                 }
                 let button = self.row_removals[used].0;
@@ -1395,7 +1402,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 crate::dialogs::Item::Separator,
                 crate::dialogs::Item::Action(
                     REMOVE_ONE as u32,
-                    "Stop managing (restore window)".into(),
+                    crate::window_actions::WindowAction::StopManaging
+                        .label()
+                        .into(),
                     false,
                 ),
             ];
@@ -1410,7 +1419,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             items.push(crate::dialogs::Item::Separator);
             items.push(crate::dialogs::Item::Action(
                 CLOSE_ONE as u32,
-                "Close window".into(),
+                crate::window_actions::WindowAction::CloseWindow
+                    .label()
+                    .into(),
                 false,
             ));
             if token == 0 {
@@ -1434,7 +1445,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     if token == 0 { 0 } else { 3 },
                     crate::dialogs::Item::Action(
                         REMOVE_FROM_GROUP as u32,
-                        "Remove from this group (keep managed)".into(),
+                        crate::window_actions::WindowAction::RemoveMembership
+                            .label()
+                            .into(),
                         false,
                     ),
                 );
@@ -1779,6 +1792,44 @@ unsafe fn hover_list_row(parent: HWND, list: HWND, target: Option<(u64, u64)>) {
             s.layout(parent);
         }
     }
+}
+unsafe extern "system" fn removal_hint_proc(
+    button: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    parent: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(button, Some(removal_hint_proc), id);
+        return DefSubclassProc(button, msg, w, l);
+    }
+    let parent = parent as HWND;
+    let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *const RefCell<State>;
+    if !ptr.is_null() {
+        if msg == WM_MOUSEMOVE {
+            if let Ok(mut s) = (*ptr).try_borrow_mut() {
+                s.title_target = None;
+                s.title_tip.show(
+                    parent,
+                    crate::window_actions::WindowAction::RemoveMembership.description(),
+                );
+                let mut event = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: button,
+                    dwHoverTime: 0,
+                };
+                TrackMouseEvent(&mut event);
+            }
+        } else if msg == WM_MOUSELEAVE || msg == WM_LBUTTONDOWN {
+            if let Ok(mut s) = (*ptr).try_borrow_mut() {
+                s.clear_title_hint();
+            }
+        }
+    }
+    DefSubclassProc(button, msg, w, l)
 }
 unsafe extern "system" fn list_procedure(
     list: HWND,

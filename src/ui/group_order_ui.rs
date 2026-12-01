@@ -41,9 +41,6 @@ pub(super) fn move_items(book: &crate::custom_groups::Book, id: u64) -> Vec<Item
 }
 impl App {
     pub(super) unsafe fn set_group_order(&mut self, order: Order) {
-        self.cancel_group_drag();
-        self.custom_groups.order = order;
-        self.save_preferences();
-        self.layout();
+        self.run_setting(crate::settings_model::Change::Order(order));
     }
 }

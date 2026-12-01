@@ -32,6 +32,7 @@ mod dialogs;
 mod dock;
 #[cfg(windows)]
 mod drag_preview;
+mod enrollment;
 mod focus_flow;
 #[cfg(windows)]
 mod geometry;
@@ -59,6 +60,10 @@ mod recovery;
 mod screen_sampler;
 #[cfg(windows)]
 mod sections;
+#[cfg(windows)]
+mod settings_model;
+#[cfg(windows)]
+mod settings_window;
 mod sidebar;
 mod sidebar_layout;
 #[cfg(windows)]
@@ -75,6 +80,7 @@ mod tracking;
 #[cfg(windows)]
 mod ui;
 mod watchdog;
+mod window_actions;
 #[cfg(windows)]
 mod window_events;
 mod window_exclusions;
