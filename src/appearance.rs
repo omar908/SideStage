@@ -600,6 +600,10 @@ impl<'a> Paint<'a> {
             }
         }
     }
+    /// Capture visible bounds before callers restore the drawing clip. Alpha writes do not honor the DC clip.
+    pub unsafe fn record_opaque(&self, rect: RECT, regions: &mut Vec<RECT>) {
+        record_opaque_region(self.dc, rect, regions);
+    }
     // Call after drawing: GDI text and bitmaps can clear alpha while painting.
     pub unsafe fn finish(self, opaque: &[RECT]) {
         {
@@ -613,9 +617,7 @@ impl<'a> Paint<'a> {
         }
         if self.buffer != 0 {
             if self.glass {
-                for r in opaque {
-                    BufferedPaintSetAlpha(self.buffer, r, 255);
-                }
+                apply_opaque_regions(self.buffer, opaque);
             } else {
                 BufferedPaintSetAlpha(self.buffer, null(), 255);
             }
@@ -1012,6 +1014,34 @@ unsafe fn draw_alpha_fill(
         return;
     }
     let [red, green, blue, alpha] = background.premultiplied();
+    // GDI honors child-window holes in the DC clip; SetAlpha does not.
+    // Write color and alpha together so clipped toolbar edges never expose
+    // black, unpainted pixels in the composited background.
+    if buffer != 0 {
+        let mut bits = null_mut();
+        let mut stride = 0;
+        let mut bounds = RECT::default();
+        if GetBufferedPaintTargetRect(buffer, &mut bounds) >= 0
+            && GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0
+            && !bits.is_null()
+            && stride > 0
+        {
+            for y in r.top.max(bounds.top)..r.bottom.min(bounds.bottom) {
+                for x in
+                    r.left.max(bounds.left)..r.right.min(bounds.right).min(bounds.left + stride)
+                {
+                    *bits.offset(((y - bounds.top) * stride + x - bounds.left) as isize) =
+                        RGBQUAD {
+                            rgbBlue: blue,
+                            rgbGreen: green,
+                            rgbRed: red,
+                            rgbReserved: alpha,
+                        };
+                }
+            }
+            return;
+        }
+    }
     let brush = CreateSolidBrush(rgb(red, green, blue));
     FillRect(dc, &r, brush);
     DeleteObject(brush);
@@ -1157,6 +1187,16 @@ unsafe fn fade_buffer(buffer: isize, r: RECT, alpha: u16) {
                 p.rgbReserved = (p.rgbReserved as u16 * alpha / 255) as u8;
             }
         }
+    }
+}
+unsafe fn record_opaque_region(dc: HDC, rect: RECT, regions: &mut Vec<RECT>) {
+    if let Some(visible) = clipped(dc, rect) {
+        regions.push(visible);
+    }
+}
+unsafe fn apply_opaque_regions(buffer: isize, regions: &[RECT]) {
+    for r in regions {
+        BufferedPaintSetAlpha(buffer, r, 255);
     }
 }
 unsafe fn clipped(dc: HDC, rect: RECT) -> Option<RECT> {
@@ -1492,8 +1532,160 @@ unsafe fn draw_active_marker(dc: HDC, rect: RECT, accent: HBRUSH) {
     FrameRect(dc, &rect, GetStockObject(BLACK_BRUSH) as HBRUSH);
 }
 
+/// Opaque views must erase even during a reentrant layout: never validate a paint region without drawing.
+pub unsafe fn background_brush(owner: HWND) -> HBRUSH {
+    let ptr = GetPropW(owner, PROPERTY) as *const RefCell<Surface>;
+    if !ptr.is_null() {
+        if let Ok(s) = (*ptr).try_borrow() {
+            return s.panel;
+        }
+    }
+    GetSysColorBrush(COLOR_WINDOW)
+}
+pub unsafe fn paint_solid(h: HWND, palette_owner: HWND, msg: u32, w: WPARAM) -> Option<LRESULT> {
+    if !matches!(msg, WM_PAINT | WM_ERASEBKGND) {
+        return None;
+    }
+    let mut r = RECT::default();
+    GetClientRect(h, &mut r);
+    if msg == WM_ERASEBKGND {
+        if w != 0 {
+            FillRect(w as HDC, &r, background_brush(palette_owner));
+        }
+        return Some(1);
+    }
+    let mut ps = std::mem::zeroed();
+    let dc = BeginPaint(h, &mut ps);
+    FillRect(dc, &r, background_brush(palette_owner));
+    EndPaint(h, &ps);
+    Some(0)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn translucent_background_keeps_color_and_alpha_together_across_child_clips() {
+        unsafe {
+            BufferedPaintInit();
+            let dc = CreateCompatibleDC(null_mut());
+            let area = RECT {
+                left: 10,
+                top: 20,
+                right: 90,
+                bottom: 100,
+            };
+            let mut buffer_dc = null_mut();
+            let buffer = BeginBufferedPaint(dc, &area, BPBF_TOPDOWNDIB, null(), &mut buffer_dc);
+            assert_ne!(buffer, 0);
+            FillRect(buffer_dc, &area, GetStockObject(BLACK_BRUSH) as HBRUSH);
+            BufferedPaintSetAlpha(buffer, null(), 0);
+            ExcludeClipRect(buffer_dc, 16, 30, 40, 58);
+            let background = crate::panel_background::Background {
+                color: 0x80a0c0,
+                opacity: 40,
+            };
+            draw_alpha_fill(buffer_dc, buffer, area, background);
+            let mut bits = null_mut();
+            let mut stride = 0;
+            assert!(GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0);
+            let [red, green, blue, alpha] = background.premultiplied();
+            for y in 0..80 {
+                for x in 0..80 {
+                    let p = *bits.offset((y * stride + x) as isize);
+                    assert_eq!(
+                        [p.rgbRed, p.rgbGreen, p.rgbBlue, p.rgbReserved],
+                        [red, green, blue, alpha],
+                        "x={x}, y={y}"
+                    );
+                }
+            }
+            EndBufferedPaint(buffer, 0);
+            DeleteDC(dc);
+            BufferedPaintUnInit();
+        }
+    }
+
+    #[test]
+    fn scrolled_icon_alpha_stays_out_of_the_fixed_toolbar_after_clip_is_restored() {
+        unsafe {
+            BufferedPaintInit();
+            for scale in [1., 1.5, 2.25] {
+                let px = |n: f64| (n * scale).round() as i32;
+                let width = px(80.);
+                let height = px(160.);
+                let header = px(76.);
+                let icon_height = px(28.);
+                let dc = CreateCompatibleDC(null_mut());
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: width,
+                        biHeight: -height,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut raw = null_mut();
+                let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut raw, null_mut(), 0);
+                assert!(!bitmap.is_null());
+                let old = SelectObject(dc, bitmap);
+                for top in [
+                    header - icon_height / 2,
+                    header - icon_height - 1,
+                    height - icon_height / 2,
+                ] {
+                    let area = RECT {
+                        left: 0,
+                        top: 0,
+                        right: width,
+                        bottom: height,
+                    };
+                    let mut buffer_dc = null_mut();
+                    let buffer =
+                        BeginBufferedPaint(dc, &area, BPBF_TOPDOWNDIB, null(), &mut buffer_dc);
+                    assert_ne!(buffer, 0);
+                    FillRect(buffer_dc, &area, GetStockObject(BLACK_BRUSH) as HBRUSH);
+                    BufferedPaintSetAlpha(buffer, null(), 0);
+                    let saved = SaveDC(buffer_dc);
+                    IntersectClipRect(buffer_dc, 0, header, width, height);
+                    let icon = RECT {
+                        left: px(7.),
+                        top,
+                        right: px(35.),
+                        bottom: top + icon_height,
+                    };
+                    FillRect(buffer_dc, &icon, GetStockObject(WHITE_BRUSH) as HBRUSH);
+                    let mut regions = Vec::new();
+                    record_opaque_region(buffer_dc, icon, &mut regions);
+                    RestoreDC(buffer_dc, saved);
+                    apply_opaque_regions(buffer, &regions);
+                    let mut bits = null_mut();
+                    let mut stride = 0;
+                    assert!(GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0);
+                    assert!(!bits.is_null());
+                    for y in 0..height {
+                        let actual = (*bits.offset((y * stride + px(8.)) as isize)).rgbReserved;
+                        let visible =
+                            y >= header && y >= top && y < height && y < top + icon_height;
+                        assert_eq!(
+                            actual,
+                            if visible { 255 } else { 0 },
+                            "scale={scale}, icon_top={top}, y={y}"
+                        );
+                    }
+                    EndBufferedPaint(buffer, 0);
+                }
+                SelectObject(dc, old);
+                DeleteObject(bitmap);
+                DeleteDC(dc);
+            }
+            BufferedPaintUnInit();
+        }
+    }
+
     #[test]
     fn styling_preserves_native_checkbox_radio_and_group_semantics() {
         unsafe {

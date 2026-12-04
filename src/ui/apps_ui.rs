@@ -783,7 +783,7 @@ impl App {
                 };
                 paint.opaque(icon, self.visuals.panel());
                 crate::group_icon::draw(dc, icon, self.visuals.text(), false);
-                opaque.push(icon);
+                paint.record_opaque(icon, &mut opaque);
             } else if let Some(p) = self
                 .previews
                 .iter()
@@ -796,16 +796,7 @@ impl App {
                     bottom: a[1] + self.px(34),
                 };
                 paint.opaque(icon, self.visuals.panel());
-                let r =
-                    spatial_model::intersection([icon.left, icon.top, icon.right, icon.bottom], v);
-                if r[2] > r[0] && r[3] > r[1] {
-                    opaque.push(RECT {
-                        left: r[0],
-                        top: r[1],
-                        right: r[2],
-                        bottom: r[3],
-                    });
-                }
+                paint.record_opaque(icon, &mut opaque);
                 p.chrome
                     .draw_icon(dc, a[0] + self.px(8), a[1] + self.px(7), self.px(26));
             }
@@ -829,15 +820,7 @@ impl App {
                     bottom: r[3],
                 };
                 paint.opaque(border, self.visuals.panel());
-                let a = spatial_model::intersection(*r, clip);
-                if a[2] > a[0] && a[3] > a[1] {
-                    opaque.push(RECT {
-                        left: a[0],
-                        top: a[1],
-                        right: a[2],
-                        bottom: a[3],
-                    });
-                }
+                paint.record_opaque(border, &mut opaque);
                 if let Some(label) = crate::custom_groups::id(&t.key).and_then(|id| {
                     self.custom_members(id)
                         .into_iter()

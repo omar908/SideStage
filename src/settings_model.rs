@@ -21,8 +21,9 @@ pub enum Key {
     Order,
     Backend,
     Monitor,
+    Startup,
 }
-pub const KEYS: [Key; 11] = [
+pub const KEYS: [Key; 12] = [
     Key::Layout,
     Key::Side,
     Key::AutoHide,
@@ -34,6 +35,7 @@ pub const KEYS: [Key; 11] = [
     Key::Order,
     Key::Backend,
     Key::Monitor,
+    Key::Startup,
 ];
 pub const CATEGORIES: [&str; 5] = ["Sidebar", "Previews", "Appearance", "Groups", "Advanced"];
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +43,7 @@ pub struct Values {
     pub layout: Mode,
     pub panel: Options,
     pub auto_hide: bool,
+    pub startup: bool,
     pub peek: bool,
     pub sizes: preview_size::Settings,
     pub background: Option<Background>,
@@ -54,6 +57,7 @@ impl Default for Values {
             layout: Mode::Previews,
             panel: Default::default(),
             auto_hide: false,
+            startup: true,
             peek: true,
             sizes: Default::default(),
             background: None,
@@ -76,6 +80,7 @@ pub enum Change {
     Order(Order),
     Backend(Backend),
     Monitor(String),
+    Startup(bool),
 }
 impl Change {
     pub fn key(&self) -> Key {
@@ -91,6 +96,7 @@ impl Change {
             Self::Order(_) => Key::Order,
             Self::Backend(_) => Key::Backend,
             Self::Monitor(_) => Key::Monitor,
+            Self::Startup(_) => Key::Startup,
         }
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -118,6 +124,7 @@ impl Change {
             Self::Order(x) => v.order = *x,
             Self::Backend(x) => v.backend = *x,
             Self::Monitor(x) => v.monitor = x.clone(),
+            Self::Startup(x) => v.startup = *x,
         };
         Ok(())
     }
@@ -125,7 +132,7 @@ impl Change {
 impl Key {
     pub fn category(self) -> usize {
         match self {
-            Self::Layout | Self::Side | Self::AutoHide | Self::Target => 0,
+            Self::Layout | Self::Side | Self::AutoHide | Self::Target | Self::Startup => 0,
             Self::Peek | Self::HoverSize | Self::FlyoutSize => 1,
             Self::Background => 2,
             Self::Order => 3,
@@ -145,6 +152,7 @@ impl Key {
             Self::Order => "Group ordering",
             Self::Backend => "Preview backend",
             Self::Monitor => "Sidebar monitor",
+            Self::Startup => "Add all windows on startup",
         }
     }
     pub fn choices(self) -> &'static [&'static str] {
@@ -157,7 +165,7 @@ impl Key {
         }
     }
     pub fn toggle(self) -> bool {
-        matches!(self, Self::AutoHide | Self::Peek)
+        matches!(self, Self::AutoHide | Self::Peek | Self::Startup)
     }
     pub fn numeric(self) -> bool {
         matches!(self, Self::Target | Self::HoverSize | Self::FlyoutSize)
@@ -184,6 +192,7 @@ impl Key {
             Self::Order => self.choices()[usize::from(v.order == Order::RecentlyUsed)].into(),
             Self::Backend => self.choices()[usize::from(v.backend == Backend::Wgc)].into(),
             Self::Monitor => v.monitor.clone(),
+            Self::Startup => v.startup.to_string(),
         }
     }
     pub fn parse(self, text: &str) -> Result<Change, String> {
@@ -222,6 +231,7 @@ impl Key {
                 _ => return Err(error()),
             }),
             Self::Monitor => Change::Monitor(t.into()),
+            Self::Startup => Change::Startup(t.parse().map_err(|_| error())?),
             Self::Background => return Err("Use the color editor".into()),
         })
     }
@@ -239,6 +249,7 @@ impl Key {
     }
     pub fn help(self) -> &'static str {
         match self {
+            Self::Startup=>"On the next launch, collect open windows and show the desktop after parking. Does not repeat after sleep.",
             Self::Target => "0.5–32 logical pixels, or 1px for one physical pixel.",
             Self::HoverSize | Self::FlyoutSize => {
                 "50–200%. Windows scaling applies; available screen space limits size."

@@ -234,17 +234,6 @@ pub unsafe fn labelled_prompt(
 ) -> Result<Option<Answer>, String> {
     run_prompt(owner, title, initial, items, labels, validate, false)
 }
-/// Single highlighted row, without checkboxes, for explicit window replacement.
-pub unsafe fn select_window(
-    owner: HWND,
-    group: &str,
-    items: &[String],
-) -> Result<Option<usize>, String> {
-    Ok(run_prompt(owner, "Replace closed window", group, Some(items), PromptLabels {
-        field: "Group", hint: Some("Choose one staged window. It inherits the closed window's saved position and size in this group only."),
-        confirm: "Replace window", readonly: true, selected: Some(&[]), allow_empty: false,
-    }, None, true)?.and_then(|answer| answer.selected.first().copied()))
-}
 unsafe fn run_prompt(
     owner: HWND,
     title: &str,

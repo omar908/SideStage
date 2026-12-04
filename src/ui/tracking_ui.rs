@@ -68,6 +68,9 @@ impl App {
     }
     fn clear_tracking_events(&mut self) {
         unsafe {
+            self.cancel_startup_collection();
+        }
+        unsafe {
             self.cancel_foreground_retry();
         }
         self.pending_minimize.clear();

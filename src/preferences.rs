@@ -15,6 +15,7 @@ pub struct Preferences {
     pub layout: Mode,
     pub docking: Options,
     pub auto_hide: bool,
+    pub add_all_on_startup: bool,
     pub hover_peek: bool,
     pub preview_sizes: crate::preview_size::Settings,
     pub background: Option<crate::panel_background::Background>,
@@ -32,6 +33,7 @@ impl Default for Preferences {
             layout: Mode::Previews,
             docking: Options::default(),
             auto_hide: false,
+            add_all_on_startup: true,
             hover_peek: true,
             preview_sizes: Default::default(),
             background: None,
@@ -172,6 +174,7 @@ mod tests {
             },
             auto_hide: true,
             hover_peek: false,
+            add_all_on_startup: false,
             preview_sizes: crate::preview_size::Settings {
                 hover_percent: 150,
                 flyout_percent: 75,
@@ -235,6 +238,7 @@ mod tests {
         assert_eq!(partial.docking.target, Target::Narrow);
         assert_eq!(partial.layout, Mode::Previews);
         assert_eq!(partial.preview_sizes, Default::default());
+        assert!(partial.add_all_on_startup);
         partial.validate().unwrap();
         let mut invalid = Preferences {
             preview_width: 1,

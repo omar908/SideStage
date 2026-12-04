@@ -2,7 +2,7 @@
 use super::*;
 use crate::custom_groups::Entry;
 struct Choice {
-    label: String,
+    item: crate::replacement_picker::Item,
     entry: Entry,
     token: u64,
     ticket: custom_ui::SelectionTicket,
@@ -56,22 +56,28 @@ unsafe fn replace_inner(
             };
             if let Ok(entry) = app.custom_entry(p.source.handle) {
                 choices.push(Choice {
-                    label: format!("{} — {}", p.chrome.app_name, p.source.title),
+                    item: crate::replacement_picker::Item::new(
+                        format!("{} — {}", p.chrome.app_name, p.source.title),
+                        p.chrome.icon_handle(),
+                    ),
                     entry,
                     token: p.chrome.token,
                     ticket,
                 });
             }
         }
-        choices.sort_by_key(|c| c.label.to_lowercase());
+        choices.sort_by_key(|c| c.item.title.to_lowercase());
         (group.name.clone(), old, choices)
     };
     if choices.is_empty() {
         MessageBoxW(owner, wide("No eligible staged windows. Stage a window first, then try Replace again. Windows already in this group are excluded.").as_ptr(), wide("Replace closed window").as_ptr(), MB_OK | MB_ICONINFORMATION);
         return Ok(());
     }
-    let labels = choices.iter().map(|c| c.label.clone()).collect::<Vec<_>>();
-    let Some(index) = crate::dialogs::select_window(owner, &name, &labels)? else {
+    let items = choices
+        .iter()
+        .map(|c| crate::replacement_picker::Item::new(c.item.title.clone(), c.item.icon_handle()))
+        .collect::<Vec<_>>();
+    let Some(index) = crate::replacement_picker::show(owner, &name, &old.title, &items)? else {
         return Ok(());
     };
     let choice = choices.get(index).ok_or("Selection changed")?;

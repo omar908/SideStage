@@ -449,6 +449,19 @@ unsafe extern "system" fn focus_control_proc(
     key: usize,
     owner: usize,
 ) -> LRESULT {
+    if msg == WM_MOUSEWHEEL {
+        let combo = GetDlgCtrlID(child) == NARROW_CATEGORY as i32
+            || KEYS
+                .get(key)
+                .is_some_and(|k| !k.choices().is_empty() || *k == Key::Monitor);
+        if combo && SendMessageW(child, CB_GETDROPPEDSTATE, 0, 0) == 0 {
+            let pane = GetDlgItem(owner as HWND, PANE as i32);
+            if !pane.is_null() {
+                PostMessageW(pane, WM_MOUSEWHEEL, w, l);
+            }
+            return 0;
+        }
+    }
     if msg == WM_NCDESTROY {
         RemoveWindowSubclass(child, Some(focus_control_proc), key);
     }
@@ -461,6 +474,9 @@ unsafe extern "system" fn focus_control_proc(
 }
 unsafe extern "system" fn content_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let parent = GetParent(h);
+    if let Some(result) = crate::appearance::paint_solid(h, parent, msg, w) {
+        return result;
+    }
     if matches!(
         msg,
         WM_COMMAND | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT | WM_DRAWITEM
@@ -468,47 +484,37 @@ unsafe extern "system" fn content_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         return SendMessageW(parent, msg, w, l);
     }
     let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *const RefCell<State>;
-    if !ptr.is_null() {
-        if msg == WM_MOUSEWHEEL || msg == WM_VSCROLL {
-            if let Ok(mut s) = (*ptr).try_borrow_mut() {
-                if msg == WM_MOUSEWHEEL {
-                    let px = s.px(60);
-                    s.scroll(parent, -(((w >> 16) as u16) as i16 as i32) / 120 * px);
-                } else {
-                    let mut info = SCROLLINFO {
-                        cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
-                        fMask: SIF_ALL,
-                        ..Default::default()
-                    };
-                    GetScrollInfo(h, SB_VERT, &mut info);
-                    s.offset = match (w & 0xffff) as i32 {
-                        SB_LINEUP => s.offset - s.px(36),
-                        SB_LINEDOWN => s.offset + s.px(36),
-                        SB_PAGEUP => s.offset - info.nPage as i32,
-                        SB_PAGEDOWN => s.offset + info.nPage as i32,
-                        SB_THUMBTRACK | SB_THUMBPOSITION => info.nTrackPos,
-                        _ => s.offset,
-                    };
-                    s.layout(parent);
-                }
+    if !ptr.is_null() && (msg == WM_MOUSEWHEEL || msg == WM_VSCROLL) {
+        if let Ok(mut s) = (*ptr).try_borrow_mut() {
+            if msg == WM_MOUSEWHEEL {
+                let px = s.px(60);
+                s.scroll(parent, -(((w >> 16) as u16) as i16 as i32) / 120 * px);
+            } else {
+                let mut info = SCROLLINFO {
+                    cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+                    fMask: SIF_ALL,
+                    ..Default::default()
+                };
+                GetScrollInfo(h, SB_VERT, &mut info);
+                s.offset = match (w & 0xffff) as i32 {
+                    SB_LINEUP => s.offset - s.px(36),
+                    SB_LINEDOWN => s.offset + s.px(36),
+                    SB_PAGEUP => s.offset - info.nPage as i32,
+                    SB_PAGEDOWN => s.offset + info.nPage as i32,
+                    SB_THUMBTRACK | SB_THUMBPOSITION => info.nTrackPos,
+                    _ => s.offset,
+                };
+                s.layout(parent);
             }
-            return 0;
         }
-        if msg == WM_PAINT {
-            let mut ps = std::mem::zeroed();
-            let dc = BeginPaint(h, &mut ps);
-            let mut r = RECT::default();
-            GetClientRect(h, &mut r);
-            if let Ok(s) = (*ptr).try_borrow() {
-                FillRect(dc, &r, s.visuals.panel());
-            }
-            EndPaint(h, &ps);
-            return 0;
-        }
+        return 0;
     }
     DefWindowProcW(h, msg, w, l)
 }
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(result) = crate::appearance::paint_solid(h, h, msg, w) {
+        return result;
+    }
     if let Some(result) = crate::appearance::handle(h, msg, w, l) {
         return result;
     }
@@ -595,14 +601,6 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             s.layout(h);
             return 0;
         }
-        WM_PAINT => {
-            let paint = s.visuals.begin();
-            let mut r = RECT::default();
-            GetClientRect(h, &mut r);
-            paint.opaque(r, s.visuals.panel());
-            paint.finish(&[r]);
-            return 0;
-        }
         WM_CTLCOLORSTATIC => {
             SetBkMode(w as HDC, TRANSPARENT as i32);
             SetTextColor(w as HDC, s.visuals.text());
@@ -629,6 +627,94 @@ mod tests {
             (INPUT + key as usize) | ((EN_KILLFOCUS as usize) << 16),
             GetDlgItem(pane, (INPUT + key as usize) as i32) as isize,
         );
+    }
+    #[test]
+    fn paint_erases_content_even_when_settings_state_is_busy() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            let pane = window.state.borrow().pane;
+            let dc = CreateCompatibleDC(null_mut());
+            let bitmap = CreateBitmap(8, 8, 1, 32, null());
+            assert!(!bitmap.is_null());
+            let old = SelectObject(dc, bitmap);
+            let mut brush = LOGBRUSH::default();
+            GetObjectW(
+                crate::appearance::background_brush(window.handle),
+                std::mem::size_of::<LOGBRUSH>() as i32,
+                &mut brush as *mut _ as _,
+            );
+            let _busy = window.state.borrow_mut();
+            SetPixel(dc, 0, 0, 0xff00ff);
+            assert_eq!(SendMessageW(pane, WM_ERASEBKGND, dc as usize, 0), 1);
+            assert_eq!(GetPixel(dc, 0, 0), brush.lbColor);
+            SetPixel(dc, 0, 0, 0xff00ff);
+            assert_eq!(
+                SendMessageW(window.handle, WM_ERASEBKGND, dc as usize, 0),
+                1
+            );
+            assert_eq!(GetPixel(dc, 0, 0), brush.lbColor);
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+        }
+    }
+    #[test]
+    fn wheel_over_closed_choices_scrolls_content_without_changing_preferences() {
+        unsafe {
+            let w = Window::new(null_mut()).unwrap();
+            w.update(
+                Values {
+                    monitor: "DISPLAY1".into(),
+                    ..Default::default()
+                },
+                vec!["DISPLAY1".into(), "DISPLAY2".into()],
+                None,
+            );
+            MoveWindow(w.handle, 0, 0, 460, 320, 0);
+            let pane = w.state.borrow().pane;
+            let wheel = (-120i16 as u16 as usize) << 16;
+            for key in [
+                Key::Layout,
+                Key::Side,
+                Key::Order,
+                Key::Backend,
+                Key::Monitor,
+            ] {
+                {
+                    let mut s = w.state.borrow_mut();
+                    s.category = key.category();
+                    s.offset = 0;
+                    s.sync_controls(w.handle);
+                    s.layout(w.handle);
+                }
+                let input = GetDlgItem(pane, (INPUT + key as usize) as i32);
+                let selected = SendMessageW(input, CB_GETCURSEL, 0, 0);
+                SendMessageW(input, WM_MOUSEWHEEL, wheel, 0);
+                let mut msg = std::mem::zeroed();
+                while PeekMessageW(&mut msg, pane, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_REMOVE) != 0 {
+                    DispatchMessageW(&msg);
+                }
+                assert_eq!(SendMessageW(input, CB_GETCURSEL, 0, 0), selected);
+                assert!(w.take().is_empty());
+            }
+            {
+                let mut s = w.state.borrow_mut();
+                s.category = 0;
+                s.offset = 0;
+                s.sync_controls(w.handle);
+                s.layout(w.handle);
+            }
+            let category = GetDlgItem(w.handle, NARROW_CATEGORY as i32);
+            SendMessageW(category, WM_MOUSEWHEEL, wheel, 0);
+            let mut msg = std::mem::zeroed();
+            while PeekMessageW(&mut msg, pane, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_REMOVE) != 0 {
+                DispatchMessageW(&msg);
+            }
+            assert_eq!(SendMessageW(category, CB_GETCURSEL, 0, 0), 0);
+            assert_eq!(w.state.borrow().category, 0);
+            assert!(w.state.borrow().offset > 0);
+            assert!(w.take().is_empty());
+        }
     }
     #[test]
     fn theme_refresh_keeps_auto_hide_as_an_operable_checkbox() {

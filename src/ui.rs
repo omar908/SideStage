@@ -18,6 +18,7 @@ mod preferences_ui;
 mod preview_size_ui;
 mod replacement_ui;
 mod settings_ui;
+mod startup_ui;
 mod tracking_ui;
 use crate::controls::*;
 use crate::{
@@ -88,6 +89,9 @@ struct App {
     preferred_monitor: Option<String>,
     overview_list_visible: bool,
     hover_peek: bool,
+    add_all_on_startup: bool,
+    startup_flow: crate::startup::Flow,
+    startup_targets: Vec<(u64, custom_ui::SelectionTicket)>,
     preview_sizes: crate::preview_size::Settings,
     background: Option<crate::panel_background::Background>,
     background_swatches: Vec<crate::panel_background::Background>,
@@ -1998,6 +2002,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | WM_DISPLAYCHANGE
             | WM_POWERBROADCAST
             | tracking_ui::MESSAGE
+            | startup_ui::MESSAGE
             | crate::settings_window::MESSAGE
             | WM_COMMAND
             | WM_TIMER
@@ -2037,6 +2042,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         if let Ok(mut app) = (*ptr).try_borrow_mut() {
             app.retry_foreground();
         }
+        return 0;
+    }
+    if startup_ui::handle(ptr, h, msg, w) {
         return 0;
     }
     if settings_ui::handle(ptr, h, msg, w) {
@@ -2596,6 +2604,9 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         preferred_monitor: prefs.monitor.clone(),
         overview_list_visible: prefs.list_visible,
         hover_peek: prefs.hover_peek,
+        add_all_on_startup: prefs.add_all_on_startup,
+        startup_flow: Default::default(),
+        startup_targets: Vec::new(),
         preview_sizes: prefs.preview_sizes,
         background: prefs.background,
         background_swatches: prefs.background_swatches,
@@ -2749,6 +2760,9 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         }
         app.borrow_mut().layout();
         ShowWindow(h, SW_SHOW);
+        if !benchmark {
+            PostMessageW(h, startup_ui::MESSAGE, 0, 0);
+        }
         let mut msg = std::mem::zeroed();
         loop {
             let result = GetMessageW(&mut msg, null_mut(), 0, 0);
@@ -2803,21 +2817,21 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
     Ok(())
 }
 
-unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) {
+unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) -> bool {
     {
         let Ok(mut app) = (*ptr).try_borrow_mut() else {
-            return;
+            return false;
         };
         let managed = app.previews.len();
         let queued = app.pending_minimize.len();
         let enabled = app.tracking.enabled() && app.hotkey && app.session.healthy();
         if !app.desktop_gate.eligible(managed, queued, enabled) {
-            return;
+            return false;
         }
         let open = crate::desktop::has_open_windows();
         if !app.desktop_gate.begin(managed, queued, enabled, open) {
             app.update_desktop_button();
-            return;
+            return false;
         }
         EnableWindow(app.control(SHOW_DESKTOP), 0);
         if let Some(b) = &app.desktop_button {
@@ -2826,6 +2840,7 @@ unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) {
     }
     // COM can pump messages. Keep App unborrowed so minimize events are not discarded.
     let result = crate::desktop::invoke();
+    let succeeded = result.is_ok();
     if let Ok(mut app) = (*ptr).try_borrow_mut() {
         app.desktop_gate.complete(result.is_ok());
         app.notice = match result {
@@ -2835,6 +2850,7 @@ unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) {
         app.layout();
     }
     PostMessageW(h, WM_NULL, 0, 0);
+    succeeded
 }
 
 unsafe fn panel_hidden(h: HWND) -> bool {

@@ -29,6 +29,7 @@ impl App {
             layout: self.sidebar_mode,
             docking: self.panel,
             auto_hide: self.auto_hide.enabled,
+            add_all_on_startup: self.add_all_on_startup,
             hover_peek: self.hover_peek,
             preview_sizes: self.preview_sizes,
             background: self.background,
