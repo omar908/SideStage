@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 mod adaptive_layout;
 #[cfg(windows)]
 mod appearance;
@@ -40,6 +42,8 @@ mod group_drag;
 #[cfg(windows)]
 mod group_icon;
 mod groups;
+#[cfg(windows)]
+mod launch;
 mod model;
 mod panel_background;
 mod panel_geometry;
@@ -90,9 +94,13 @@ mod window_exclusions;
 
 fn main() {
     #[cfg(windows)]
-    if let Err(error) = run() {
-        eprintln!("Stage Manager prototype: {error}");
-        std::process::exit(1);
+    {
+        let mode = launch::Mode::from_argument(std::env::args().nth(1).as_deref());
+        launch::attach_console(mode);
+        if let Err(error) = run() {
+            launch::report_error(mode, &error);
+            std::process::exit(1);
+        }
     }
     #[cfg(not(windows))]
     eprintln!("This prototype requires Windows 10/11.");
@@ -110,7 +118,7 @@ fn run() -> Result<(), String> {
         }
         Some("--test-worker") => smoke::worker(&args[2..]),
         Some("--help") => {
-            println!("stage-manager-prototype [--recover | --smoke-test | --idle-benchmark | --live-benchmark | --demo]\nRun without arguments for the preview lab. No startup registration or network access.");
+            println!("stage-manager-prototype [--recover | --smoke-test | --idle-benchmark | --live-benchmark | --demo]\nRun without arguments for the sidebar. No startup registration or network access.");
             Ok(())
         }
         None | Some("--recover") | Some("--idle-benchmark") | Some("--live-benchmark") => {
