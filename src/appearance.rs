@@ -1492,6 +1492,35 @@ unsafe fn draw_active_marker(dc: HDC, rect: RECT, accent: HBRUSH) {
     FrameRect(dc, &rect, GetStockObject(BLACK_BRUSH) as HBRUSH);
 }
 
+/// Opaque views must erase even during a reentrant layout: never validate a paint region without drawing.
+pub unsafe fn background_brush(owner: HWND) -> HBRUSH {
+    let ptr = GetPropW(owner, PROPERTY) as *const RefCell<Surface>;
+    if !ptr.is_null() {
+        if let Ok(s) = (*ptr).try_borrow() {
+            return s.panel;
+        }
+    }
+    GetSysColorBrush(COLOR_WINDOW)
+}
+pub unsafe fn paint_solid(h: HWND, palette_owner: HWND, msg: u32, w: WPARAM) -> Option<LRESULT> {
+    if !matches!(msg, WM_PAINT | WM_ERASEBKGND) {
+        return None;
+    }
+    let mut r = RECT::default();
+    GetClientRect(h, &mut r);
+    if msg == WM_ERASEBKGND {
+        if w != 0 {
+            FillRect(w as HDC, &r, background_brush(palette_owner));
+        }
+        return Some(1);
+    }
+    let mut ps = std::mem::zeroed();
+    let dc = BeginPaint(h, &mut ps);
+    FillRect(dc, &r, background_brush(palette_owner));
+    EndPaint(h, &ps);
+    Some(0)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

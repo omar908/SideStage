@@ -57,6 +57,8 @@ mod preview_size;
 #[cfg(windows)]
 mod recovery;
 #[cfg(windows)]
+mod replacement_picker;
+#[cfg(windows)]
 mod screen_sampler;
 #[cfg(windows)]
 mod sections;
@@ -72,6 +74,7 @@ mod smoke;
 mod spatial;
 mod spatial_model;
 mod spread_model;
+mod startup;
 #[cfg(windows)]
 mod system_clock;
 #[cfg(windows)]

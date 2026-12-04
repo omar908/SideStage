@@ -8,6 +8,7 @@ impl App {
             layout: self.sidebar_mode,
             panel: self.panel,
             auto_hide: self.auto_hide.enabled,
+            startup: self.add_all_on_startup,
             peek: self.hover_peek,
             sizes: self.preview_sizes,
             background: self.background,
@@ -85,6 +86,7 @@ impl App {
                 self.set_auto_hide(enabled);
                 self.place_dock()?;
             }
+            Change::Startup(enabled) => self.add_all_on_startup = enabled,
             Change::Peek(enabled) => {
                 self.hover_peek = enabled;
                 self.cancel_peek();
