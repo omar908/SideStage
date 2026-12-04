@@ -1,4 +1,11 @@
-# Native preview experiment — proposed
+# Native preview experiment — historical plan and development log
+
+This document preserves the original experiment and chronological implementation
+notes. Earlier exclusions, test counts, proposed interactions, and pending checks
+describe their stage of development; they are not a current feature checklist.
+See [Release readiness](RELEASE-READINESS.md) for current scope and remaining work.
+The sidebar now supports startup collection, app/custom groups, Settings, and a
+topmost appbar, superseding the original experimental restrictions below.
 
 ## Decision to make
 

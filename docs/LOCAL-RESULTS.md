@@ -1,5 +1,10 @@
 # Local prototype results — 2026-11-20
 
+Historical measurements of an early build, not the resource footprint or test
+count of the current application. See [Release readiness](RELEASE-READINESS.md)
+for current validation work and [Liveness report](LIVENESS-REPORT.md) for later
+manual DWM/WGC, browser, and terminal findings.
+
 Environment: local interactive Windows desktop; Rust 1.96.0; windows-sys 0.61.2;
 optimized MSVC release build. This is an exploratory sample on a working machine,
 not a controlled power or battery benchmark. The initially measured release executable was

@@ -157,6 +157,7 @@ is required for this prototype. This observation is not a guarantee for every
 source or lifecycle state. Do not infer a frozen source solely from unchanged
 pixels, or automatically restore/focus a source just to refresh it.
 
-Discuss the sidebar interaction before implementation. Mixed-monitor/DPI parking,
-restoration, topology changes, whole-system resource use, and thumbnail/control
-composition remain validation work. A final UI toolkit is not selected.
+The sidebar flow has since been implemented using Win32/GDI and DWM. Later manual
+tests covered parking, grouping, sleep/wake, and high-scaling cases, but a controlled
+mixed-monitor and whole-system resource matrix remains incomplete. See
+[Release readiness](RELEASE-READINESS.md) for the current checklist.

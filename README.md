@@ -1,8 +1,11 @@
 # Stage Manager: native Rust prototype
 
-A Windows 10/11 experiment for live window previews, low idle overhead, and
-recoverable window placement. This is a preview lab, not a finished automatic
-Stage Manager. The final UI toolkit has deliberately not been selected.
+A native Rust window manager for Windows 10/11, with app tiles, custom groups,
+live previews where source applications support them, and recoverable off-screen
+window parking. It uses Win32, GDI, and DWM directly without a WebView.
+
+This remains a pre-release prototype. See the [current status and release checklist](docs/RELEASE-READINESS.md)
+for implemented behavior, known limitations, and outstanding validation.
 
 ## Run
 
@@ -14,9 +17,22 @@ cargo build --release --locked
 .\target\release\stage-manager-prototype.exe
 ```
 
+Normal executable launches open the sidebar without a console window. Startup
+errors appear in a dialog. Explicit diagnostic commands attach to the launching
+terminal when one exists; they never create a new console. In PowerShell, use a
+pipeline when you need to wait for a GUI-subsystem command and capture output:
+
+```powershell
+.\target\release\stage-manager-prototype.exe --help | Out-Host
+.\target\release\stage-manager-prototype.exe --smoke-test | Out-Host
+```
+
+The recovery guard and test workers stay noninteractive. Do not run recovery or
+smoke tests alongside a running sidebar.
+
 ## Native appearance
 
-This branch prototypes a clear, unblurred sidebar/flyout background with small GPU-composited blurred backings behind sidebar titles/actions and a subtle full-surface blur on the flyout. Source previews, text, selected rows, and small icon badges remain opaque. It replaces the full-window Acrylic preset so the app does not intentionally change its background on focus loss. Clear-background behavior, inactive consistency, and DWM previews have passed manual acceptance. The follow-up blur-peer fix for native text/list clipping awaits visual confirmation.
+The sidebar uses a clear, unblurred background with small GPU-composited blurred backings behind sidebar titles/actions and a subtle full-surface blur on the flyout. Source previews, text, selected rows, and small icon badges remain opaque. It replaces the full-window Acrylic preset so the app does not intentionally change its background on focus loss. Clear-background behavior, inactive consistency, and DWM previews have passed manual acceptance. The flyout blur behind names and footer has also passed manual testing.
 
 The flyout uses a disabled, non-activating blur peer immediately behind its clear foreground window so native child controls cannot cut holes in the blur. The peer follows and hides with the flyout, shares its sidebar owner, and never owns input or source previews.
 
@@ -32,8 +48,11 @@ See [sidebar layout modes](tests/liveness/SIDEBAR-LAYOUT-MODES.md) for the new l
 
 Spread windows now provides a scrollable, titled grid and a large selected-window preview. Hover/keyboard selection is passive; clicking a card or the detail preview keeps Open only. The same detail renderer is reused by passive sidebar hover peek. See [Spread browsing and manual checks](tests/liveness/SPREAD-BROWSING.md).
 
-The sidebar starts empty, docked to the left edge above normal windows. It
-reserves work area so maximized apps fit beside it. **Minimize a window** to
+By default, the sidebar docks left and collects eligible open windows on startup,
+then shows the desktop once parking completes. Turn off **Settings → Sidebar →
+Add all windows on startup** to begin without collecting them. Existing preferences
+determine docking side and layout. The sidebar reserves work area so maximized
+apps fit beside it. **Minimize a window** to
 enroll and park it off-screen. Each application gets one compact tile containing
 its icon, window count, and a fitted miniature of its windows. Tiles group
 **managed windows only**, by executable identity; other app windows stay untouched
@@ -244,7 +263,7 @@ per second. CPU is expressed as a percentage of **one logical core**, not Task
 Manager's whole-machine percentage. The first reading includes startup work.
 With DWM selected, the normal message loop blocks between events; there is no continuous repaint
 loop, automatic window enumeration, or per-frame capture. The 1 Hz heartbeat and
-telemetry remain active. Window enumeration is explicitly refreshed.
+telemetry remain active. Window discovery also responds to focus/minimize events and explicit collection requests.
 
 ```powershell
 .\target\release\stage-manager-prototype.exe --idle-benchmark
@@ -267,7 +286,7 @@ These figures exclude Windows DWM and the source apps. Live previews can increas
 their GPU/power use even when our process CPU stays low. Compare Task Manager's
 CPU/GPU/power readings before and after adding one and four changing sources.
 Also compare the demo sources running without the panel, to separate their cost.
-See [the experiment plan](docs/PROTOTYPE-PLAN.md) for the test matrix and decision.
+See the [release checklist](docs/RELEASE-READINESS.md) for current validation work; the [original experiment plan](docs/PROTOTYPE-PLAN.md) preserves earlier decisions.
 
 ## Real-application liveness observations
 
@@ -295,7 +314,7 @@ desktop. Fixture journals stay in a printed temporary directory for inspection.
 
 CI checks formatting, lints, unit tests, and release compilation and uploads an
 unsigned prototype executable. Interactive DWM smoke tests are manual/local.
-No release publishing, autostart, or installer has been added.
+No release publishing, launch-at-sign-in registration, or installer has been added. Startup window collection is separate from launching at sign-in.
 
 ## Modules
 
