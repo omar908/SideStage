@@ -449,6 +449,19 @@ unsafe extern "system" fn focus_control_proc(
     key: usize,
     owner: usize,
 ) -> LRESULT {
+    if msg == WM_MOUSEWHEEL {
+        let combo = GetDlgCtrlID(child) == NARROW_CATEGORY as i32
+            || KEYS
+                .get(key)
+                .is_some_and(|k| !k.choices().is_empty() || *k == Key::Monitor);
+        if combo && SendMessageW(child, CB_GETDROPPEDSTATE, 0, 0) == 0 {
+            let pane = GetDlgItem(owner as HWND, PANE as i32);
+            if !pane.is_null() {
+                PostMessageW(pane, WM_MOUSEWHEEL, w, l);
+            }
+            return 0;
+        }
+    }
     if msg == WM_NCDESTROY {
         RemoveWindowSubclass(child, Some(focus_control_proc), key);
     }
@@ -643,6 +656,64 @@ mod tests {
             SelectObject(dc, old);
             DeleteObject(bitmap);
             DeleteDC(dc);
+        }
+    }
+    #[test]
+    fn wheel_over_closed_choices_scrolls_content_without_changing_preferences() {
+        unsafe {
+            let w = Window::new(null_mut()).unwrap();
+            w.update(
+                Values {
+                    monitor: "DISPLAY1".into(),
+                    ..Default::default()
+                },
+                vec!["DISPLAY1".into(), "DISPLAY2".into()],
+                None,
+            );
+            MoveWindow(w.handle, 0, 0, 460, 320, 0);
+            let pane = w.state.borrow().pane;
+            let wheel = (-120i16 as u16 as usize) << 16;
+            for key in [
+                Key::Layout,
+                Key::Side,
+                Key::Order,
+                Key::Backend,
+                Key::Monitor,
+            ] {
+                {
+                    let mut s = w.state.borrow_mut();
+                    s.category = key.category();
+                    s.offset = 0;
+                    s.sync_controls(w.handle);
+                    s.layout(w.handle);
+                }
+                let input = GetDlgItem(pane, (INPUT + key as usize) as i32);
+                let selected = SendMessageW(input, CB_GETCURSEL, 0, 0);
+                SendMessageW(input, WM_MOUSEWHEEL, wheel, 0);
+                let mut msg = std::mem::zeroed();
+                while PeekMessageW(&mut msg, pane, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_REMOVE) != 0 {
+                    DispatchMessageW(&msg);
+                }
+                assert_eq!(SendMessageW(input, CB_GETCURSEL, 0, 0), selected);
+                assert!(w.take().is_empty());
+            }
+            {
+                let mut s = w.state.borrow_mut();
+                s.category = 0;
+                s.offset = 0;
+                s.sync_controls(w.handle);
+                s.layout(w.handle);
+            }
+            let category = GetDlgItem(w.handle, NARROW_CATEGORY as i32);
+            SendMessageW(category, WM_MOUSEWHEEL, wheel, 0);
+            let mut msg = std::mem::zeroed();
+            while PeekMessageW(&mut msg, pane, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_REMOVE) != 0 {
+                DispatchMessageW(&msg);
+            }
+            assert_eq!(SendMessageW(category, CB_GETCURSEL, 0, 0), 0);
+            assert_eq!(w.state.borrow().category, 0);
+            assert!(w.state.borrow().offset > 0);
+            assert!(w.take().is_empty());
         }
     }
     #[test]

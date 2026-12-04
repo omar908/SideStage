@@ -399,3 +399,5 @@ Settings → Sidebar → Add all windows on startup defaults to On, including wh
 Replace closed window now has a dedicated resizable native picker with the original title and group context, copied app icons, and full candidate-title hover hints. Single click selects; double-clicking a candidate, Enter, and Replace share one explicit confirmation path. Double-clicking blank space does not confirm an earlier selection. Cancel/X leaves membership unchanged. Existing identity/lifetime revalidation and the closed slot’s saved placement remain in force.
 
 Opaque Settings painting no longer depends on borrowing Settings state. Both background erase and paint always draw, including reentrant layout/scroll callbacks. This addresses a skipped-paint cause of the reported artifacts; manual visual validation remains required. See [startup/picker/scroll checks](tests/liveness/STARTUP-PICKER-SCROLL.md).
+
+Closed Settings dropdowns route mouse-wheel input to page scrolling without changing selections, including the narrow category selector. This applies even to a previously focused closed dropdown. Deliberately opened dropdowns and keyboard selection retain native behavior.

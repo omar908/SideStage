@@ -16,6 +16,12 @@ impl State {
             "",
             WS_TABSTOP | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
         )?;
+        SetWindowSubclass(
+            GetDlgItem(h, NARROW_CATEGORY as i32),
+            Some(focus_control_proc),
+            usize::MAX,
+            h as usize,
+        );
         for category in CATEGORIES {
             SendMessageW(
                 GetDlgItem(h, CATEGORY as i32),

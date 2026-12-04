@@ -28,3 +28,9 @@ Manual status: user tested startup collection, replacement picker, and Settings 
 Startup tests cover opt-out/default persistence, safety gates, one-shot behavior, delayed completion, timeout, cancellation and no repeated desktop action. Picker tests cover explicit double-click/button/Enter confirmation, blank-space rejection, focus-notification rejection and original/Unicode candidate titles. Existing replacement membership/lifetime/layout tests continue to run.
 
 Run cargo fmt --all --check, cargo clippy --locked --all-targets --all-features -- -D warnings, and cargo test --locked --all-features.
+
+## Wheel-over-dropdown regression
+
+- Scroll through Settings while the pointer crosses closed dropdowns, including Layout, Docking side, Group ordering, Backend, Monitor and the narrow category selector. The page scrolls; selections and preferences must stay unchanged, even if the closed dropdown was previously focused.
+- Open a dropdown deliberately: normal list scrolling/selection still works. Arrow-key selection remains available.
+- The native regression sends real wheel messages to each closed choice and verifies unchanged selection, no queued preference actions, and content scrolling.
