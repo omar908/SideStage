@@ -34,3 +34,11 @@ Run cargo fmt --all --check, cargo clippy --locked --all-targets --all-features 
 - Scroll through Settings while the pointer crosses closed dropdowns, including Layout, Docking side, Group ordering, Backend, Monitor and the narrow category selector. The page scrolls; selections and preferences must stay unchanged, even if the closed dropdown was previously focused.
 - Open a dropdown deliberately: normal list scrolling/selection still works. Arrow-key selection remains available.
 - The native regression sends real wheel messages to each closed choice and verifies unchanged selection, no queued preference actions, and content scrolling.
+
+## Sidebar toolbar boundary
+
+- The dropdown wheel guard was manually tested and reported working.
+- In narrow preview mode, scroll both app and custom-group tiles until their header icons pass behind Menu and the fixed toolbar. No black fragments should appear above the content boundary. Repeat while scrolling back and at 225% scaling; also check the bottom viewport edge and the icon rail.
+- Native buffered-paint tests verify visible icon alpha after the drawing clip is restored, including partial/full toolbar occlusion and bottom clipping at 100%, 150%, and 225% scales.
+- Follow-up: check the thin strips above and below Menu and + All against light and dark desktop backgrounds. Buffered background fills now write premultiplied color and alpha together across child-window clipping holes; a native regression covers excluded toolbar rectangles and nonzero buffer origins. Visual confirmation pending.
+- Manual follow-up passed: the updated build no longer shows black strips around Menu and + All.
