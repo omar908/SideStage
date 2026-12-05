@@ -1,2 +1,6 @@
 /target/
 *.log
+
+# Update signing private keys must never enter source control.
+*.private.key
+update-private.key

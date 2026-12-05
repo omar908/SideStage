@@ -21,6 +21,7 @@ mod replacement_ui;
 mod settings_ui;
 mod startup_ui;
 mod tracking_ui;
+mod update_ui;
 use crate::controls::*;
 use crate::{
     platform::{self, wide, Candidate, Handle, Monitor},
@@ -91,6 +92,9 @@ struct App {
     overview_list_visible: bool,
     hover_peek: bool,
     add_all_on_startup: bool,
+    automatic_updates: bool,
+    updates: crate::updater::Controller,
+    update_window: Option<crate::update_window::Window>,
     startup_flow: crate::startup::Flow,
     startup_targets: Vec<(u64, custom_ui::SelectionTicket)>,
     preview_sizes: crate::preview_size::Settings,
@@ -1556,6 +1560,10 @@ impl App {
         self.activate_stage(&keep, None, active_group)
     }
     unsafe fn tick(&mut self) {
+        self.tick_updates();
+        if IsWindow(self.window) == 0 {
+            return;
+        }
         self.sync_settings();
         self.ignore_minimize
             .retain(|_, t| t.elapsed().as_secs_f64() < 1.5);
@@ -2049,6 +2057,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         return 0;
     }
     if startup_ui::handle(ptr, h, msg, w) {
+        return 0;
+    }
+    if update_ui::handle(ptr, h, msg, w) {
         return 0;
     }
     if settings_ui::handle(ptr, h, msg, w) {
@@ -2611,6 +2622,9 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         overview_list_visible: prefs.list_visible,
         hover_peek: prefs.hover_peek,
         add_all_on_startup: prefs.add_all_on_startup,
+        automatic_updates: prefs.automatic_updates,
+        updates: Default::default(),
+        update_window: None,
         startup_flow: Default::default(),
         startup_targets: Vec::new(),
         preview_sizes: prefs.preview_sizes,
@@ -2795,10 +2809,19 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 .as_ref()
                 .map(|w| w.handle)
                 .unwrap_or(null_mut());
+            let update = app
+                .borrow()
+                .update_window
+                .as_ref()
+                .map(|w| w.handle)
+                .unwrap_or(null_mut());
             crate::spatial::dismiss_outside(overview, &msg);
-            if (settings.is_null()
-                || IsWindowVisible(settings) == 0
-                || IsDialogMessageW(settings, &msg) == 0)
+            if (update.is_null()
+                || IsWindowVisible(update) == 0
+                || IsDialogMessageW(update, &msg) == 0)
+                && (settings.is_null()
+                    || IsWindowVisible(settings) == 0
+                    || IsDialogMessageW(settings, &msg) == 0)
                 && (overview.is_null()
                     || IsWindowVisible(overview) == 0
                     || IsDialogMessageW(overview, &msg) == 0)
@@ -2813,6 +2836,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         }
         app.borrow_mut().previews.clear();
         app.borrow_mut().settings_window.take();
+        app.borrow_mut().update_window.take();
         app.borrow_mut().diagnostics.take();
         app.borrow_mut().overview.take();
         if !app.borrow().font.is_null() {

@@ -9,6 +9,7 @@ impl App {
             panel: self.panel,
             auto_hide: self.auto_hide.enabled,
             startup: self.add_all_on_startup,
+            updates: self.automatic_updates,
             peek: self.hover_peek,
             sizes: self.preview_sizes,
             background: self.background,
@@ -87,6 +88,7 @@ impl App {
                 self.place_dock()?;
             }
             Change::Startup(enabled) => self.add_all_on_startup = enabled,
+            Change::Updates(enabled) => self.automatic_updates = enabled,
             Change::Peek(enabled) => {
                 self.hover_peek = enabled;
                 self.cancel_peek();

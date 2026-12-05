@@ -668,6 +668,11 @@ impl App {
         } else {
             title
         };
+        let title = if self.updates.offer.is_some() {
+            format!("Update available · {title}")
+        } else {
+            title
+        };
         if crate::sidebar_layout::add_all_layout(
             self.sidebar_mode,
             (client.right as f64 / self.scale).round() as i32,

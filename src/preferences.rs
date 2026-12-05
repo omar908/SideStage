@@ -16,6 +16,7 @@ pub struct Preferences {
     pub docking: Options,
     pub auto_hide: bool,
     pub add_all_on_startup: bool,
+    pub automatic_updates: bool,
     pub hover_peek: bool,
     pub preview_sizes: crate::preview_size::Settings,
     pub background: Option<crate::panel_background::Background>,
@@ -34,6 +35,7 @@ impl Default for Preferences {
             docking: Options::default(),
             auto_hide: false,
             add_all_on_startup: true,
+            automatic_updates: true,
             hover_peek: true,
             preview_sizes: Default::default(),
             background: None,
@@ -292,5 +294,16 @@ mod tests {
         assert!(warning.is_some());
         assert_eq!(fs::read(&path).unwrap(), b"invalid JSON");
         fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod update_defaults {
+    #[test]
+    fn legacy_preferences_keep_auto_update_default_on() {
+        let p: super::Preferences = serde_json::from_str("{}").unwrap();
+        assert!(p.automatic_updates);
+        let p: super::Preferences = serde_json::from_str(r#"{"automatic_updates":false}"#).unwrap();
+        assert!(!p.automatic_updates);
     }
 }

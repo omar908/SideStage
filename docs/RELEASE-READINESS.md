@@ -32,10 +32,12 @@ feature-specific evidence and procedures live in ../tests/liveness/.
 - Display topology changes restore windows and pause enrollment rather than silently
   rearranging them across a new configuration.
 - Reopened apps are new windows: closed custom-group slots require explicit replacement.
-- No installer, release publishing, launch-at-sign-in, or automatic updater yet.
-  Startup collection does not register the application to run at sign-in.
-- The executable remains unsigned. Product name, app icon, and release metadata
-  still need a release decision.
+- GitHub release packaging and authenticated in-app updates are implemented; the
+  first published feed and two-version install/restart test remain pending.
+- Windows publisher signing is intentionally not included. Update signatures do
+  not remove Windows publisher/SmartScreen warnings.
+- Product/version metadata is embedded; a custom application icon remains future work.
+- Launch-at-sign-in is not implemented. Startup collection does not register it.
 
 ## Before a first public release
 
@@ -52,16 +54,18 @@ feature-specific evidence and procedures live in ../tests/liveness/.
 - [ ] Review lifecycle, painting, and shared-action ownership for concrete defects;
       retain token checks and recovery safeguards.
 - [ ] Choose release name/version/icon, distribution format, and signing approach.
-- [ ] Add tagged release publishing and installation/removal/recovery instructions.
+- [x] Add tagged release publishing and installation/removal/recovery instructions.
+- [ ] Publish the first signed update feed and manually test a newer version end to end.
 
 ## Validation boundaries
 
 CI currently runs formatting, strict all-target/all-feature Clippy, unit/native
-regressions, and release compilation, then uploads an unsigned executable.
+regressions, and release compilation, then validates installer/portable packaging and uploads unsigned Windows binaries.
+Release tags also sign and verify update metadata.
 Manual tests remain essential for live content, desktop composition, recovery,
 and real display hardware. Do not equate passing unit tests with full release readiness.
 
 ## Optional after release
 
-Launch-at-sign-in, update delivery, top docking, and alternative preview policies
+Launch-at-sign-in, Windows publisher signing, top docking, and alternative preview policies
 are future choices, not required additions to the current core feature set.

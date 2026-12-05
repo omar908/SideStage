@@ -39,6 +39,7 @@ const STATUS: usize = 500;
 const RETRY: usize = 600;
 const DIAGNOSTICS: usize = 700;
 const REPAIR: usize = 701;
+const UPDATES: usize = 702;
 pub enum Request {
     Change(Change),
     Command(usize),
@@ -353,9 +354,11 @@ impl State {
             }
             return;
         }
-        if (id == DIAGNOSTICS || id == REPAIR) && n == BN_CLICKED {
+        if (id == DIAGNOSTICS || id == REPAIR || id == UPDATES) && n == BN_CLICKED {
             self.commands.push(Request::Command(if id == DIAGNOSTICS {
                 crate::controls::DIAGNOSTICS
+            } else if id == UPDATES {
+                crate::controls::UPDATES
             } else {
                 crate::controls::REPAIR_DOCK
             }));
@@ -904,9 +907,17 @@ mod tests {
             s.offset = 0;
             s.layout(w.handle);
             s.ensure_advanced(w.handle, 1);
-            let y = s.px(2 * 140 + 40) - s.offset;
-            GetClientRect(s.pane, &mut client);
-            assert!(y >= 0 && y + s.px(32) <= client.bottom);
+            for (index, id) in [DIAGNOSTICS, REPAIR, UPDATES].iter().enumerate() {
+                s.ensure_advanced(w.handle, index);
+                let mut row = RECT::default();
+                GetWindowRect(GetDlgItem(s.pane, *id as i32), &mut row);
+                MapWindowPoints(null_mut(), s.pane, &mut row as *mut RECT as *mut POINT, 2);
+                GetClientRect(s.pane, &mut client);
+                assert!(
+                    row.top >= 0 && row.bottom <= client.bottom,
+                    "Advanced action {id} is clipped"
+                );
+            }
         }
     }
     #[test]

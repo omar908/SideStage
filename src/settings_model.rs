@@ -22,8 +22,9 @@ pub enum Key {
     Backend,
     Monitor,
     Startup,
+    Updates,
 }
-pub const KEYS: [Key; 12] = [
+pub const KEYS: [Key; 13] = [
     Key::Layout,
     Key::Side,
     Key::AutoHide,
@@ -36,6 +37,7 @@ pub const KEYS: [Key; 12] = [
     Key::Backend,
     Key::Monitor,
     Key::Startup,
+    Key::Updates,
 ];
 pub const CATEGORIES: [&str; 5] = ["Sidebar", "Previews", "Appearance", "Groups", "Advanced"];
 #[derive(Clone, Debug, PartialEq)]
@@ -44,6 +46,7 @@ pub struct Values {
     pub panel: Options,
     pub auto_hide: bool,
     pub startup: bool,
+    pub updates: bool,
     pub peek: bool,
     pub sizes: preview_size::Settings,
     pub background: Option<Background>,
@@ -58,6 +61,7 @@ impl Default for Values {
             panel: Default::default(),
             auto_hide: false,
             startup: true,
+            updates: true,
             peek: true,
             sizes: Default::default(),
             background: None,
@@ -81,6 +85,7 @@ pub enum Change {
     Backend(Backend),
     Monitor(String),
     Startup(bool),
+    Updates(bool),
 }
 impl Change {
     pub fn key(&self) -> Key {
@@ -97,6 +102,7 @@ impl Change {
             Self::Backend(_) => Key::Backend,
             Self::Monitor(_) => Key::Monitor,
             Self::Startup(_) => Key::Startup,
+            Self::Updates(_) => Key::Updates,
         }
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -125,6 +131,7 @@ impl Change {
             Self::Backend(x) => v.backend = *x,
             Self::Monitor(x) => v.monitor = x.clone(),
             Self::Startup(x) => v.startup = *x,
+            Self::Updates(x) => v.updates = *x,
         };
         Ok(())
     }
@@ -136,7 +143,7 @@ impl Key {
             Self::Peek | Self::HoverSize | Self::FlyoutSize => 1,
             Self::Background => 2,
             Self::Order => 3,
-            Self::Backend | Self::Monitor => 4,
+            Self::Backend | Self::Monitor | Self::Updates => 4,
         }
     }
     pub fn title(self) -> &'static str {
@@ -153,6 +160,7 @@ impl Key {
             Self::Backend => "Preview backend",
             Self::Monitor => "Sidebar monitor",
             Self::Startup => "Add all windows on startup",
+            Self::Updates => "Check for updates automatically",
         }
     }
     pub fn choices(self) -> &'static [&'static str] {
@@ -165,7 +173,10 @@ impl Key {
         }
     }
     pub fn toggle(self) -> bool {
-        matches!(self, Self::AutoHide | Self::Peek | Self::Startup)
+        matches!(
+            self,
+            Self::AutoHide | Self::Peek | Self::Startup | Self::Updates
+        )
     }
     pub fn numeric(self) -> bool {
         matches!(self, Self::Target | Self::HoverSize | Self::FlyoutSize)
@@ -193,6 +204,7 @@ impl Key {
             Self::Backend => self.choices()[usize::from(v.backend == Backend::Wgc)].into(),
             Self::Monitor => v.monitor.clone(),
             Self::Startup => v.startup.to_string(),
+            Self::Updates => v.updates.to_string(),
         }
     }
     pub fn parse(self, text: &str) -> Result<Change, String> {
@@ -232,6 +244,7 @@ impl Key {
             }),
             Self::Monitor => Change::Monitor(t.into()),
             Self::Startup => Change::Startup(t.parse().map_err(|_| error())?),
+            Self::Updates => Change::Updates(t.parse().map_err(|_| error())?),
             Self::Background => return Err("Use the color editor".into()),
         })
     }
@@ -249,6 +262,7 @@ impl Key {
     }
     pub fn help(self) -> &'static str {
         match self {
+            Self::Updates => "Check GitHub at startup and every six hours. Downloads and installation require confirmation.",
             Self::Startup=>"On the next launch, collect open windows and show the desktop after parking. Does not repeat after sleep.",
             Self::Target => "0.5–32 logical pixels, or 1px for one physical pixel.",
             Self::HoverSize | Self::FlyoutSize => {

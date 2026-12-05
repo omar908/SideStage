@@ -15,9 +15,15 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-features
       - run: cargo build --release --locked
+      - name: Validate release packaging
+        shell: pwsh
+        run: ./release/build-release.ps1 -SkipBuild
       # Interactive-desktop recovery tests run locally. Hosted sessions may not
       # provide a usable DWM desktop; do not weaken the test to pass headlessly.
       - uses: actions/upload-artifact@v4
         with:
           name: stage-manager-prototype-windows
-          path: target/release/stage-manager-prototype.exe
+          path: |
+            target/release/stage-manager-prototype.exe
+            target/dist/**/StageManager-*-setup.exe
+            target/dist/**/StageManager-*-portable.zip
