@@ -28,6 +28,7 @@ impl VerifiedRelease {
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+// v0.1.0 pins this exact asset name. Publish a byte-identical legacy alias after renaming.
 pub fn asset_url(version: &str) -> String {
     format!(
         "https://github.com/{REPOSITORY}/releases/download/v{version}/stage-manager-prototype.exe"
@@ -130,6 +131,10 @@ mod tests {
         let bytes = serde_json::to_vec(m).unwrap();
         let sig = STANDARD.encode(k.sign(&bytes).to_bytes()).into_bytes();
         (bytes, sig)
+    }
+    #[test]
+    fn legacy_asset_url_remains_compatible_with_published_clients() {
+        assert_eq!(asset_url("0.1.1"), "https://github.com/omar908/stage-manager-prototype/releases/download/v0.1.1/stage-manager-prototype.exe");
     }
     #[test]
     fn valid_signature_and_payload_are_required() {

@@ -1,9 +1,23 @@
 # GitHub releases and authenticated updates
 
+## SideStage naming and compatibility
+
+The product and executable are now SideStage / SideStage.exe. The repository,
+Cargo package, instance/guard identities, install registry key, signing key, and
+%LOCALAPPDATA%\StageManagerPrototype data directory remain unchanged.
+
+New installer and portable assets use SideStage names. A byte-identical
+stage-manager-prototype.exe asset remains published because v0.1.0 pins that URL.
+Its in-place update retains the old executable filename; SideStage titles and
+behavior still apply. Installing the new installer migrates the installed filename
+and shortcuts while preserving the existing install directory and user data.
+Do not remove the legacy release asset or change the manifest URL without an
+explicit updater migration strategy.
+
 ## Distribution and trust
 
 The public repository is omar908/stage-manager-prototype. Cargo.toml and Cargo.lock
-carry the application version (currently 0.1.0). A vMAJOR.MINOR.PATCH tag must match
+carry the application version (currently 0.1.1). A vMAJOR.MINOR.PATCH tag must match
 that version and point to a commit already merged into main. release.yml validates
 this, repeats formatting/Clippy/tests, builds Windows x64, validates PE architecture,
 GUI subsystem and static CRT, and compiles a per-user installer and portable ZIP.
@@ -79,7 +93,7 @@ The copied runner rechecks the signature, newer-version policy, payload/hash and
 PE architecture. It waits for the application and guard to exit normally, acquires
 the existing instance reservation, and checks that the destination still matches
 the originally confirmed executable. It copies/verifies a same-volume replacement
-and uses ReplaceFileW with a backup named stage-manager-prototype.exe.previous.
+and uses ReplaceFileW with a backup named after the current executable plus .previous.
 Portable and installed copies use this same path; installation folders must be
 writable by the current user. It updates the Windows uninstall version only when
 the destination matches the registered per-user install location.
@@ -96,8 +110,8 @@ retained beside the app.
 
 1. Merge the feature and validate the build manually. Complete the separate
    recovery release-readiness checks before inviting general users.
-2. For the first release, tag the merged 0.1.0 commit as v0.1.0 and push the tag.
-   No release tag or release was created during feature development.
+2. v0.1.0 is already published. The package/lock version is prepared as 0.1.1.
+   Merge the PR after validation, then tag the merged commit as v0.1.1.
 3. For later releases, update Cargo.toml and Cargo.lock together on a PR, merge,
    then push a matching version tag. The release workflow publishes all assets.
 4. Install/run the first release, then publish a strictly newer version to test
@@ -115,9 +129,10 @@ or produce the installer/portable archive.
 
 ## Installation, removal, and recovery
 
-The installer defaults to %LOCALAPPDATA%\Programs\StageManager and creates per-user
-Start menu and uninstall entries without administrator rights or autostart. It
-asks the user to exit Stage Manager normally if the instance/guard is running.
+The installer defaults to %LOCALAPPDATA%\Programs\SideStage (upgrades reuse the registered folder) and creates per-user
+Start menu and uninstall entries without administrator rights. It registers
+Start with Windows disabled by default, preserving an existing Windows choice. It
+asks the user to exit SideStage normally if the instance/guard is running.
 Uninstall removes installed program files/shortcuts/registration but retains
 %LOCALAPPDATA%\StageManagerPrototype preferences/groups/recovery files.
 
@@ -138,5 +153,5 @@ or executing an installer. A real two-version update remains manual until releas
 are published; see tests/liveness/UPDATES-AND-RELEASES.md.
 
 Manual acceptance: the user tested the installer, manual update checks, and
-automatic-check toggle successfully. A real two-version update remains pending
-after the first release is published.
+automatic-check toggle successfully. The user installed published v0.1.0. A real two-version update remains pending
+until v0.1.1 is published.

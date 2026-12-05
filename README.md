@@ -1,10 +1,10 @@
-# Stage Manager: native Rust prototype
+# SideStage
 
-A native Rust window manager for Windows 10/11, with app tiles, custom groups,
+A lightweight native Rust window manager for Windows 10/11, inspired by macOS Stage Manager, with app tiles, custom groups,
 live previews where source applications support them, and recoverable off-screen
 window parking. It uses Win32, GDI, and DWM directly without a WebView.
 
-This remains a pre-release prototype. See the [current status and release checklist](docs/RELEASE-READINESS.md)
+SideStage is an early release. Version 0.1.0 has been published; the SideStage rename is being prepared for the next release. See the [current status and release checklist](docs/RELEASE-READINESS.md)
 for implemented behavior, known limitations, and outstanding validation.
 
 ## Download and updates
@@ -23,15 +23,28 @@ certificate, so Windows warnings can still appear.
 See [release/update architecture and maintainer instructions](docs/UPDATES-AND-RELEASES.md)
 and [manual update checks](tests/liveness/UPDATES-AND-RELEASES.md).
 
+## Windows startup
+
+**Settings → Sidebar → Start with Windows** is off by default. SideStage also
+appears in **Task Manager → Startup apps**, where you can enable or disable it.
+The installer registers its installed path; portable users should keep their
+executable in a permanent folder before enabling startup. Settings reads Windows'
+actual enabled/disabled state when opened.
+
+**Collect open windows on launch** is separate: it defaults On and collects eligible
+windows whenever SideStage launches, then shows the desktop. Turning it off does
+not change Windows sign-in startup. Existing preferences and saved groups remain
+in their original data folder during the rename.
+
 ## Build from source
 
 Requires Rust stable and the Windows MSVC build tools. No administrator rights,
-WebView, Node.js, or startup registration. Optional HTTPS requests check/download
+WebView, or Node.js is required. Start with Windows is optional and off by default. Optional HTTPS requests check/download
 GitHub releases; no window titles, layouts, or preferences are uploaded.
 
 ```powershell
 cargo build --release --locked
-.\target\release\stage-manager-prototype.exe
+.\target\release\SideStage.exe
 ```
 
 Normal executable launches open the sidebar without a console window. Startup
@@ -40,8 +53,8 @@ terminal when one exists; they never create a new console. In PowerShell, use a
 pipeline when you need to wait for a GUI-subsystem command and capture output:
 
 ```powershell
-.\target\release\stage-manager-prototype.exe --help | Out-Host
-.\target\release\stage-manager-prototype.exe --smoke-test | Out-Host
+.\target\release\SideStage.exe --help | Out-Host
+.\target\release\SideStage.exe --smoke-test | Out-Host
 ```
 
 The recovery guard and test workers stay noninteractive. Do not run recovery or
@@ -67,7 +80,7 @@ Spread windows now provides a scrollable, titled grid and a large selected-windo
 
 By default, the sidebar docks left and collects eligible open windows on startup,
 then shows the desktop once parking completes. Turn off **Settings → Sidebar →
-Add all windows on startup** to begin without collecting them. Existing preferences
+Collect open windows on launch** to begin without collecting them. Existing preferences
 determine docking side and layout. The sidebar reserves work area so maximized
 apps fit beside it. **Minimize a window** to
 enroll and park it off-screen. Each application gets one compact tile containing
@@ -77,7 +90,7 @@ until enrolled. Scroll for more apps. Up to 128 managed windows are supported.
 
 - **Click an app header/icon or empty tile space:** restore all its managed windows and focus its last-used member. Switching apps parks the previous shown managed set.
 - **Click an individual sidebar preview:** open only that window, leaving other shown windows alone and siblings parked. Hover outlines the visible preview and shows its title in the small top header; it does not raise/reorder previews or activate sources. Overlapping previews target the visible frontmost member; use the overview/list for fully covered windows.
-- **Right-click a tile:** open a borderless spatial flyout beside that app tile. It fits the monitor work area, uses the other side when needed, and dismisses with Escape or a click outside. The window list, Spread, Open only, and Open app remain available.
+- **Right-click a tile:** open a borderless spatial flyout beside that app tile. Right-click the same tile again to close it; right-click another tile to switch its contents. It fits the monitor work area, uses the other side when needed, and dismisses with Escape or a click outside. The window list, Spread, Open only, and Open app remain available.
 - **Hover a preview:** highlight/select it and bring that preview forward inside
   the overview only. The real window stays in place and does not gain focus.
 - **Click a preview / Open only:** restore just that window. **Open app** restores all app members and focuses the selected window.
@@ -123,7 +136,7 @@ geometry settles. First-minimize readiness and full-size parking remain in use.
 For recognizable, changing source windows, run this in another terminal:
 
 ```powershell
-.\target\release\stage-manager-prototype.exe --demo
+.\target\release\SideStage.exe --demo
 ```
 
 It creates four independent test windows with counters/progress bars. Refresh
@@ -143,7 +156,7 @@ Minimizing a member removes it from the custom group active at the time of the m
 
 **Manual is the default group order**, including when loading older preferences. Drag a custom group’s header or icon to reorder it, or use its menu (⋯ or flyout Group actions) → **Move up / Move down**. Dragging shows a translucent snapshot of the tile following the pointer plus an insertion line, scrolls near the viewport edges, and commits on release; Escape or dropping outside the group area cancels. Preview clicks keep their individual-window action; new groups append at the end. Opening a group keeps its position and scroll offset. The current group has the same solid active marker in preview and icon modes, without adding Active to its name. Preview and icon tiles use the left marker without an outer active outline; keyboard focus in the icon rail is shown by a small underline. The marker remains distinct from keyboard focus. **Menu → Group order → Recently used** enables active-first/recent ordering with a separator below the active group. Switching back to Manual restores the saved manual order. Hovering a custom-group or app-group name/icon immediately shows the same native info bubble with the full name, window counts, and concise actions; it is suppressed during dragging. Another separator distinguishes app tiles. App tiles keep an independent saved placement: arranging a custom group does not change the app tile’s geometry or the placement restored by its header.
 
-Names, membership, ordering mode, manual order, recent history, app placements, and group layouts persist in preferences. Existing windows can reconnect after restarting Stage Manager using a window-lifetime marker plus process identity; closed/replaced windows keep their saved position as dimmed **Application closed** placeholders and are never relaunched or substituted. Hover, preview clicks, Enter, and Open only cannot activate these entries. Existing-but-unmanaged sources are labeled **Not managed** until opening the group safely reconnects them. Reopened applications are distinct windows; use Replace to explicitly reconnect a closed slot while preserving its layout, or Edit members to add a window with its current layout. A fully off-screen saved placement is moved to an available monitor when restored. Crash/watchdog recovery still uses the original recovery journal.
+Names, membership, ordering mode, manual order, recent history, app placements, and group layouts persist in preferences. Existing windows can reconnect after restarting SideStage using a window-lifetime marker plus process identity; closed/replaced windows keep their saved position as dimmed **Application closed** placeholders and are never relaunched or substituted. Hover, preview clicks, Enter, and Open only cannot activate these entries. Existing-but-unmanaged sources are labeled **Not managed** until opening the group safely reconnects them. Reopened applications are distinct windows; use Replace to explicitly reconnect a closed slot while preserving its layout, or Edit members to add a window with its current layout. A fully off-screen saved placement is moved to an available monitor when restored. Crash/watchdog recovery still uses the original recovery journal.
 
 See [custom group manual checks](tests/liveness/CUSTOM-GROUPS.md).
 
@@ -165,7 +178,7 @@ The last preview width, preview/icon layout, docking side, auto-hide setting, ho
 
 The top toolbar places **Menu** on the left and **Add all windows** on the right. Both layouts use the same larger three-line Menu icon, with a Menu tooltip. In the icon rail, **+ All** sits beneath the Menu and auto-hide buttons and uses the same action. Narrow preview widths also show **+ All** in place of the app/window count line, keeping the header height and first preview position unchanged. Enabled controls use white text with a black outline; disabled Add all actions dim the text and outline and explain availability in a tooltip. The header has no blurred backing (Windows contrast themes retain their palette). Add all windows invokes the native Windows Show desktop action only when the manager is empty, enrollment is active, no minimize events are pending, and eligible non-minimized windows exist. It disables immediately to block rapid repeats before enrollment arrives, and stays disabled while any window is managed. It never offers a reverse/restore-all toggle; use app tiles or individual previews to restore. If the Shell succeeds but no window is enrolled, Pause/Resume explicitly rearms the request after checking the desktop.
 
-If Windows Explorer recreates the taskbar or the desktop reservation is lost, Stage Manager re-registers its appbar automatically. A bounded check runs every five seconds while docking is active, outside resizing/full-screen apps. **Menu → Repair sidebar docking** forces the same repair without changing group membership or source layouts. Recovery-guard intervention still requires restarting the prototype.
+If Windows Explorer recreates the taskbar or the desktop reservation is lost, SideStage re-registers its appbar automatically. A bounded check runs every five seconds while docking is active, outside resizing/full-screen apps. **Menu → Repair sidebar docking** forces the same repair without changing group membership or source layouts. Recovery-guard intervention still requires restarting the prototype.
 
 Use **Menu → Settings → Sidebar → Docking side** for Left (default) or Right, and **Menu → Settings → Sidebar → Reveal target** for Visible line only (1 physical pixel), Narrow (1.5 logical pixels, default), Standard (3), Wide (6), or Custom (0.5–32). Options are saved across runs and test-build folders. Right docking mirrors the resize edge, hint line and auto-hide arrow; flyouts open into the desktop. See [docking options and manual checks](tests/liveness/DOCKING-OPTIONS.md).
 
@@ -176,7 +189,7 @@ The sidebar is a topmost appbar/tool panel: no title bar, minimize/maximize/clos
 - **Ctrl+Alt+F12**: restore managed windows, stop enrollment, and release the reserved strip.
 - **Menu → Restore all and exit**: preserve latest layouts and exit normally. Watchdog/journal recovery remains unchanged.
 
-If Ctrl+Alt+F11 is already registered elsewhere, Diagnostics/console reports the conflict; the always-visible menu and emergency restore shortcut remain the available controls. The historical automation-window feature is a compatibility no-op. No startup registration, tray icon, or background service is added.
+If Ctrl+Alt+F11 is already registered elsewhere, Diagnostics/console reports the conflict; the always-visible menu and emergency restore shortcut remain the available controls. The historical automation-window feature is a compatibility no-op. Windows startup registration is optional and initially disabled; no tray icon or background service is added.
 
 ## Working direction
 
@@ -264,7 +277,7 @@ The journal lives in `%LOCALAPPDATA%\StageManagerPrototype\recovery.json`.
 Startup retries pending restoration. If neither process is running:
 
 ```powershell
-.\target\release\stage-manager-prototype.exe --recover
+.\target\release\SideStage.exe --recover
 ```
 
 This is a recovery mechanism, not an absolute guarantee. Killing both processes,
@@ -283,7 +296,7 @@ loop, automatic window enumeration, or per-frame capture. The 1 Hz heartbeat and
 telemetry remain active. Window discovery also responds to focus/minimize events and explicit collection requests.
 
 ```powershell
-.\target\release\stage-manager-prototype.exe --idle-benchmark
+.\target\release\SideStage.exe --idle-benchmark
 ```
 
 This opens an empty panel for 65 seconds, discards five seconds of CPU warmup,
@@ -293,7 +306,7 @@ windows. No benchmark should be run concurrently with another lab instance.
 To register four changing demo sources automatically for a short active check:
 
 ```powershell
-.\target\release\stage-manager-prototype.exe --live-benchmark
+.\target\release\SideStage.exe --live-benchmark
 ```
 
 This runs for 20 seconds (five seconds of warmup), closes the panel, and stops
@@ -319,7 +332,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked
-.\target\release\stage-manager-prototype.exe --smoke-test
+.\target\release\SideStage.exe --smoke-test
 ```
 
 The desktop smoke test manipulates **only its own temporary fixture windows**.
@@ -330,8 +343,8 @@ prove that thumbnail contents remain live. Requires an interactive Windows
 desktop. Fixture journals stay in a printed temporary directory for inspection.
 
 CI checks formatting, lints, unit tests, and release compilation and uploads an
-unsigned prototype executable. Interactive DWM smoke tests are manual/local.
-Tagged releases build a per-user installer, portable ZIP, and verified update feed. PR CI also validates packaging without signing secrets. Launch-at-sign-in registration remains separate and unimplemented.
+unsigned Windows executable. Interactive DWM smoke tests are manual/local.
+Tagged releases build a per-user installer, portable ZIP, and verified update feed. PR CI also validates packaging without signing secrets. Start with Windows is separate from collection and initially disabled.
 
 ## Modules
 
@@ -419,7 +432,7 @@ Menu → Settings → Previews contains independent Hover preview and Window ove
 
 ### Native Settings and shared actions
 
-Menu → Settings opens one modeless, resizable native window; repeated opens bring it forward. Closing/minimizing Settings does not stop Stage Manager. Sidebar, Previews, Appearance, Groups, and Advanced categories organize the existing preferences. A category dropdown replaces the left list at narrow widths, the content scrolls independently, and keyboard focus reveals off-screen rows. Settings has an ordinary taskbar/Alt+Tab entry; the sidebar retains its shell-panel behavior.
+Menu → Settings opens one modeless, resizable native window; repeated opens bring it forward. Closing/minimizing Settings does not stop SideStage. Sidebar, Previews, Appearance, Groups, and Advanced categories organize the existing preferences. A category dropdown replaces the left list at narrow widths, the content scrolls independently, and keyboard focus reveals off-screen rows. Settings has an ordinary taskbar/Alt+Tab entry; the sidebar retains its shell-panel behavior.
 
 Valid changes apply and save immediately. Numbers save on Enter or leaving the field, including when closing Settings. Each preference shows its default, a Modified indicator when appropriate, and a per-setting Reset. Invalid edits stay inline without changing saved values. Save failures expose Retry; retries set an absolute value rather than toggling again. Save-only retries do not clear an unrelated native apply failure. Background editing reuses the existing color/opacity/swatches picker. Settings and sidebar controls use the same typed actions, and state changes made through either path stay synchronized. Reset affects preferences only, preserving managed windows, groups and recovery records.
 

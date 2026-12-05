@@ -1098,6 +1098,17 @@ impl App {
                 }
             });
         if let Some(key) = key {
+            let visible = self
+                .overview
+                .as_ref()
+                .filter(|window| window.visible())
+                .map(|window| window.key());
+            if self.overview_context.closes(&key, visible.as_deref()) {
+                if let Some(window) = &self.overview {
+                    window.hide();
+                }
+                return;
+            }
             if let Err(e) = self.open_overview(key) {
                 self.show_error(e);
             }

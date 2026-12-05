@@ -10,6 +10,15 @@ use windows_sys::Win32::{
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
+/// Shared resource icon; LoadIcon returns a shared handle that must not be destroyed.
+pub fn app_icon() -> HICON {
+    unsafe {
+        LoadIconW(
+            windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()),
+            std::ptr::without_provenance(1),
+        )
+    }
+}
 pub fn hwnd(n: u64) -> HWND {
     n as usize as HWND
 }

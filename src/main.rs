@@ -81,6 +81,8 @@ mod smoke;
 mod spatial;
 mod spatial_model;
 mod spread_model;
+#[cfg(windows)]
+mod start_with_windows;
 mod startup;
 #[cfg(windows)]
 mod system_clock;
@@ -112,13 +114,17 @@ fn main() {
         }
     }
     #[cfg(not(windows))]
-    eprintln!("This prototype requires Windows 10/11.");
+    eprintln!("SideStage requires Windows 10/11.");
 }
 
 #[cfg(windows)]
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--startup") && !start_with_windows::allows_startup()? {
+        return Ok(());
+    }
     match args.get(1).map(String::as_str) {
+        Some("--register-startup") => start_with_windows::register_installed(),
         Some("--apply-update") => update_install::apply(&args[2..]),
         Some("--demo") => demo::run(),
         Some("--guard") => recovery::guard(&args[2..]),
@@ -128,10 +134,14 @@ fn run() -> Result<(), String> {
         }
         Some("--test-worker") => smoke::worker(&args[2..]),
         Some("--help") => {
-            println!("stage-manager-prototype [--recover | --smoke-test | --idle-benchmark | --live-benchmark | --demo]\nRun without arguments for the sidebar. No startup registration. Optional HTTPS update checks; installation asks first.");
+            println!("SideStage [--recover | --smoke-test | --idle-benchmark | --live-benchmark | --demo]\nRun without arguments for the sidebar. Start with Windows is opt-in. Optional HTTPS update checks; installation asks first.");
             Ok(())
         }
-        None | Some("--recover") | Some("--idle-benchmark") | Some("--live-benchmark") => {
+        None
+        | Some("--startup")
+        | Some("--recover")
+        | Some("--idle-benchmark")
+        | Some("--live-benchmark") => {
             let _lock = recovery::instance_lock()?;
             platform::enable_dpi();
             let path = recovery::default_path()?;

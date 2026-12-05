@@ -388,3 +388,51 @@ mod flyout_tests {
         );
     }
 }
+
+/// Remembers the flyout at the start of a sidebar context gesture. Outside-click
+/// dismissal runs before WM_CONTEXTMENU, so current visibility alone is too late.
+#[derive(Default)]
+pub struct OverviewContext(Option<String>);
+impl OverviewContext {
+    pub fn begin(&mut self, visible: Option<String>) {
+        self.0 = visible;
+    }
+    pub fn capture(&mut self, visible: Option<String>) {
+        if visible.is_some() {
+            self.begin(visible);
+        }
+    }
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+    pub fn closes(&mut self, requested: &str, visible: Option<&str>) -> bool {
+        self.0.take().as_deref().or(visible) == Some(requested)
+    }
+}
+#[cfg(test)]
+mod context_tests {
+    use super::OverviewContext;
+    #[test]
+    fn same_group_closes_even_after_outside_dismissal() {
+        for key in ["app:explorer", "custom:7"] {
+            let mut context = OverviewContext::default();
+            context.begin(Some(key.into()));
+            context.capture(None); // Deactivation may precede queued button-down.
+            assert!(context.closes(key, None));
+            assert!(!context.closes(key, None));
+        }
+    }
+    #[test]
+    fn another_group_opens_and_completed_gestures_do_not_toggle_later() {
+        let mut context = OverviewContext::default();
+        context.begin(Some("app:a".into()));
+        assert!(!context.closes("custom:b", None));
+        context.begin(Some("app:a".into()));
+        context.clear();
+        assert!(!context.closes("app:a", None));
+        assert!(context.closes("custom:b", Some("custom:b")));
+        context.begin(Some("app:a".into()));
+        context.begin(None);
+        assert!(!context.closes("app:a", None));
+    }
+}
