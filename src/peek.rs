@@ -227,12 +227,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             paint.whole_backing(r, s.visuals.panel());
             SelectObject(paint.dc, s.font);
             SetBkMode(paint.dc, TRANSPARENT as i32);
-            let opaque = s
-                .detail
-                .paint(&paint, &s.visuals)
-                .into_iter()
-                .collect::<Vec<_>>();
-            paint.finish(&opaque);
+            s.detail.paint(&paint, &s.visuals);
+            paint.finish();
             0
         }
         WM_TIMER => {

@@ -86,14 +86,11 @@ impl State {
         };
         self.spread_layout = Some(grid);
     }
-    pub(super) unsafe fn paint_spread(&self, paint: &crate::appearance::Paint<'_>) -> Vec<RECT> {
-        let mut opaque = Vec::new();
+    pub(super) unsafe fn paint_spread(&self, paint: &crate::appearance::Paint<'_>) {
         let Some(grid) = &self.spread_layout else {
-            return opaque;
+            return;
         };
-        if let Some(r) = self.detail.paint(paint, &self.visuals) {
-            opaque.push(r);
-        }
+        self.detail.paint(paint, &self.visuals);
         let dc = paint.dc;
         let saved = SaveDC(dc);
         let v = grid.viewport;
@@ -121,10 +118,6 @@ impl State {
                 },
             );
             paint.opaque(rect(card.image), self.visuals.panel());
-            let image = spatial_model::intersection(card.image, v);
-            if image[2] > image[0] && image[3] > image[1] {
-                opaque.push(rect(image));
-            }
             if !entry.data.available() {
                 paint.placeholder(rect(card.image), &entry.data.title);
             } else if let Some(renderer) = &entry.renderer {
@@ -167,8 +160,6 @@ impl State {
                 self.visuals.text(),
             );
         }
-
-        opaque
     }
     pub(super) unsafe fn scroll_spread(&mut self, h: HWND, target: i32) {
         self.clear_title_hint();

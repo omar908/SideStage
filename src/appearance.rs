@@ -1,5 +1,5 @@
 //! Windows-following palette and compositor backdrop; no whole-window opacity.
-use crate::platform::wide;
+use crate::{paint_alpha as alpha, platform::wide};
 use std::{
     cell::RefCell,
     ptr::{null, null_mut},
@@ -363,6 +363,7 @@ impl Drop for Style {
 pub struct Paint<'a> {
     surface: &'a RefCell<Surface>,
     backings: RefCell<Vec<RECT>>,
+    opaque_regions: RefCell<Vec<alpha::Clip>>,
     pub dc: HDC,
     h: HWND,
     ps: PAINTSTRUCT,
@@ -400,7 +401,7 @@ impl<'a> Paint<'a> {
         );
         SetBkColor(dc, brush_color(s.panel));
         if buffer != 0 {
-            BufferedPaintSetAlpha(buffer, null(), if s.glass { 0 } else { 255 });
+            alpha::initialize(buffer, if s.glass { 0 } else { 255 });
         }
         if s.sidebar {
             fill_sidebar(dc, buffer, client, &s);
@@ -408,6 +409,7 @@ impl<'a> Paint<'a> {
         Self {
             surface: cell,
             backings: RefCell::new(Vec::new()),
+            opaque_regions: RefCell::new(Vec::new()),
             dc,
             h,
             ps,
@@ -490,6 +492,9 @@ impl<'a> Paint<'a> {
     }
     pub unsafe fn opaque(&self, rect: RECT, brush: HBRUSH) {
         FillRect(self.dc, &rect, brush);
+        self.opaque_regions
+            .borrow_mut()
+            .push(alpha::capture(self.dc, rect));
     }
     /// Empty surfaces stay clear; solid fallback retains its normal panel fill.
     pub unsafe fn surface(&self, rect: RECT, brush: HBRUSH) {
@@ -517,16 +522,17 @@ impl<'a> Paint<'a> {
         };
         let color = brush_color(brush);
         let premul = |v: u32| ((v * alpha as u32 + 127) / 255) as u8;
-        let tint = CreateSolidBrush(rgb(
-            premul(color & 255),
-            premul((color >> 8) & 255),
-            premul((color >> 16) & 255),
-        ));
-        FillRect(self.dc, &rect, tint);
-        DeleteObject(tint);
-        if let Some(rect) = clipped(self.dc, rect) {
-            BufferedPaintSetAlpha(self.buffer, &rect, alpha);
-        }
+        alpha::fill(
+            self.buffer,
+            self.dc,
+            rect,
+            [
+                premul(color & 255),
+                premul((color >> 8) & 255),
+                premul((color >> 16) & 255),
+                alpha,
+            ],
+        );
     }
     /// A flyout backing has stable geometry even when only a dirty subregion repaints.
     pub unsafe fn whole_backing(&self, rect: RECT, brush: HBRUSH) {
@@ -538,9 +544,7 @@ impl<'a> Paint<'a> {
     pub unsafe fn active_marker(&self, area: RECT, dpi: u32, brush: HBRUSH) {
         let marker = active_marker_rect(area, dpi);
         draw_active_marker(self.dc, marker, brush);
-        if self.buffer != 0 {
-            BufferedPaintSetAlpha(self.buffer, &marker, 255);
-        }
+        alpha::set(self.buffer, self.dc, marker, 255);
     }
     pub unsafe fn frame(&self, rect: RECT, brush: HBRUSH) {
         FrameRect(self.dc, &rect, brush);
@@ -579,10 +583,14 @@ impl<'a> Paint<'a> {
         {
             return;
         }
+        self.fallback_text(text, &mut rect, flags, color);
+    }
+    unsafe fn fallback_text(&self, text: &str, rect: &mut RECT, flags: u32, color: COLORREF) {
+        let value = wide(text);
         if self.glass && self.buffer != 0 {
             // Theme text unavailable: use a local solid label, never invisible GDI text.
             let bg = CreateSolidBrush(GetBkColor(self.dc));
-            FillRect(self.dc, &rect, bg);
+            FillRect(self.dc, rect, bg);
             DeleteObject(bg);
         }
         SetTextColor(self.dc, color);
@@ -591,21 +599,20 @@ impl<'a> Paint<'a> {
             self.dc,
             value.as_ptr(),
             (value.len() - 1) as i32,
-            &mut rect,
+            rect,
             flags,
         );
         if self.glass && self.buffer != 0 {
-            if let Some(rect) = clipped(self.dc, rect) {
-                BufferedPaintSetAlpha(self.buffer, &rect, 255);
-            }
+            alpha::set(self.buffer, self.dc, *rect, 255);
         }
     }
-    /// Capture visible bounds before callers restore the drawing clip. Alpha writes do not honor the DC clip.
-    pub unsafe fn record_opaque(&self, rect: RECT, regions: &mut Vec<RECT>) {
-        record_opaque_region(self.dc, rect, regions);
-    }
     // Call after drawing: GDI text and bitmaps can clear alpha while painting.
-    pub unsafe fn finish(self, opaque: &[RECT]) {
+    unsafe fn restore_content_alpha(&self) {
+        for clip in self.opaque_regions.borrow().iter() {
+            alpha::apply_captured(self.buffer, clip, 255);
+        }
+    }
+    pub unsafe fn finish(self) {
         {
             let mut s = self.surface.borrow_mut();
             if let Some(blur) = s.blur.as_mut() {
@@ -617,9 +624,9 @@ impl<'a> Paint<'a> {
         }
         if self.buffer != 0 {
             if self.glass {
-                apply_opaque_regions(self.buffer, opaque);
+                self.restore_content_alpha();
             } else {
-                BufferedPaintSetAlpha(self.buffer, null(), 255);
+                alpha::set_buffer(self.buffer, self.dc, 255);
             }
             EndBufferedPaint(self.buffer, 1);
         }
@@ -708,7 +715,7 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 },
             );
             if ghost {
-                BufferedPaintSetAlpha(buffer, null(), 0);
+                alpha::initialize(buffer, 0);
                 if s.sidebar {
                     fill_sidebar(dc, buffer, d.rcItem, &s);
                 }
@@ -777,12 +784,12 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 }
                 if buffer != 0 {
                     if ghost {
-                        opaque_drawn_pixels(buffer, d.rcItem);
+                        alpha::repair_drawn(buffer, dc, d.rcItem);
                     } else {
-                        BufferedPaintSetAlpha(buffer, null(), 255);
+                        alpha::set_buffer(buffer, dc, 255);
                     }
                     if d.itemState & ODS_DISABLED != 0 {
-                        fade_buffer(buffer, d.rcItem, 144);
+                        alpha::fade(buffer, dc, d.rcItem, 144);
                     }
                     EndBufferedPaint(buffer, 1);
                 }
@@ -802,9 +809,9 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 }
                 if buffer != 0 {
                     if ghost {
-                        opaque_drawn_pixels(buffer, d.rcItem);
+                        alpha::repair_drawn(buffer, dc, d.rcItem);
                     } else {
-                        BufferedPaintSetAlpha(buffer, null(), 255);
+                        alpha::set_buffer(buffer, dc, 255);
                     }
                     EndBufferedPaint(buffer, 1);
                 }
@@ -846,9 +853,9 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 }
                 if buffer != 0 {
                     if ghost {
-                        opaque_drawn_pixels(buffer, d.rcItem);
+                        alpha::repair_drawn(buffer, dc, d.rcItem);
                     } else {
-                        BufferedPaintSetAlpha(buffer, null(), 255);
+                        alpha::set_buffer(buffer, dc, 255);
                     }
                     EndBufferedPaint(buffer, 1);
                 }
@@ -901,7 +908,7 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                     FillRect(dc, &r, s.panel);
                     outlined_text(h, dc, count.as_ptr(), -1, &mut r, flags);
                     if buffer != 0 {
-                        BufferedPaintSetAlpha(buffer, &r, 255);
+                        alpha::set(buffer, dc, r, 255);
                     }
                 }
                 // Keep keyboard focus visible without an outer square around icon tiles.
@@ -918,7 +925,7 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                     FillRect(dc, &focus, s.accent);
                     FrameRect(dc, &focus, GetStockObject(BLACK_BRUSH) as HBRUSH);
                     if buffer != 0 {
-                        BufferedPaintSetAlpha(buffer, &focus, 255);
+                        alpha::set(buffer, dc, focus, 255);
                     }
                 }
                 // Focus can outline a different button; the solid marker identifies the actual active group/app.
@@ -927,7 +934,7 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                     let marker = active_marker_rect(d.rcItem, GetDpiForWindow(d.hwndItem).max(96));
                     draw_active_marker(dc, marker, s.accent);
                     if buffer != 0 {
-                        BufferedPaintSetAlpha(buffer, &marker, 255);
+                        alpha::set(buffer, dc, marker, 255);
                     }
                 }
                 if !old.is_null() {
@@ -935,9 +942,9 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                 }
                 if buffer != 0 {
                     if !ghost {
-                        BufferedPaintSetAlpha(buffer, null(), 255);
+                        alpha::set_buffer(buffer, dc, 255);
                     }
-                    BufferedPaintSetAlpha(buffer, &badge, 255);
+                    alpha::set(buffer, dc, badge, 255);
                     EndBufferedPaint(buffer, 1);
                 }
                 return Some(1);
@@ -987,7 +994,7 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
             }
             if buffer != 0 {
                 if !composited {
-                    BufferedPaintSetAlpha(buffer, null(), 255);
+                    alpha::set_buffer(buffer, dc, 255);
                 } else if d.itemState & ODS_FOCUS != 0 {
                     opaque_frame(buffer, dc, d.rcItem);
                 }
@@ -995,7 +1002,7 @@ pub unsafe fn handle(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>
                     && d.CtlID == crate::controls::SHOW_DESKTOP as u32
                     && d.itemState & ODS_DISABLED != 0
                 {
-                    fade_buffer(buffer, d.rcItem, 160);
+                    alpha::fade(buffer, dc, d.rcItem, 160);
                 }
                 EndBufferedPaint(buffer, 1);
             }
@@ -1010,44 +1017,7 @@ unsafe fn draw_alpha_fill(
     r: RECT,
     background: crate::panel_background::Background,
 ) {
-    if r.right <= r.left || r.bottom <= r.top {
-        return;
-    }
-    let [red, green, blue, alpha] = background.premultiplied();
-    // GDI honors child-window holes in the DC clip; SetAlpha does not.
-    // Write color and alpha together so clipped toolbar edges never expose
-    // black, unpainted pixels in the composited background.
-    if buffer != 0 {
-        let mut bits = null_mut();
-        let mut stride = 0;
-        let mut bounds = RECT::default();
-        if GetBufferedPaintTargetRect(buffer, &mut bounds) >= 0
-            && GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0
-            && !bits.is_null()
-            && stride > 0
-        {
-            for y in r.top.max(bounds.top)..r.bottom.min(bounds.bottom) {
-                for x in
-                    r.left.max(bounds.left)..r.right.min(bounds.right).min(bounds.left + stride)
-                {
-                    *bits.offset(((y - bounds.top) * stride + x - bounds.left) as isize) =
-                        RGBQUAD {
-                            rgbBlue: blue,
-                            rgbGreen: green,
-                            rgbRed: red,
-                            rgbReserved: alpha,
-                        };
-                }
-            }
-            return;
-        }
-    }
-    let brush = CreateSolidBrush(rgb(red, green, blue));
-    FillRect(dc, &r, brush);
-    DeleteObject(brush);
-    if buffer != 0 {
-        BufferedPaintSetAlpha(buffer, &r, alpha);
-    }
+    alpha::fill(buffer, dc, r, background.premultiplied());
 }
 unsafe fn fill_sidebar(dc: HDC, buffer: isize, r: RECT, s: &Surface) {
     if s.high_contrast {
@@ -1064,7 +1034,7 @@ unsafe fn fill_sidebar(dc: HDC, buffer: isize, r: RECT, s: &Surface) {
     if !s.glass || buffer == 0 {
         background.opacity = 100;
     }
-    draw_alpha_fill(dc, buffer, r, background);
+    alpha::fill_background(buffer, dc, r, background.premultiplied());
 }
 /// Consistent, larger three-line menu icon in both sidebar layouts.
 unsafe fn draw_menu_icon(dc: HDC, r: RECT, dpi: u32, color: COLORREF, halo: bool) {
@@ -1107,7 +1077,7 @@ unsafe fn draw_edge_hint(dc: HDC, buffer: isize, r: RECT, solid: bool, color: CO
     FillRect(dc, &line, brush);
     DeleteObject(brush);
     if buffer != 0 {
-        BufferedPaintSetAlpha(buffer, &line, if solid { 255 } else { 96 });
+        alpha::set(buffer, dc, line, if solid { 255 } else { 96 });
     }
 }
 /// A native panel outline/divider and direction arrow, with the same halo as text.
@@ -1148,57 +1118,6 @@ unsafe fn draw_sidebar_toggle(
     }
     SelectObject(dc, brush);
 }
-/// GDI strokes clear alpha; preserve just their pixels on the clear surface.
-unsafe fn opaque_drawn_pixels(buffer: isize, r: RECT) {
-    let mut bits = null_mut();
-    let mut stride = 0;
-    if GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0 && !bits.is_null() && stride > 0 {
-        for y in 0..(r.bottom - r.top).max(0) {
-            let row = std::slice::from_raw_parts_mut(
-                bits.offset(y as isize * stride as isize),
-                (r.right - r.left).max(0).min(stride) as usize,
-            );
-            for pixel in row {
-                if pixel.rgbReserved == 0
-                    && (pixel.rgbRed != 0 || pixel.rgbGreen != 0 || pixel.rgbBlue != 0)
-                {
-                    pixel.rgbReserved = 255;
-                }
-            }
-        }
-    } else {
-        BufferedPaintSetAlpha(buffer, null(), 255);
-    }
-}
-/// Dim text and its halo together, keeping premultiplied color valid.
-unsafe fn fade_buffer(buffer: isize, r: RECT, alpha: u16) {
-    let mut bits = null_mut();
-    let mut stride = 0;
-    if GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0 && !bits.is_null() && stride > 0 {
-        for y in 0..(r.bottom - r.top).max(0) {
-            let row = std::slice::from_raw_parts_mut(
-                bits.offset(y as isize * stride as isize),
-                (r.right - r.left).max(0).min(stride) as usize,
-            );
-            for p in row {
-                p.rgbRed = (p.rgbRed as u16 * alpha / 255) as u8;
-                p.rgbGreen = (p.rgbGreen as u16 * alpha / 255) as u8;
-                p.rgbBlue = (p.rgbBlue as u16 * alpha / 255) as u8;
-                p.rgbReserved = (p.rgbReserved as u16 * alpha / 255) as u8;
-            }
-        }
-    }
-}
-unsafe fn record_opaque_region(dc: HDC, rect: RECT, regions: &mut Vec<RECT>) {
-    if let Some(visible) = clipped(dc, rect) {
-        regions.push(visible);
-    }
-}
-unsafe fn apply_opaque_regions(buffer: isize, regions: &[RECT]) {
-    for r in regions {
-        BufferedPaintSetAlpha(buffer, r, 255);
-    }
-}
 unsafe fn clipped(dc: HDC, rect: RECT) -> Option<RECT> {
     let mut clip = RECT::default();
     GetClipBox(dc, &mut clip);
@@ -1229,9 +1148,7 @@ unsafe fn opaque_frame(buffer: isize, dc: HDC, r: RECT) {
             ..r
         },
     ] {
-        if let Some(rect) = clipped(dc, edge) {
-            BufferedPaintSetAlpha(buffer, &rect, 255);
-        }
+        alpha::set(buffer, dc, edge, 255);
     }
 }
 fn contrasting_color(color: COLORREF) -> COLORREF {
@@ -1299,41 +1216,74 @@ unsafe fn composited_text(
     if theme == 0 {
         return false;
     }
-    let mut opts = DTTOPTS {
-        dwSize: std::mem::size_of::<DTTOPTS>() as u32,
-        dwFlags: DTT_COMPOSITED | DTT_TEXTCOLOR,
-        crText: color,
-        ..Default::default()
-    };
-    // Explicit passes also work for owner-drawn child HWNDs and Windows themes
-    // that ignore DTT_BORDERSIZE on WINDOW text parts.
-    if text_outline_enabled(h) {
-        opts.crText = contrasting_color(color);
-        let radius = (GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
-        for (x, y) in [
-            (-1, -1),
-            (0, -1),
-            (1, -1),
-            (-1, 0),
-            (1, 0),
-            (-1, 1),
-            (0, 1),
-            (1, 1),
-        ] {
-            let mut shifted = *rect;
-            OffsetRect(&mut shifted, x * radius, y * radius);
-            if DrawThemeTextEx(theme, dc, 0, 0, text, len, flags, &mut shifted, &opts) < 0 {
-                CloseThemeData(theme);
-                return false;
-            }
-        }
-        opts.crText = color;
+    // DTT_COMPOSITED does not consistently honor complex DC clipping.
+    // Keep its direct alpha writes off the destination surface entirely.
+    let mut area = *rect;
+    let radius = (GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
+    InflateRect(&mut area, radius, radius);
+    if area.right <= area.left || area.bottom <= area.top {
+        CloseThemeData(theme);
+        return true;
     }
-    let mut bounds = *rect;
-    let result = DrawThemeTextEx(theme, dc, 0, 0, text, len, flags, &mut bounds, &opts);
+    let mut scratch_dc = null_mut();
+    let scratch = BeginBufferedPaint(dc, &area, BPBF_TOPDOWNDIB, null(), &mut scratch_dc);
+    if scratch == 0 {
+        CloseThemeData(theme);
+        return false;
+    }
+    alpha::fill_background(scratch, scratch_dc, area, [0; 4]);
+    let font = GetCurrentObject(dc, OBJ_FONT as u32);
+    let old = if font.is_null() {
+        null_mut()
+    } else {
+        SelectObject(scratch_dc, font)
+    };
+    SetBkMode(scratch_dc, TRANSPARENT as i32);
+    let drawn = (|| {
+        let dc = scratch_dc;
+        let mut opts = DTTOPTS {
+            dwSize: std::mem::size_of::<DTTOPTS>() as u32,
+            dwFlags: DTT_COMPOSITED | DTT_TEXTCOLOR,
+            crText: color,
+            ..Default::default()
+        };
+        // Explicit passes also work for owner-drawn child HWNDs and Windows themes
+        // that ignore DTT_BORDERSIZE on WINDOW text parts.
+        if text_outline_enabled(h) {
+            opts.crText = contrasting_color(color);
+            let radius = (GetDpiForWindow(h).max(96) as f64 / 96.).round() as i32;
+            for (x, y) in [
+                (-1, -1),
+                (0, -1),
+                (1, -1),
+                (-1, 0),
+                (1, 0),
+                (-1, 1),
+                (0, 1),
+                (1, 1),
+            ] {
+                let mut shifted = *rect;
+                OffsetRect(&mut shifted, x * radius, y * radius);
+                if DrawThemeTextEx(theme, dc, 0, 0, text, len, flags, &mut shifted, &opts) < 0 {
+                    return false;
+                }
+            }
+            opts.crText = color;
+        }
+        let mut bounds = *rect;
+        let result = DrawThemeTextEx(theme, dc, 0, 0, text, len, flags, &mut bounds, &opts);
+
+        result >= 0
+    })();
+    let result = drawn && alpha::composite(dc, scratch_dc, area);
+    if !old.is_null() {
+        SelectObject(scratch_dc, old);
+    }
+    EndBufferedPaint(scratch, 0);
     CloseThemeData(theme);
-    result >= 0
+    result
 }
+
 // Get the solid brush color for native controls without keeping a selected brush.
 unsafe fn brush_color(brush: HBRUSH) -> COLORREF {
     let mut value = LOGBRUSH::default();
@@ -1371,7 +1321,7 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
         },
     );
     if glass {
-        BufferedPaintSetAlpha(buffer, null(), 0);
+        alpha::initialize(buffer, 0);
     }
     SetBkMode(dc, TRANSPARENT as i32);
     let text_color = if unavailable {
@@ -1456,7 +1406,7 @@ unsafe fn paint_list_item(s: &Surface, item: &DRAWITEMSTRUCT) {
     }
     if buffer != 0 {
         if !glass {
-            BufferedPaintSetAlpha(buffer, null(), 255);
+            alpha::set_buffer(buffer, dc, 255);
         }
         EndBufferedPaint(buffer, 1);
     }
@@ -1479,7 +1429,7 @@ unsafe fn paint_static(s: &Surface, item: &DRAWITEMSTRUCT) {
         },
     );
     if glass {
-        BufferedPaintSetAlpha(buffer, null(), 0);
+        alpha::initialize(buffer, 0);
     }
     let font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as HFONT;
     let old = if font.is_null() {
@@ -1512,7 +1462,7 @@ unsafe fn paint_static(s: &Surface, item: &DRAWITEMSTRUCT) {
     }
     if buffer != 0 {
         if !composited {
-            BufferedPaintSetAlpha(buffer, null(), 255);
+            alpha::set_buffer(buffer, dc, 255);
         }
         EndBufferedPaint(buffer, 1);
     }
@@ -1578,13 +1528,15 @@ mod tests {
             let buffer = BeginBufferedPaint(dc, &area, BPBF_TOPDOWNDIB, null(), &mut buffer_dc);
             assert_ne!(buffer, 0);
             FillRect(buffer_dc, &area, GetStockObject(BLACK_BRUSH) as HBRUSH);
-            BufferedPaintSetAlpha(buffer, null(), 0);
+            alpha::initialize(buffer, 0);
             ExcludeClipRect(buffer_dc, 16, 30, 40, 58);
             let background = crate::panel_background::Background {
                 color: 0x80a0c0,
                 opacity: 40,
             };
-            draw_alpha_fill(buffer_dc, buffer, area, background);
+            alpha::fill_background(buffer, buffer_dc, area, background.premultiplied());
+            // Inspect the final pixels after queued GDI work has actually executed.
+            GdiFlush();
             let mut bits = null_mut();
             let mut stride = 0;
             assert!(GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0);
@@ -1606,7 +1558,7 @@ mod tests {
     }
 
     #[test]
-    fn scrolled_icon_alpha_stays_out_of_the_fixed_toolbar_after_clip_is_restored() {
+    fn scrolled_icon_and_active_marker_alpha_stay_inside_the_viewport() {
         unsafe {
             BufferedPaintInit();
             for scale in [1., 1.5, 2.25] {
@@ -1648,7 +1600,7 @@ mod tests {
                         BeginBufferedPaint(dc, &area, BPBF_TOPDOWNDIB, null(), &mut buffer_dc);
                     assert_ne!(buffer, 0);
                     FillRect(buffer_dc, &area, GetStockObject(BLACK_BRUSH) as HBRUSH);
-                    BufferedPaintSetAlpha(buffer, null(), 0);
+                    alpha::initialize(buffer, 0);
                     let saved = SaveDC(buffer_dc);
                     IntersectClipRect(buffer_dc, 0, header, width, height);
                     let icon = RECT {
@@ -1658,10 +1610,30 @@ mod tests {
                         bottom: top + icon_height,
                     };
                     FillRect(buffer_dc, &icon, GetStockObject(WHITE_BRUSH) as HBRUSH);
-                    let mut regions = Vec::new();
-                    record_opaque_region(buffer_dc, icon, &mut regions);
+                    let surface = RefCell::new(Surface::new(false));
+                    let paint = Paint {
+                        surface: &surface,
+                        backings: RefCell::new(Vec::new()),
+                        opaque_regions: RefCell::new(Vec::new()),
+                        dc: buffer_dc,
+                        h: null_mut(),
+                        ps: std::mem::zeroed(),
+                        buffer,
+                        glass: true,
+                    };
+                    paint.active_marker(
+                        RECT {
+                            left: 0,
+                            top: top - px(8.),
+                            right: width,
+                            bottom: top + icon_height + px(8.),
+                        },
+                        (96. * scale) as u32,
+                        GetStockObject(WHITE_BRUSH) as HBRUSH,
+                    );
+                    let regions = alpha::capture(buffer_dc, icon);
                     RestoreDC(buffer_dc, saved);
-                    apply_opaque_regions(buffer, &regions);
+                    alpha::apply_captured(buffer, &regions, 255);
                     let mut bits = null_mut();
                     let mut stride = 0;
                     assert!(GetBufferedPaintBits(buffer, &mut bits, &mut stride) >= 0);
@@ -1670,6 +1642,13 @@ mod tests {
                         let actual = (*bits.offset((y * stride + px(8.)) as isize)).rgbReserved;
                         let visible =
                             y >= header && y >= top && y < height && y < top + icon_height;
+                        let marker_alpha =
+                            (*bits.offset((y * stride + px(4.)) as isize)).rgbReserved;
+                        assert_eq!(
+                            marker_alpha,
+                            if visible { 255 } else { 0 },
+                            "active marker outside viewport: scale={scale}, top={top}, y={y}"
+                        );
                         assert_eq!(
                             actual,
                             if visible { 255 } else { 0 },
@@ -2090,7 +2069,7 @@ mod tests {
                 BeginBufferedPaint(dc, &bounds, BPBF_TOPDOWNDIB, null(), &mut edge_dc);
             assert_ne!(edge_buffer, 0);
             FillRect(edge_dc, &bounds, GetStockObject(BLACK_BRUSH) as HBRUSH);
-            BufferedPaintSetAlpha(edge_buffer, null(), 0);
+            alpha::initialize(edge_buffer, 0);
             draw_edge_hint(edge_dc, edge_buffer, bounds, false, rgb(128, 128, 128));
             EndBufferedPaint(edge_buffer, 1);
             GdiFlush();
@@ -2163,3 +2142,7 @@ mod tests {
         assert!(!allow_backdrop(false, true, false, true));
     }
 }
+
+#[cfg(test)]
+#[path = "appearance/alpha_tests.rs"]
+mod alpha_regressions;

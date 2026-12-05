@@ -328,6 +328,7 @@ No release publishing, launch-at-sign-in registration, or installer has been add
 - `ui/group_actions`: retained custom-group proof-of-concept commands.
 - `ui/apps_ui`: app tiles, app activation, and single-window actions.
 - `appearance`: Windows palette, clear alpha surface, local backing layout, and fallback policy.
+- `paint_alpha`: captured clipping regions, buffered opacity, RGBA initialization, and clipped theme-text composition.
 - `backdrop`: isolated Windows compositor runtime and reusable localized blur visuals.
 - `spatial_model`: monitor mapping, overlap selection, spread placement, request identity.
 - `spatial`: modeless native spatial overview and preview lifecycle.
@@ -424,3 +425,5 @@ Closed Settings dropdowns route mouse-wheel input to page scrolling without chan
 ## Maximized activation verification
 
 Managed activation keeps the existing restore path, then briefly verifies the actual maximized visible frame against its current monitor work area. Overflowing frames receive at most two nonactivating, position/size-only corrections within two seconds. Invisible resize borders are preserved; correctly fitted, normal, and snapped windows are not resized by this check. It uses no executable-name exceptions. Checks are canceled when a source is parked, removed, restored down, interactively moved, suspended, or blocked by recovery. The timer exists only while checks are pending. Diagnostics includes the first/latest observation for the most recently checked source. Crash-recovery journal placement remains unchanged. See [maximized activation checks](tests/liveness/MAXIMIZED-ACTIVATION.md); The user confirmed ChatGPT first activation through app/custom groups and compatibility with other apps and normal/snapped windows.
+
+Opacity clipping is centralized for sidebar, toolbar, overview, Spread, and peek rendering. See the [rendering-path audit and regressions](tests/liveness/OPACITY-CLIPPING.md).

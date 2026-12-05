@@ -46,6 +46,8 @@ mod groups;
 #[cfg(windows)]
 mod launch;
 mod model;
+#[cfg(windows)]
+mod paint_alpha;
 mod panel_background;
 mod panel_geometry;
 mod parking;
