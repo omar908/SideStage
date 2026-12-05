@@ -130,7 +130,14 @@ impl State {
             "Repair sidebar docking",
             WS_TABSTOP | BS_PUSHBUTTON as u32,
         )?;
-        for (index, id) in [DIAGNOSTICS, REPAIR].into_iter().enumerate() {
+        self.child(
+            self.pane,
+            UPDATES,
+            "BUTTON",
+            "Check for updates…",
+            WS_TABSTOP | BS_PUSHBUTTON as u32,
+        )?;
+        for (index, id) in [DIAGNOSTICS, REPAIR, UPDATES].into_iter().enumerate() {
             SetWindowSubclass(
                 GetDlgItem(self.pane, id as i32),
                 Some(focus_control_proc),

@@ -5,6 +5,7 @@ pub(super) struct Snapshot {
     can_view_desktop: bool,
     desktop_label: String,
     auto_hide: bool,
+    update_available: bool,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -13,6 +14,7 @@ impl Default for Snapshot {
             can_view_desktop: false,
             desktop_label: "Show desktop".into(),
             auto_hide: false,
+            update_available: false,
         }
     }
 }
@@ -24,6 +26,7 @@ impl App {
             can_view_desktop,
             desktop_label,
             auto_hide: self.auto_hide.enabled,
+            update_available: self.updates.offer.is_some(),
         }
     }
 }
@@ -59,6 +62,16 @@ pub(super) unsafe fn show(h: HWND, anchor_button: bool, snapshot: Snapshot) {
         },
         Item::Separator,
         Item::Action(SETTINGS as u32, "Settings…".into(), false),
+        Item::Action(
+            UPDATES as u32,
+            if snapshot.update_available {
+                "Update available…"
+            } else {
+                "Updates…"
+            }
+            .into(),
+            false,
+        ),
         Item::Action(DIAGNOSTICS as u32, "Diagnostics…".into(), false),
         Item::Separator,
         Item::Action(

@@ -7,10 +7,27 @@ window parking. It uses Win32, GDI, and DWM directly without a WebView.
 This remains a pre-release prototype. See the [current status and release checklist](docs/RELEASE-READINESS.md)
 for implemented behavior, known limitations, and outstanding validation.
 
-## Run
+## Download and updates
+
+[GitHub releases](https://github.com/omar908/stage-manager-prototype/releases) provide
+a per-user Windows x64 installer and a portable ZIP after a version tag is published.
+The executable is console-free and includes the VC++ runtime statically. Exit the
+existing app normally before installing, uninstalling, or manually replacing it.
+
+**Menu → Updates** and **Settings → Advanced → Check for updates** open the same
+update window. Automatic checks default to On and can be disabled in Advanced;
+manual checks remain available. Installation always requires confirmation. The
+project's update key authenticates downloads; it is not a Windows publisher
+certificate, so Windows warnings can still appear.
+
+See [release/update architecture and maintainer instructions](docs/UPDATES-AND-RELEASES.md)
+and [manual update checks](tests/liveness/UPDATES-AND-RELEASES.md).
+
+## Build from source
 
 Requires Rust stable and the Windows MSVC build tools. No administrator rights,
-WebView, Node.js, startup registration, or application network requests.
+WebView, Node.js, or startup registration. Optional HTTPS requests check/download
+GitHub releases; no window titles, layouts, or preferences are uploaded.
 
 ```powershell
 cargo build --release --locked
@@ -314,7 +331,7 @@ desktop. Fixture journals stay in a printed temporary directory for inspection.
 
 CI checks formatting, lints, unit tests, and release compilation and uploads an
 unsigned prototype executable. Interactive DWM smoke tests are manual/local.
-No release publishing, launch-at-sign-in registration, or installer has been added. Startup window collection is separate from launching at sign-in.
+Tagged releases build a per-user installer, portable ZIP, and verified update feed. PR CI also validates packaging without signing secrets. Launch-at-sign-in registration remains separate and unimplemented.
 
 ## Modules
 

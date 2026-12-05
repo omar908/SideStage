@@ -68,7 +68,7 @@ impl State {
         }
     }
     pub(super) unsafe fn ensure_advanced(&mut self, h: HWND, index: usize) {
-        if self.category == 4 && index < 2 {
+        if self.category == 4 && index < 3 {
             let count = KEYS.iter().filter(|k| k.category() == 4).count() as i32;
             self.ensure_span(h, count * 140 + index as i32 * 40, 32);
         }
@@ -110,7 +110,7 @@ impl State {
                     );
                 }
             }
-            for id in [DIAGNOSTICS, REPAIR] {
+            for id in [DIAGNOSTICS, REPAIR, UPDATES] {
                 SendMessageW(
                     GetDlgItem(self.pane, id as i32),
                     WM_SETFONT,
@@ -191,7 +191,7 @@ impl State {
             .iter()
             .filter(|k| k.category() == self.category)
             .count() as i32;
-        let content = self.px(count * 140 + if self.category == 4 { 92 } else { 0 });
+        let content = self.px(count * 140 + if self.category == 4 { 132 } else { 0 });
         self.offset = self.offset.clamp(0, (content - height).max(0));
         let info = SCROLLINFO {
             cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
@@ -253,7 +253,7 @@ impl State {
                 index += 1;
             }
         }
-        for (n, id) in [DIAGNOSTICS, REPAIR].into_iter().enumerate() {
+        for (n, id) in [DIAGNOSTICS, REPAIR, UPDATES].into_iter().enumerate() {
             set_visibility(
                 GetDlgItem(self.pane, id as i32),
                 if self.category == 4 {

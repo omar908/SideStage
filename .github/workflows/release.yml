@@ -1,0 +1,73 @@
+name: GitHub release
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing vMAJOR.MINOR.PATCH tag on main
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Validate release tag and main ancestry
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Expected vMAJOR.MINOR.PATCH' }
+          $version = $Matches[1]
+          $package = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+          if ($version -ne $package) { throw 'Release tag does not match Cargo.toml' }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'Release commit must be merged into main first' }
+          "RELEASE_TAG=$env:RELEASE_TAG" >> $env:GITHUB_ENV
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --all-features
+      - name: Build executable, installer and portable archive
+        shell: pwsh
+        run: ./release/build-release.ps1
+      - name: Sign and verify update metadata
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if (!$env:UPDATE_SIGNING_KEY) { throw 'UPDATE_SIGNING_KEY is required; unsigned update feeds are never published' }
+          $dist = "target/dist/$env:RELEASE_VERSION"
+          ./target/release/release-tool.exe sign $env:RELEASE_VERSION "$dist/stage-manager-prototype.exe" $dist
+          if ($LASTEXITCODE -ne 0) { throw 'Update signing failed' }
+          ./target/release/release-tool.exe verify $dist "$dist/stage-manager-prototype.exe" 0.0.0
+          if ($LASTEXITCODE -ne 0) { throw 'Update verification failed' }
+          Get-ChildItem -LiteralPath $dist -File | Where-Object Name -ne SHA256SUMS.txt | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -LiteralPath "$dist/SHA256SUMS.txt" -Encoding utf8NoBOM
+      - name: Publish complete release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @(Get-ChildItem "target/dist/$env:RELEASE_VERSION" -File | ForEach-Object FullName)
+          gh release create $env:RELEASE_TAG $assets --draft --verify-tag --generate-notes --title "Stage Manager $env:RELEASE_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed; no release was published' }
+          gh release edit $env:RELEASE_TAG --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed; inspect the draft' }

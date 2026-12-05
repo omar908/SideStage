@@ -89,6 +89,12 @@ mod title_tooltip;
 mod tracking;
 #[cfg(windows)]
 mod ui;
+#[cfg(windows)]
+mod update_install;
+#[cfg(windows)]
+mod update_window;
+#[cfg(windows)]
+mod updater;
 mod watchdog;
 mod window_actions;
 #[cfg(windows)]
@@ -113,6 +119,7 @@ fn main() {
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("--apply-update") => update_install::apply(&args[2..]),
         Some("--demo") => demo::run(),
         Some("--guard") => recovery::guard(&args[2..]),
         Some("--smoke-test") => {
@@ -121,7 +128,7 @@ fn run() -> Result<(), String> {
         }
         Some("--test-worker") => smoke::worker(&args[2..]),
         Some("--help") => {
-            println!("stage-manager-prototype [--recover | --smoke-test | --idle-benchmark | --live-benchmark | --demo]\nRun without arguments for the sidebar. No startup registration or network access.");
+            println!("stage-manager-prototype [--recover | --smoke-test | --idle-benchmark | --live-benchmark | --demo]\nRun without arguments for the sidebar. No startup registration. Optional HTTPS update checks; installation asks first.");
             Ok(())
         }
         None | Some("--recover") | Some("--idle-benchmark") | Some("--live-benchmark") => {

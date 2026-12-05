@@ -13,7 +13,7 @@ pub enum Mode {
 impl Mode {
     pub fn from_argument(argument: Option<&str>) -> Self {
         match argument {
-            None | Some("--demo") => Self::Interactive,
+            None | Some("--demo" | "--apply-update") => Self::Interactive,
             Some("--guard" | "--test-worker") => Self::Background,
             Some(_) => Self::Command,
         }
@@ -56,6 +56,10 @@ mod tests {
     fn normal_and_demo_launches_do_not_attach_a_terminal() {
         assert_eq!(Mode::from_argument(None), Mode::Interactive);
         assert_eq!(Mode::from_argument(Some("--demo")), Mode::Interactive);
+        assert_eq!(
+            Mode::from_argument(Some("--apply-update")),
+            Mode::Interactive
+        );
     }
     #[test]
     fn recovery_workers_never_attach_or_show_interactive_errors() {
