@@ -23,6 +23,8 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Stage Manager prototype con
 VIAddVersionKey "FileDescription" "SideStage per-user installer"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
+!define MUI_ICON "..\assets\branding\SideStage.ico"
+!define MUI_UNICON "..\assets\branding\SideStage.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\SideStage.exe"
 !insertmacro MUI_PAGE_WELCOME

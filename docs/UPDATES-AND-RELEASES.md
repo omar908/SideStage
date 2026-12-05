@@ -17,7 +17,7 @@ explicit updater migration strategy.
 ## Distribution and trust
 
 The public repository is omar908/stage-manager-prototype. Cargo.toml and Cargo.lock
-carry the application version (currently 0.1.0). A vMAJOR.MINOR.PATCH tag must match
+carry the application version (currently 0.1.1). A vMAJOR.MINOR.PATCH tag must match
 that version and point to a commit already merged into main. release.yml validates
 this, repeats formatting/Clippy/tests, builds Windows x64, validates PE architecture,
 GUI subsystem and static CRT, and compiles a per-user installer and portable ZIP.
@@ -110,8 +110,8 @@ retained beside the app.
 
 1. Merge the feature and validate the build manually. Complete the separate
    recovery release-readiness checks before inviting general users.
-2. v0.1.0 is already published. After manual acceptance, bump the package/lock version
-   to 0.1.1 in a PR, merge, then tag the merged commit as v0.1.1.
+2. v0.1.0 is already published. The package/lock version is prepared as 0.1.1.
+   Merge the PR after validation, then tag the merged commit as v0.1.1.
 3. For later releases, update Cargo.toml and Cargo.lock together on a PR, merge,
    then push a matching version tag. The release workflow publishes all assets.
 4. Install/run the first release, then publish a strictly newer version to test

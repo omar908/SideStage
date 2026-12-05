@@ -29,6 +29,7 @@ impl Window {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(procedure),
             hInstance: instance,
+            hIcon: platform::app_icon(),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             hbrBackground: GetSysColorBrush(COLOR_WINDOW),
             lpszClassName: class.as_ptr(),

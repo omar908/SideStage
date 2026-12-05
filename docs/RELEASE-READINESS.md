@@ -7,10 +7,10 @@ performance results remain historical evidence, not current acceptance claims.
 
 - v0.1.0 was published successfully and installed by the user.
 - Installer, manual update checks, and automatic-check opt-out were manually accepted.
-- The first real two-version **Install and restart** test is still pending. Prepare
-  v0.1.1 after these changes are tested; this branch keeps version 0.1.0.
+- The first real two-version **Install and restart** test is still pending.
+  v0.1.1 is prepared on this branch; tag only after the PR is merged.
 - The selected product name is **SideStage**, a Windows window manager inspired by
-  macOS Stage Manager. The user is refining the application icon separately.
+  macOS Stage Manager. The user supplied the final charcoal/mint window-stack SVG.
 
 ## Implemented
 
@@ -49,7 +49,8 @@ feature-specific evidence and procedures live in ../tests/liveness/.
   v0.1.0 feed is published; the two-version install/restart test remains pending.
 - Windows publisher signing is intentionally not included. Update signatures do
   not remove Windows publisher/SmartScreen warnings.
-- The final application icon is pending. No logo is added to the sidebar.
+- The app, installer, and uninstaller use the supplied SideStage icon. The user
+  manually accepted the icon and startup settings. No logo is added to the sidebar.
 - Task Manager approval storage is Windows-specific; its handling is isolated and
   rejects unknown formats. Real sign-in and OS toggle checks remain manual.
 
@@ -68,9 +69,12 @@ feature-specific evidence and procedures live in ../tests/liveness/.
 - [ ] Review lifecycle, painting, and shared-action ownership for concrete defects;
       retain token checks and recovery safeguards.
 - [x] Choose SideStage, GitHub-hosted installer/portable distribution, and free update signatures.
-- [ ] Finish the application icon (user-owned artwork).
-- [ ] Manually test SideStage naming, installer upgrade, Start with Windows, Task Manager
-      toggles and sign-in, and collection opt-out. See [startup checks](../tests/liveness/SIDESTAGE-STARTUP.md).
+- [x] Integrate the user-supplied SVG as a multi-resolution Windows icon.
+- [x] User manually accepted the application icon and startup settings.
+- [x] User manually accepted flyout toggling in preview and icon-only modes.
+- [ ] Complete any remaining installer-upgrade, sign-in, Task Manager, and OS-specific
+      cases from the [startup checklist](../tests/liveness/SIDESTAGE-STARTUP.md);
+      general Settings acceptance does not claim every matrix case.
 - [x] Add tagged release publishing and installation/removal/recovery instructions.
 - [x] Publish the first signed update feed (v0.1.0).
 - [ ] Publish v0.1.1 and test updating from installed v0.1.0 end to end.

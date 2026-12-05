@@ -1,7 +1,9 @@
 # SideStage branding and Windows startup
 
-Manual checks pending for this branch. Do not run the updater against another 0.1.0
-build expecting an update: the protocol requires a strictly newer version.
+The user manually accepted the icon and startup settings before the v0.1.1 bump.
+The detailed cases below remain the extended checklist; not every OS/sign-in case
+has been individually reported. Test the real update from v0.1.0 after v0.1.1 is
+published: a local same-version build cannot exercise a strictly newer release.
 
 1. Exit the installed app normally. Install the new SideStage setup. Confirm the
    existing install folder is reused, SideStage.exe and Start menu/Apps names are
