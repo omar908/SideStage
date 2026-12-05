@@ -607,7 +607,6 @@ impl App {
     pub(super) unsafe fn paint_app_tiles(&self) {
         let paint = self.visuals.begin();
         let dc = paint.dc;
-        let mut opaque = Vec::new();
         let mut client = RECT::default();
         GetClientRect(self.window, &mut client);
         if self.auto_hide.hidden {
@@ -618,7 +617,7 @@ impl App {
                 bottom: client.bottom,
             };
             paint.edge_hint(edge);
-            paint.finish(&[]);
+            paint.finish();
             return;
         }
         paint.sidebar_frame(client);
@@ -783,7 +782,6 @@ impl App {
                 };
                 paint.opaque(icon, self.visuals.panel());
                 crate::group_icon::draw(dc, icon, self.visuals.text(), false);
-                paint.record_opaque(icon, &mut opaque);
             } else if let Some(p) = self
                 .previews
                 .iter()
@@ -796,7 +794,6 @@ impl App {
                     bottom: a[1] + self.px(34),
                 };
                 paint.opaque(icon, self.visuals.panel());
-                paint.record_opaque(icon, &mut opaque);
                 p.chrome
                     .draw_icon(dc, a[0] + self.px(8), a[1] + self.px(7), self.px(26));
             }
@@ -820,7 +817,6 @@ impl App {
                     bottom: r[3],
                 };
                 paint.opaque(border, self.visuals.panel());
-                paint.record_opaque(border, &mut opaque);
                 if let Some(label) = crate::custom_groups::id(&t.key).and_then(|id| {
                     self.custom_members(id)
                         .into_iter()
@@ -855,7 +851,7 @@ impl App {
         }
         self.paint_group_drop(&paint);
         RestoreDC(dc, saved);
-        paint.finish(&opaque);
+        paint.finish();
     }
     pub(super) unsafe fn activate_app(
         &mut self,

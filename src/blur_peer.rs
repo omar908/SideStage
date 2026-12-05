@@ -107,7 +107,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let mut r = RECT::default();
             GetClientRect(h, &mut r);
             paint.whole_backing(r, style.panel());
-            paint.finish(&[]);
+            paint.finish();
         }
         return 0;
     }

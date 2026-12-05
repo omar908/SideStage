@@ -42,3 +42,12 @@ Run cargo fmt --all --check, cargo clippy --locked --all-targets --all-features 
 - Native buffered-paint tests verify visible icon alpha after the drawing clip is restored, including partial/full toolbar occlusion and bottom clipping at 100%, 150%, and 225% scales.
 - Follow-up: check the thin strips above and below Menu and + All against light and dark desktop backgrounds. Buffered background fills now write premultiplied color and alpha together across child-window clipping holes; a native regression covers excluded toolbar rectangles and nonzero buffer origins. Visual confirmation pending.
 - Manual follow-up passed: the updated build no longer shows black strips around Menu and + All.
+
+## Active-marker clipping follow-up
+
+- A native pixel regression reproduced the active marker setting opaque alpha above the content viewport even though GDI had clipped its color drawing. This can create a thin black strip behind the fixed toolbar; it is separate from the previously corrected icon/background paths.
+- Active-marker alpha now uses the same visible clip as drawing. The regression covers top/bottom clipping at 100%, 150%, and 225% scaling, together with app/group icon clipping.
+- The background regression also inspects pixels after queued GDI work has flushed; that check passed before this change, so no background-fill redesign was made.
+- Manual follow-up pending: activate a group and scroll its active tile behind Menu/+ All and the bottom edge. Check narrow previews, the icon rail, and group switching, including ChatGPT.
+
+- Manual acceptance after centralizing opacity: the user confirmed toolbar scrolling, flyout/Spread, and hover peek work, with no black artifacts. See OPACITY-CLIPPING.md for the full audit and coverage.

@@ -79,6 +79,7 @@ impl App {
     pub(super) unsafe fn block_tracking(&mut self) {
         let first = !self.tracking.blocked();
         self.tracking.block();
+        self.session.cancel_activation_checks();
         self.ignore_minimize.clear();
         self.wake_refresh.cancel();
         KillTimer(self.window, TIMER);
@@ -98,6 +99,7 @@ impl App {
         self.session.pulse();
         if !self.tracking.suspended() {
             self.tracking.suspend();
+            self.session.cancel_activation_checks();
             self.ignore_minimize.clear();
             self.clear_tracking_events();
             for pending in self

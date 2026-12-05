@@ -607,6 +607,86 @@ pub fn refresh_maximized(h: HWND) -> Result<(), String> {
     Ok(())
 }
 
+/// Read actual settled bounds without moving or focusing the source.
+pub struct ActivationObservation {
+    pub maximized: bool,
+    pub interacting: bool,
+    pub correction: Option<[i32; 4]>,
+    pub details: String,
+}
+pub fn activation_observation(h: HWND) -> Result<ActivationObservation, String> {
+    unsafe {
+        let maximized = IsZoomed(h) != 0;
+        let mut gui = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let thread = GetWindowThreadProcessId(h, null_mut());
+        let interacting =
+            GetGUIThreadInfo(thread, &mut gui) != 0 && gui.flags & GUI_INMOVESIZE != 0;
+        if !maximized || IsIconic(h) != 0 || IsWindowVisible(h) == 0 {
+            return Ok(ActivationObservation {
+                maximized: false,
+                interacting,
+                correction: None,
+                details: format!("maximized={maximized}, iconic={}", IsIconic(h) != 0),
+            });
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r) == 0 {
+            return Err(err("Read activated window bounds"));
+        }
+        let outer = [r.left, r.top, r.right, r.bottom];
+        let mut visible = RECT::default();
+        // DWM frame bounds exclude invisible resize borders. If unavailable, do
+        // not guess margins and risk shrinking a correctly maximized application.
+        if DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            &mut visible as *mut _ as _,
+            size_of::<RECT>() as u32,
+        ) < 0
+        {
+            return Err("Activated window has no DWM frame bounds".into());
+        }
+        let visible = [visible.left, visible.top, visible.right, visible.bottom];
+        let work = work_area(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST))
+            .ok_or("Activated window monitor is unavailable")?;
+        Ok(ActivationObservation {
+            maximized: true,
+            interacting,
+            correction: crate::activation_bounds::correction(outer, visible, work),
+            details: format!(
+                "outer={outer:?}; visible={visible:?}; work={work:?}; dpi={}",
+                GetDpiForWindow(h)
+            ),
+        })
+    }
+}
+
+/// Correct only the outer frame; do not restore/maximize again or change focus,
+/// z-order, normal placement, custom-group membership, or recovery baseline.
+pub fn fit_activated_maximized(h: HWND, target: [i32; 4]) -> Result<(), String> {
+    unsafe {
+        if IsZoomed(h) == 0 || IsIconic(h) != 0 {
+            return Ok(());
+        }
+        if SetWindowPos(
+            h,
+            null_mut(),
+            target[0],
+            target[1],
+            target[2].saturating_sub(target[0]),
+            target[3].saturating_sub(target[1]),
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        ) == 0
+        {
+            return Err(err("Fit activated maximized window to work area"));
+        }
+    }
+    Ok(())
+}
+
 fn activation_placements(mut placement: WINDOWPLACEMENT) -> Vec<WINDOWPLACEMENT> {
     if placement.showCmd != SW_SHOWMAXIMIZED as u32 {
         return vec![placement];
@@ -836,6 +916,49 @@ impl Drop for Thumbnail {
 #[cfg(test)]
 mod activation_tests {
     use super::*;
+    #[test]
+    fn native_maximized_frame_correction_preserves_normal_placement_and_does_not_focus() {
+        unsafe {
+            // No WS_VISIBLE: this fixture cannot cover or manipulate the user's windows.
+            let h = CreateWindowExW(
+                0,
+                windows_sys::core::w!("STATIC"),
+                windows_sys::core::w!("activation-bounds-fixture"),
+                WS_OVERLAPPEDWINDOW | WS_MAXIMIZE,
+                200,
+                180,
+                640,
+                480,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            );
+            assert!(!h.is_null());
+            let foreground = GetForegroundWindow();
+            let mut before = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            assert_ne!(GetWindowPlacement(h, &mut before), 0);
+            assert_ne!(IsZoomed(h), 0);
+            fit_activated_maximized(h, [300, 100, 1300, 800]).unwrap();
+            let mut actual = RECT::default();
+            assert_ne!(GetWindowRect(h, &mut actual), 0);
+            let mut after = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            assert_ne!(GetWindowPlacement(h, &mut after), 0);
+            let rect = |r: RECT| [r.left, r.top, r.right, r.bottom];
+            assert_eq!(rect(actual), [300, 100, 1300, 800]);
+            assert_eq!(rect(after.rcNormalPosition), rect(before.rcNormalPosition));
+            assert_ne!(IsZoomed(h), 0);
+            assert_eq!(GetForegroundWindow(), foreground);
+            DestroyWindow(h);
+        }
+    }
+
     #[test]
     fn maximized_activation_recalculates_after_restoring_normal_monitor_geometry() {
         let original = WINDOWPLACEMENT {

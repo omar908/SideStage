@@ -1048,7 +1048,6 @@ impl State {
         let dc = paint.dc;
         let mut client = RECT::default();
         GetClientRect(h, &mut client);
-        let mut opaque = Vec::new();
         // One contained backing gives the flyout its own visual boundary, independent of focus.
         paint.whole_backing(client, self.visuals.panel());
         let footer = RECT {
@@ -1092,8 +1091,8 @@ impl State {
         SelectObject(dc, self.font);
         SetBkMode(dc, TRANSPARENT as i32);
         if self.spread {
-            let opaque = self.paint_spread(&paint);
-            paint.finish(&opaque);
+            self.paint_spread(&paint);
+            paint.finish();
             return;
         }
         let canvas = self.canvas(h);
@@ -1135,13 +1134,6 @@ impl State {
                 bottom: a[3],
             };
             paint.opaque(r, self.visuals.panel());
-            let clipped = spatial_model::intersection(*a, canvas);
-            opaque.push(RECT {
-                left: clipped[0],
-                top: clipped[1],
-                right: clipped[2],
-                bottom: clipped[3],
-            });
             FrameRect(
                 dc,
                 &r,
@@ -1180,7 +1172,7 @@ impl State {
             }
         }
         RestoreDC(dc, saved);
-        paint.finish(&opaque);
+        paint.finish();
         if self.list_visible && !self.spread {
             RedrawWindow(
                 GetDlgItem(h, WINDOWS as i32),

@@ -70,8 +70,10 @@ impl DetailPreview {
             .filter(|source| source.available() && crate::spatial_model::contains(self.area, x, y))
             .map(|m| m.handle)
     }
-    pub unsafe fn paint(&self, paint: &Paint<'_>, style: &Style) -> Option<RECT> {
-        let source = self.source.as_ref()?;
+    pub unsafe fn paint(&self, paint: &Paint<'_>, style: &Style) {
+        let Some(source) = self.source.as_ref() else {
+            return;
+        };
         let rect = |a: Rect| RECT {
             left: a[0],
             top: a[1],
@@ -97,7 +99,7 @@ impl DetailPreview {
             },
         );
         if self.image[2] <= self.image[0] || self.image[3] <= self.image[1] {
-            return None;
+            return;
         }
         paint.opaque(rect(self.image), style.panel());
         if let Some(renderer) = &self.renderer {
@@ -118,7 +120,6 @@ impl DetailPreview {
                 },
             );
         }
-        Some(rect(self.image))
     }
 }
 

@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod activation_bounds;
 mod adaptive_layout;
 #[cfg(windows)]
 mod appearance;
@@ -45,6 +46,8 @@ mod groups;
 #[cfg(windows)]
 mod launch;
 mod model;
+#[cfg(windows)]
+mod paint_alpha;
 mod panel_background;
 mod panel_geometry;
 mod parking;
