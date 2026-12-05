@@ -23,8 +23,9 @@ pub enum Key {
     Monitor,
     Startup,
     Updates,
+    StartWithWindows,
 }
-pub const KEYS: [Key; 13] = [
+pub const KEYS: [Key; 14] = [
     Key::Layout,
     Key::Side,
     Key::AutoHide,
@@ -38,6 +39,7 @@ pub const KEYS: [Key; 13] = [
     Key::Monitor,
     Key::Startup,
     Key::Updates,
+    Key::StartWithWindows,
 ];
 pub const CATEGORIES: [&str; 5] = ["Sidebar", "Previews", "Appearance", "Groups", "Advanced"];
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +48,7 @@ pub struct Values {
     pub panel: Options,
     pub auto_hide: bool,
     pub startup: bool,
+    pub start_with_windows: bool,
     pub updates: bool,
     pub peek: bool,
     pub sizes: preview_size::Settings,
@@ -61,6 +64,7 @@ impl Default for Values {
             panel: Default::default(),
             auto_hide: false,
             startup: true,
+            start_with_windows: false,
             updates: true,
             peek: true,
             sizes: Default::default(),
@@ -86,6 +90,7 @@ pub enum Change {
     Monitor(String),
     Startup(bool),
     Updates(bool),
+    StartWithWindows(bool),
 }
 impl Change {
     pub fn key(&self) -> Key {
@@ -103,6 +108,7 @@ impl Change {
             Self::Monitor(_) => Key::Monitor,
             Self::Startup(_) => Key::Startup,
             Self::Updates(_) => Key::Updates,
+            Self::StartWithWindows(_) => Key::StartWithWindows,
         }
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -132,6 +138,7 @@ impl Change {
             Self::Monitor(x) => v.monitor = x.clone(),
             Self::Startup(x) => v.startup = *x,
             Self::Updates(x) => v.updates = *x,
+            Self::StartWithWindows(x) => v.start_with_windows = *x,
         };
         Ok(())
     }
@@ -139,7 +146,12 @@ impl Change {
 impl Key {
     pub fn category(self) -> usize {
         match self {
-            Self::Layout | Self::Side | Self::AutoHide | Self::Target | Self::Startup => 0,
+            Self::Layout
+            | Self::Side
+            | Self::AutoHide
+            | Self::Target
+            | Self::Startup
+            | Self::StartWithWindows => 0,
             Self::Peek | Self::HoverSize | Self::FlyoutSize => 1,
             Self::Background => 2,
             Self::Order => 3,
@@ -159,8 +171,9 @@ impl Key {
             Self::Order => "Group ordering",
             Self::Backend => "Preview backend",
             Self::Monitor => "Sidebar monitor",
-            Self::Startup => "Add all windows on startup",
+            Self::Startup => "Collect open windows on launch",
             Self::Updates => "Check for updates automatically",
+            Self::StartWithWindows => "Start with Windows",
         }
     }
     pub fn choices(self) -> &'static [&'static str] {
@@ -175,7 +188,7 @@ impl Key {
     pub fn toggle(self) -> bool {
         matches!(
             self,
-            Self::AutoHide | Self::Peek | Self::Startup | Self::Updates
+            Self::AutoHide | Self::Peek | Self::Startup | Self::Updates | Self::StartWithWindows
         )
     }
     pub fn numeric(self) -> bool {
@@ -204,6 +217,7 @@ impl Key {
             Self::Backend => self.choices()[usize::from(v.backend == Backend::Wgc)].into(),
             Self::Monitor => v.monitor.clone(),
             Self::Startup => v.startup.to_string(),
+            Self::StartWithWindows => v.start_with_windows.to_string(),
             Self::Updates => v.updates.to_string(),
         }
     }
@@ -245,6 +259,7 @@ impl Key {
             Self::Monitor => Change::Monitor(t.into()),
             Self::Startup => Change::Startup(t.parse().map_err(|_| error())?),
             Self::Updates => Change::Updates(t.parse().map_err(|_| error())?),
+            Self::StartWithWindows => Change::StartWithWindows(t.parse().map_err(|_| error())?),
             Self::Background => return Err("Use the color editor".into()),
         })
     }
@@ -263,7 +278,8 @@ impl Key {
     pub fn help(self) -> &'static str {
         match self {
             Self::Updates => "Check GitHub at startup and every six hours. Downloads and installation require confirmation.",
-            Self::Startup=>"On the next launch, collect open windows and show the desktop after parking. Does not repeat after sleep.",
+            Self::Startup=>"Collect open windows when SideStage launches, then show the desktop. This does not start the app when you sign in.",
+            Self::StartWithWindows=>"Start at Windows sign-in. Off by default. You can also enable or disable SideStage in Task Manager → Startup apps.",
             Self::Target => "0.5–32 logical pixels, or 1px for one physical pixel.",
             Self::HoverSize | Self::FlyoutSize => {
                 "50–200%. Windows scaling applies; available screen space limits size."
@@ -319,6 +335,22 @@ impl Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_startup_and_window_collection_are_independent() {
+        let mut v = Values::default();
+        assert!(v.startup);
+        assert!(!v.start_with_windows);
+        Change::StartWithWindows(true).project(&mut v).unwrap();
+        Change::Startup(false).project(&mut v).unwrap();
+        assert!(v.start_with_windows);
+        assert!(!v.startup);
+        Key::StartWithWindows
+            .default_change("")
+            .project(&mut v)
+            .unwrap();
+        assert!(!v.start_with_windows);
+        assert!(!v.startup);
+    }
     #[test]
     fn both_layout_directions_preserve_auto_hide() {
         for enabled in [false, true] {

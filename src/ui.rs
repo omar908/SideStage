@@ -122,6 +122,7 @@ struct App {
     sidebar_mouse_tracking: bool,
     active_app: Option<String>,
     overview: Option<crate::spatial::Window>,
+    overview_context: crate::spatial_model::OverviewContext,
     dock: Option<crate::dock::Dock>,
     dock_check: Instant,
     fullscreen_app: bool,
@@ -1997,6 +1998,25 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             &mut data,
         );
     }
+    // Windows may deactivate the flyout before delivering the queued button-down.
+    // Snapshot at mouse activation too, without holding a borrow in DefWindowProc.
+    if msg == WM_MOUSEACTIVATE {
+        let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
+        if !ptr.is_null() {
+            if let Ok(mut app) = (*ptr).try_borrow_mut() {
+                let visible = app
+                    .overview
+                    .as_ref()
+                    .filter(|window| window.visible())
+                    .map(|window| window.key());
+                if (l >> 16) as u32 == WM_RBUTTONDOWN {
+                    app.overview_context.capture(visible);
+                } else {
+                    app.overview_context.clear();
+                }
+            }
+        }
+    }
     if msg == WM_SETCURSOR && w as HWND != h {
         let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<App>;
         if !ptr.is_null() {
@@ -2656,6 +2676,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         sidebar_mouse_tracking: false,
         active_app: None,
         overview: None,
+        overview_context: Default::default(),
         dock: None,
         dock_check: Instant::now(),
         fullscreen_app: false,
@@ -2729,7 +2750,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         let h = CreateWindowExW(
             crate::dock::window_styles().0,
             class.as_ptr(),
-            wide("Stage Manager").as_ptr(),
+            wide("SideStage").as_ptr(),
             crate::dock::window_styles().1,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -2782,6 +2803,9 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         app.borrow_mut().layout();
         ShowWindow(h, SW_SHOW);
         if !benchmark {
+            if let Err(error) = crate::start_with_windows::ensure_registered() {
+                app.borrow_mut().notice = format!("Windows startup registration: {error}");
+            }
             PostMessageW(h, startup_ui::MESSAGE, 0, 0);
         }
         let mut msg = std::mem::zeroed();
@@ -2815,6 +2839,25 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                 .as_ref()
                 .map(|w| w.handle)
                 .unwrap_or(null_mut());
+            if msg.message == WM_RBUTTONDOWN {
+                let mut state = app.borrow_mut();
+                let sidebar = msg.hwnd == h || IsChild(h, msg.hwnd) != 0;
+                let visible = state
+                    .overview
+                    .as_ref()
+                    .filter(|window| sidebar && window.visible())
+                    .map(|window| window.key());
+                if !sidebar {
+                    state.overview_context.clear();
+                } else {
+                    state.overview_context.capture(visible);
+                }
+            } else if matches!(
+                msg.message,
+                WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_KEYDOWN | WM_CANCELMODE
+            ) {
+                app.borrow_mut().overview_context.clear();
+            }
             crate::spatial::dismiss_outside(overview, &msg);
             if (update.is_null()
                 || IsWindowVisible(update) == 0
@@ -2832,6 +2875,9 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
             {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+            }
+            if msg.message == WM_RBUTTONUP {
+                app.borrow_mut().overview_context.clear();
             }
         }
         app.borrow_mut().previews.clear();

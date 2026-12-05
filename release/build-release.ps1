@@ -19,15 +19,17 @@ try {
   }
   $dist = Join-Path $root "target/dist/$version"
   New-Item -ItemType Directory -Force -Path $dist | Out-Null
-  $payload = Join-Path $root 'target/release/stage-manager-prototype.exe'
+  $payload = Join-Path $root 'target/release/SideStage.exe'
   python release/check-binary.py $payload
   if ($LASTEXITCODE -ne 0) { throw 'Release binary validation failed' }
   if ((Get-Item -LiteralPath $payload).VersionInfo.ProductVersion -ne $version) { throw 'Executable version does not match package version' }
   Copy-Item -LiteralPath $payload -Destination (Join-Path $dist 'stage-manager-prototype.exe')
-  $installer = Join-Path $dist "StageManager-$version-windows-x86_64-setup.exe"
+  Copy-Item -LiteralPath $payload -Destination (Join-Path $dist 'SideStage.exe')
+  if ((Get-FileHash $payload).Hash -ne (Get-FileHash (Join-Path $dist 'stage-manager-prototype.exe')).Hash) { throw 'Legacy updater alias differs' }
+  $installer = Join-Path $dist "SideStage-$version-windows-x86_64-setup.exe"
   & $compiler /V2 "/DVERSION=$version" "/DPAYLOAD=$payload" "/DOUTPUT=$installer" release/installer.nsi
   if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
-  $portable = Join-Path $dist "StageManager-$version-windows-x86_64-portable.zip"
+  $portable = Join-Path $dist "SideStage-$version-windows-x86_64-portable.zip"
   if (Test-Path -LiteralPath $portable) { Remove-Item -LiteralPath $portable }
   Compress-Archive -LiteralPath @($payload,(Join-Path $root "LICENSE")) -DestinationPath $portable
   Write-Output "Packaged $version into $dist"

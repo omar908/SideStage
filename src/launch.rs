@@ -14,7 +14,9 @@ impl Mode {
     pub fn from_argument(argument: Option<&str>) -> Self {
         match argument {
             None | Some("--demo" | "--apply-update") => Self::Interactive,
-            Some("--guard" | "--test-worker") => Self::Background,
+            Some("--guard" | "--test-worker" | "--startup" | "--register-startup") => {
+                Self::Background
+            }
             Some(_) => Self::Command,
         }
     }
@@ -31,18 +33,18 @@ pub fn attach_console(mode: Mode) {
 
 pub fn report_error(mode: Mode, error: &str) {
     if mode != Mode::Interactive {
-        eprintln!("Stage Manager prototype: {error}");
+        eprintln!("SideStage: {error}");
     } else {
         // A GUI launch has no stderr destination. Keep startup failures visible,
         // without introducing a persistent log.
         let text = crate::platform::wide(&format!(
-            "Stage Manager could not complete the request.\n\n{error}"
+            "SideStage could not complete the request.\n\n{error}"
         ));
         unsafe {
             MessageBoxW(
                 std::ptr::null_mut(),
                 text.as_ptr(),
-                windows_sys::core::w!("Stage Manager"),
+                windows_sys::core::w!("SideStage"),
                 MB_OK | MB_ICONERROR,
             );
         }
@@ -63,7 +65,12 @@ mod tests {
     }
     #[test]
     fn recovery_workers_never_attach_or_show_interactive_errors() {
-        for argument in ["--guard", "--test-worker"] {
+        for argument in [
+            "--guard",
+            "--test-worker",
+            "--startup",
+            "--register-startup",
+        ] {
             assert_eq!(Mode::from_argument(Some(argument)), Mode::Background);
         }
     }

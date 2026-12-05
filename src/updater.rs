@@ -113,7 +113,7 @@ impl Controller {
         match event {
             Event::Checked(Ok(offer)) => {
                 self.status = if let Some(o) = &offer {
-                    format!("Version {} is available. Installing restores managed windows and restarts Stage Manager.",o.release.manifest().version)
+                    format!("Version {} is available. Installing restores managed windows and restarts SideStage.",o.release.manifest().version)
                 } else {
                     format!("You're up to date (checked {}).", checked_at())
                 };

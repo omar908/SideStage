@@ -34,7 +34,7 @@ pub fn instance_lock() -> Result<Handle, String> {
     let lock = Handle(h);
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return Err(
-            "The prototype is already running. Use Restore all or Ctrl+Alt+F12 in that instance."
+            "SideStage is already running. Use Restore all or Ctrl+Alt+F12 in that instance."
                 .into(),
         );
     }

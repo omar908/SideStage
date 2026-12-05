@@ -9,6 +9,7 @@ impl App {
             panel: self.panel,
             auto_hide: self.auto_hide.enabled,
             startup: self.add_all_on_startup,
+            start_with_windows: crate::start_with_windows::enabled().unwrap_or(false),
             updates: self.automatic_updates,
             peek: self.hover_peek,
             sizes: self.preview_sizes,
@@ -89,6 +90,7 @@ impl App {
             }
             Change::Startup(enabled) => self.add_all_on_startup = enabled,
             Change::Updates(enabled) => self.automatic_updates = enabled,
+            Change::StartWithWindows(enabled) => crate::start_with_windows::set(enabled)?,
             Change::Peek(enabled) => {
                 self.hover_peek = enabled;
                 self.cancel_peek();

@@ -131,7 +131,7 @@ impl Window {
         let handle = CreateWindowExW(
             WS_EX_APPWINDOW | WS_EX_CONTROLPARENT,
             wide("StageManagerPrototype.Settings").as_ptr(),
-            wide("Stage Manager — Settings").as_ptr(),
+            wide("SideStage — Settings").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             info.rcWork.left + 12,
             info.rcWork.top + 12,

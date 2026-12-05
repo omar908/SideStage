@@ -92,7 +92,7 @@ pub(super) unsafe fn handle(ptr: *const RefCell<App>, h: HWND, msg: u32, w: WPAR
             let Some(version) = version else {
                 return true;
             };
-            let text=wide(&format!("Install Stage Manager {version} and restart?\n\nYour managed windows will be restored before updating. Saved preferences and groups are retained.\n\nThis update has a verified project signature, but no Windows publisher signature."));
+            let text=wide(&format!("Install SideStage {version} and restart?\n\nYour managed windows will be restored before updating. Saved preferences and groups are retained.\n\nThis update has a verified project signature, but no Windows publisher signature."));
             if MessageBoxW(
                 h,
                 text.as_ptr(),

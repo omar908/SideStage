@@ -3,6 +3,15 @@
 This is the current status checklist. The original prototype plan and local
 performance results remain historical evidence, not current acceptance claims.
 
+## Release status
+
+- v0.1.0 was published successfully and installed by the user.
+- Installer, manual update checks, and automatic-check opt-out were manually accepted.
+- The first real two-version **Install and restart** test is still pending. Prepare
+  v0.1.1 after these changes are tested; this branch keeps version 0.1.0.
+- The selected product name is **SideStage**, a Windows window manager inspired by
+  macOS Stage Manager. The user is refining the application icon separately.
+
 ## Implemented
 
 - Native Win32/GDI sidebar with DWM previews; WGC remains an experimental comparison.
@@ -16,6 +25,10 @@ performance results remain historical evidence, not current acceptance claims.
   sleep/wake tracking refresh, and appbar reservation repair.
 - Default-on startup collection with opt-out, managed Show desktop/Return, and
   recovery guard, journal, emergency restore, and single-instance protection.
+- SideStage window titles, executable, installer, portable archive, and product metadata.
+  The old updater asset name remains an identical compatibility download.
+- Optional Start with Windows (default Off), visible in Task Manager Startup apps;
+  Windows owns its state. Collect open windows on launch remains separate (default On).
 - Console-free application launches. Explicit commands reuse an existing terminal;
   ordinary startup failures use a dialog. Background recovery workers do not show dialogs.
 
@@ -33,13 +46,14 @@ feature-specific evidence and procedures live in ../tests/liveness/.
   rearranging them across a new configuration.
 - Reopened apps are new windows: closed custom-group slots require explicit replacement.
 - GitHub release packaging and authenticated in-app updates are implemented; the
-  first published feed and two-version install/restart test remain pending.
+  v0.1.0 feed is published; the two-version install/restart test remains pending.
 - Windows publisher signing is intentionally not included. Update signatures do
   not remove Windows publisher/SmartScreen warnings.
-- Product/version metadata is embedded; a custom application icon remains future work.
-- Launch-at-sign-in is not implemented. Startup collection does not register it.
+- The final application icon is pending. No logo is added to the sidebar.
+- Task Manager approval storage is Windows-specific; its handling is isolated and
+  rejects unknown formats. Real sign-in and OS toggle checks remain manual.
 
-## Before a first public release
+## Next release checks
 
 - [x] Manually confirm console-free normal launch, Settings/Diagnostics, window switching, and normal exit.
 - [ ] Confirm emergency restore and visible startup errors on this build.
@@ -53,9 +67,13 @@ feature-specific evidence and procedures live in ../tests/liveness/.
 - [ ] Review keyboard/accessibility behavior in Settings, groups, and the overview.
 - [ ] Review lifecycle, painting, and shared-action ownership for concrete defects;
       retain token checks and recovery safeguards.
-- [ ] Choose release name/version/icon, distribution format, and signing approach.
+- [x] Choose SideStage, GitHub-hosted installer/portable distribution, and free update signatures.
+- [ ] Finish the application icon (user-owned artwork).
+- [ ] Manually test SideStage naming, installer upgrade, Start with Windows, Task Manager
+      toggles and sign-in, and collection opt-out. See [startup checks](../tests/liveness/SIDESTAGE-STARTUP.md).
 - [x] Add tagged release publishing and installation/removal/recovery instructions.
-- [ ] Publish the first signed update feed and manually test a newer version end to end.
+- [x] Publish the first signed update feed (v0.1.0).
+- [ ] Publish v0.1.1 and test updating from installed v0.1.0 end to end.
 
 ## Validation boundaries
 
@@ -67,5 +85,5 @@ and real display hardware. Do not equate passing unit tests with full release re
 
 ## Optional after release
 
-Launch-at-sign-in, Windows publisher signing, top docking, and alternative preview policies
+Windows publisher signing, top docking, and alternative preview policies
 are future choices, not required additions to the current core feature set.

@@ -58,7 +58,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Update signing failed' }
           ./target/release/release-tool.exe verify $dist "$dist/stage-manager-prototype.exe" 0.0.0
           if ($LASTEXITCODE -ne 0) { throw 'Update verification failed' }
-          Get-ChildItem -LiteralPath $dist -File | Where-Object Name -ne SHA256SUMS.txt | Sort-Object Name | ForEach-Object {
+          Get-ChildItem -LiteralPath $dist -File | Where-Object { $_.Name -in @('SideStage.exe','stage-manager-prototype.exe','update.json','update.json.sig') -or $_.Name -like 'SideStage-*-setup.exe' -or $_.Name -like 'SideStage-*-portable.zip' } | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Set-Content -LiteralPath "$dist/SHA256SUMS.txt" -Encoding utf8NoBOM
       - name: Publish complete release
@@ -66,8 +66,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $assets = @(Get-ChildItem "target/dist/$env:RELEASE_VERSION" -File | ForEach-Object FullName)
-          gh release create $env:RELEASE_TAG $assets --draft --verify-tag --generate-notes --title "Stage Manager $env:RELEASE_VERSION"
+          $dist = "target/dist/$env:RELEASE_VERSION"
+          $assets = @(Get-Content "$dist/SHA256SUMS.txt" | ForEach-Object { Join-Path $dist ($_ -split '  ',2)[1] })
+          $assets += "$dist/SHA256SUMS.txt"
+          gh release create $env:RELEASE_TAG $assets --draft --verify-tag --generate-notes --title "SideStage $env:RELEASE_VERSION"
           if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed; no release was published' }
           gh release edit $env:RELEASE_TAG --draft=false --latest
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed; inspect the draft' }

@@ -22,8 +22,8 @@ jobs:
       # provide a usable DWM desktop; do not weaken the test to pass headlessly.
       - uses: actions/upload-artifact@v4
         with:
-          name: stage-manager-prototype-windows
+          name: SideStage-windows
           path: |
-            target/release/stage-manager-prototype.exe
-            target/dist/**/StageManager-*-setup.exe
-            target/dist/**/StageManager-*-portable.zip
+            target/release/SideStage.exe
+            target/dist/**/SideStage-*-setup.exe
+            target/dist/**/SideStage-*-portable.zip

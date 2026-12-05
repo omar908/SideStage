@@ -5,7 +5,7 @@ impl App {
         self.dock_check = Instant::now();
         if !self.session.healthy() {
             return Err(
-                "Recovery guard intervened; restart Stage Manager before restoring docking".into(),
+                "Recovery guard intervened; restart SideStage before restoring docking".into(),
             );
         }
         let dock = self

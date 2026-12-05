@@ -60,7 +60,7 @@ impl Window {
         let handle = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("Stage Manager — Diagnostics").as_ptr(),
+            wide("SideStage — Diagnostics").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             info.rcWork.left + 12,
             info.rcWork.top + 12,

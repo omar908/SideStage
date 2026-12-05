@@ -58,7 +58,7 @@ impl Window {
         let h = CreateWindowExW(
             WS_EX_APPWINDOW | WS_EX_CONTROLPARENT,
             class.as_ptr(),
-            wide("Stage Manager — Updates").as_ptr(),
+            wide("SideStage — Updates").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             info.rcWork.left + 12,
             info.rcWork.top + 12,
@@ -140,7 +140,7 @@ impl Window {
         SetFocus(GetDlgItem(self.handle, UPDATE_CHECK as i32));
     }
     pub unsafe fn update(&self, status: &str, busy: bool, available: bool) {
-        let text=format!("Stage Manager {}\r\n\r\n{status}\r\n\r\nUpdates are verified with the project's update key. Windows publisher signing is not included; Windows warnings may still appear.",crate::updater::CURRENT);
+        let text=format!("SideStage {}\r\n\r\n{status}\r\n\r\nUpdates are verified with the project's update key. Windows publisher signing is not included; Windows warnings may still appear.",crate::updater::CURRENT);
         let control = GetDlgItem(self.handle, STATUS);
         let mut old = vec![0u16; GetWindowTextLengthW(control).max(0) as usize + 1];
         let n = GetWindowTextW(control, old.as_mut_ptr(), old.len() as i32);
