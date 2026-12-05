@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod activation_bounds;
 mod adaptive_layout;
 #[cfg(windows)]
 mod appearance;

@@ -1,3 +1,4 @@
+mod activation_ui;
 mod apps_ui;
 mod auto_hide_ui;
 mod background_ui;
@@ -155,6 +156,7 @@ struct App {
     group_controls: std::collections::HashMap<crate::groups::Id, crate::sections::Group>,
     app_controls: std::collections::HashMap<String, crate::sections::Button>,
     session: Session,
+    activation_timer: bool,
     guard_handle: Option<Handle>,
     last_cpu: u64,
     last_sample: Instant,
@@ -1010,7 +1012,7 @@ impl App {
         self.remember_presented()?;
         self.selected = index;
         let removed = self.previews[index].source.handle;
-        let session = &self.session;
+        let session = &mut self.session;
         crate::model::remove_preview(&mut self.previews, &mut self.selected, |p| {
             session.finish(p.source.handle, p.latest_placement.as_ref())
         })?;
@@ -1049,6 +1051,7 @@ impl App {
                     )
                 })
                 .unwrap_or_else(|| self.notice.clone());
+            let status = format!("{status}\n{}", self.session.activation_report);
             let geometry = self
                 .previews
                 .get(self.selected)
@@ -1945,6 +1948,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         KillTimer(h, 6);
         KillTimer(h, tracking_ui::TIMER);
         KillTimer(h, focus_ui::TIMER);
+        KillTimer(h, activation_ui::TIMER);
         UnregisterHotKey(h, HOTKEY);
         UnregisterHotKey(h, SHOW_PANEL_HOTKEY);
         PostQuitMessage(0);
@@ -2428,7 +2432,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_TIMER => {
-            if w == 5 {
+            if w == activation_ui::TIMER {
+                app.check_activation_bounds();
+            } else if w == 5 {
                 app.tick_peek();
             } else if w == 4 {
                 app.auto_hide_tick();
@@ -2674,6 +2680,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         group_controls: std::collections::HashMap::new(),
         app_controls: std::collections::HashMap::new(),
         session,
+        activation_timer: false,
         guard_handle: if guard_handle.is_null() {
             None
         } else {
@@ -2765,6 +2772,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         }
         let mut msg = std::mem::zeroed();
         loop {
+            app.borrow_mut().sync_activation_timer();
             let result = GetMessageW(&mut msg, null_mut(), 0, 0);
             if result <= 0 {
                 break;

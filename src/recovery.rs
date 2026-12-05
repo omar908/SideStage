@@ -132,6 +132,13 @@ fn open_event(base: &str, suffix: &str) -> Result<Handle, String> {
     }
 }
 
+struct PendingActivation {
+    identity: crate::model::SavedWindow,
+    started: std::time::Instant,
+    progress: crate::activation_bounds::Progress,
+    first_observation: Option<String>,
+}
+
 pub struct Session {
     pub path: PathBuf,
     property: String,
@@ -139,6 +146,8 @@ pub struct Session {
     recovered: Handle,
     stop: Handle,
     pub guard: Child,
+    activations: std::collections::HashMap<u64, PendingActivation>,
+    pub activation_report: String,
 }
 
 impl Session {
@@ -173,6 +182,8 @@ impl Session {
             recovered,
             stop,
             guard,
+            activations: Default::default(),
+            activation_report: "No maximized activation checked yet".into(),
         })
     }
     pub fn pulse(&self) {
@@ -261,6 +272,7 @@ impl Session {
         h: HWND,
         latest: Option<&crate::model::SavedWindow>,
     ) -> Result<crate::parking::Target, String> {
+        self.activations.remove(&(h as usize as u64));
         self.apply_with_baseline(h, 0, false, None)?;
         let original = self.managed(h as usize as u64)?;
         let desired = crate::model::working_placement(&original, latest)?;
@@ -305,13 +317,24 @@ impl Session {
         crate::model::before_minimize(&mut saved);
         self.pulse();
         platform::reveal_for_activation(&saved)?;
+        self.activations.remove(&target);
+        if saved.show == windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED as u32 {
+            self.queue_activation(original);
+        }
         Ok(())
     }
     pub fn focus(&mut self, target: u64) -> Result<(), String> {
         if !self.healthy() {
             return Err("Recovery guard unavailable".into());
         }
-        self.managed(target)?;
+        let identity = self.managed(target)?;
+        if !self.activations.contains_key(&target)
+            && unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed(platform::hwnd(target))
+            } != 0
+        {
+            self.queue_activation(identity);
+        }
         platform::refresh_maximized(platform::hwnd(target))?;
         unsafe {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -331,13 +354,87 @@ impl Session {
         }
         Ok(())
     }
+    fn queue_activation(&mut self, identity: crate::model::SavedWindow) {
+        self.activation_report = format!("Activation {} queued", identity.hwnd);
+        self.activations.insert(
+            identity.hwnd,
+            PendingActivation {
+                identity,
+                started: std::time::Instant::now(),
+                progress: Default::default(),
+                first_observation: None,
+            },
+        );
+    }
+    pub fn has_activation_checks(&self) -> bool {
+        !self.activations.is_empty()
+    }
+    pub fn cancel_activation_checks(&mut self) {
+        self.activations.clear();
+    }
+    pub fn poll_activation_checks(&mut self, presented: &[u64]) -> Result<(), String> {
+        if !self.healthy() {
+            self.activations.clear();
+            return Ok(());
+        }
+        let pending = std::mem::take(&mut self.activations);
+        let mut errors = Vec::new();
+        for (handle, mut task) in pending {
+            if !presented.contains(&handle) || !platform::same_window(&task.identity) {
+                continue;
+            }
+            let result = (|| {
+                let observation = platform::activation_observation(platform::hwnd(handle))?;
+                let sample = observation.details;
+                let first = task.first_observation.get_or_insert_with(|| sample.clone());
+                let step = task.progress.poll(
+                    task.started.elapsed(),
+                    observation.maximized,
+                    observation.interacting,
+                    observation.correction,
+                );
+                self.activation_report =
+                    format!("Activation {handle}: {step:?}; first: {first}; latest: {sample}");
+                match step {
+                    crate::activation_bounds::Step::Wait => Ok(false),
+                    crate::activation_bounds::Step::Correct(target) => {
+                        // Revalidate immediately before the bounded native mutation.
+                        if !self.healthy() || !platform::same_window(&task.identity) { return Ok(true); }
+                        self.pulse();
+                        platform::fit_activated_maximized(platform::hwnd(handle), target)?;
+                        Ok(false)
+                    }
+                    crate::activation_bounds::Step::Timeout => Err(
+                        format!("Maximized window did not settle within the activation bounds check: {sample}")),
+                    _ => Ok(true),
+                }
+            })();
+            match result {
+                Ok(false) => {
+                    self.activations.insert(handle, task);
+                }
+                Ok(true) => {}
+                Err(error) => {
+                    self.activation_report = error.clone();
+                    errors.push(error);
+                }
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+
     /// Normal unmanagement uses working geometry; the on-disk recovery baseline
     /// remains untouched until restoration succeeds and its entry is retired.
     pub fn finish(
-        &self,
+        &mut self,
         target: u64,
         latest: Option<&crate::model::SavedWindow>,
     ) -> Result<(), String> {
+        self.activations.remove(&target);
         if unsafe { WaitForSingleObject(self.recovered.0, 0) } == WAIT_OBJECT_0 {
             // Let the guard finish with the original baseline; never race its restore.
             return self.restore(Some(target));
@@ -354,7 +451,9 @@ impl Session {
         }
         Ok(())
     }
-    pub fn restore(&self, target: Option<u64>) -> Result<(), String> {
+    pub fn restore(&mut self, target: Option<u64>) -> Result<(), String> {
+        self.activations
+            .retain(|handle, _| target.is_some_and(|t| t != *handle));
         if unsafe { WaitForSingleObject(self.recovered.0, 0) } == WAIT_OBJECT_0
             && unsafe { WaitForSingleObject(self.guard.as_raw_handle() as HANDLE, 2000) }
                 != WAIT_OBJECT_0
