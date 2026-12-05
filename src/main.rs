@@ -2,6 +2,7 @@
 
 mod activation_bounds;
 mod adaptive_layout;
+mod app_exclusions;
 #[cfg(windows)]
 mod appearance;
 mod auto_hide;

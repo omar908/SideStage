@@ -4,7 +4,7 @@ A lightweight native Rust window manager for Windows 10/11, inspired by macOS St
 live previews where source applications support them, and recoverable off-screen
 window parking. It uses Win32, GDI, and DWM directly without a WebView.
 
-SideStage is an early release. Version 0.1.0 has been published; the SideStage rename is being prepared for the next release. See the [current status and release checklist](docs/RELEASE-READINESS.md)
+SideStage is an early release. Version 0.1.1 has been published with SideStage branding, and updating from v0.1.0 has been manually verified. See the [current status and release checklist](docs/RELEASE-READINESS.md)
 for implemented behavior, known limitations, and outstanding validation.
 
 ## Download and updates
@@ -22,6 +22,27 @@ certificate, so Windows warnings can still appear.
 
 See [release/update architecture and maintainer instructions](docs/UPDATES-AND-RELEASES.md)
 and [manual update checks](tests/liveness/UPDATES-AND-RELEASES.md).
+
+## Excluded apps
+
+Right-click a window inside its flyout and choose **Exclude this app…** to restore
+all its managed windows and prevent future enrollment. The app stays open. Saved
+custom-group slots remain as disabled **App excluded** placeholders with their layouts.
+
+**Settings → Advanced → Excluded apps…** lists user rules by app name and executable
+path. Select one or more and choose **Allow selected apps** to remove those rules;
+windows remain where they are until a subsequent interaction enrolls them. Rules
+persist across restarts and apply to focus, minimize, Add all, launch collection,
+and manual/group enrollment. Built-in Windows exclusions stay protected.
+
+Rules match the same executable path used for app grouping. Browser profiles sharing
+that executable are excluded together; other installed copies are independent.
+An app update that changes its executable path may require excluding the new path.
+
+**Park this window (keep managed)** only moves it off-screen and keeps memberships.
+**Stop managing this window** restores it and removes its memberships, but permits
+future enrollment. **Remove from this group** affects only that membership.
+**Close window** asks the actual app to close. See [manual checks](tests/liveness/APP-EXCLUSIONS.md).
 
 ## Windows startup
 

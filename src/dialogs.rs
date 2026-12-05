@@ -549,7 +549,7 @@ unsafe fn populate_checklist(list: HWND, items: &[String], selected: Option<&[us
         list,
         LVM_SETEXTENDEDLISTVIEWSTYLE,
         0,
-        (LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize,
+        (LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP) as isize,
     );
     let column = LVCOLUMNW {
         mask: LVCF_WIDTH,

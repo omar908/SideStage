@@ -312,7 +312,10 @@ pub(super) unsafe fn handle(
         None
     };
     if choice == 3 {
-        let windows = open_windows();
+        let windows = open_windows()
+            .into_iter()
+            .filter(|window| !(*ptr).borrow().user_excluded(window.candidate.handle))
+            .collect::<Vec<_>>();
         if windows.is_empty() {
             if let Ok(mut a) = (*ptr).try_borrow_mut() {
                 a.show_error("No eligible open windows are currently on the desktop".into());

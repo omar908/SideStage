@@ -137,7 +137,17 @@ impl State {
             "Check for updates…",
             WS_TABSTOP | BS_PUSHBUTTON as u32,
         )?;
-        for (index, id) in [DIAGNOSTICS, REPAIR, UPDATES].into_iter().enumerate() {
+        self.child(
+            self.pane,
+            EXCLUDED,
+            "BUTTON",
+            "Excluded apps…",
+            WS_TABSTOP | BS_PUSHBUTTON as u32,
+        )?;
+        for (index, id) in [DIAGNOSTICS, REPAIR, UPDATES, EXCLUDED]
+            .into_iter()
+            .enumerate()
+        {
             SetWindowSubclass(
                 GetDlgItem(self.pane, id as i32),
                 Some(focus_control_proc),

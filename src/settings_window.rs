@@ -40,6 +40,7 @@ const RETRY: usize = 600;
 const DIAGNOSTICS: usize = 700;
 const REPAIR: usize = 701;
 const UPDATES: usize = 702;
+const EXCLUDED: usize = 703;
 pub enum Request {
     Change(Change),
     Command(usize),
@@ -355,9 +356,12 @@ impl State {
             }
             return;
         }
-        if (id == DIAGNOSTICS || id == REPAIR || id == UPDATES) && n == BN_CLICKED {
+        if (id == DIAGNOSTICS || id == REPAIR || id == UPDATES || id == EXCLUDED) && n == BN_CLICKED
+        {
             self.commands.push(Request::Command(if id == DIAGNOSTICS {
                 crate::controls::DIAGNOSTICS
+            } else if id == EXCLUDED {
+                crate::controls::EXCLUDED_APPS
             } else if id == UPDATES {
                 crate::controls::UPDATES
             } else {
@@ -788,6 +792,18 @@ mod tests {
                 w.take().as_slice(),
                 [Request::Command(crate::controls::DIAGNOSTICS)]
             ));
+            SendMessageW(
+                w.handle,
+                WM_COMMAND,
+                EXCLUDED | ((BN_SETFOCUS as usize) << 16),
+                0,
+            );
+            assert!(w.take().is_empty());
+            SendMessageW(w.handle, WM_COMMAND, EXCLUDED, 0);
+            assert!(matches!(
+                w.take().as_slice(),
+                [Request::Command(crate::controls::EXCLUDED_APPS)]
+            ));
         }
     }
     #[test]
@@ -908,7 +924,7 @@ mod tests {
             s.offset = 0;
             s.layout(w.handle);
             s.ensure_advanced(w.handle, 1);
-            for (index, id) in [DIAGNOSTICS, REPAIR, UPDATES].iter().enumerate() {
+            for (index, id) in [DIAGNOSTICS, REPAIR, UPDATES, EXCLUDED].iter().enumerate() {
                 s.ensure_advanced(w.handle, index);
                 let mut row = RECT::default();
                 GetWindowRect(GetDlgItem(s.pane, *id as i32), &mut row);

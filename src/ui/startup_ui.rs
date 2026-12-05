@@ -70,7 +70,7 @@ pub(super) unsafe fn handle(ptr: *const RefCell<App>, h: HWND, msg: u32, w: WPAR
         }
         app.startup_targets = platform::windows()
             .into_iter()
-            .filter(|c| IsIconic(platform::hwnd(c.handle)) == 0)
+            .filter(|c| !app.user_excluded(c.handle) && IsIconic(platform::hwnd(c.handle)) == 0)
             .filter_map(|c| custom_ui::SelectionTicket::new(c.handle).map(|t| (c.handle, t)))
             .collect();
         if app.startup_targets.is_empty() {

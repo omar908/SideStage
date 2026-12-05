@@ -31,11 +31,13 @@ pub const PREFS_CHANGED: u32 = WM_APP + 9;
 pub const OPEN_APP: usize = 1;
 pub const OPEN_ONLY: usize = 2;
 pub const PARK_ONE: usize = 3;
+pub const EXCLUDE_APP: usize = 9;
 pub const REMOVE_ONE: usize = 4;
 pub const REMOVE_FROM_GROUP: usize = 5;
 pub const ADD_TO_GROUP: usize = 6;
 pub const CLOSE_ONE: usize = 7;
 pub const REPLACE_CLOSED: usize = 8;
+pub const EXCLUDE_APP_MESSAGE: u32 = WM_APP + 33;
 pub const MANAGE_GROUP: u32 = WM_APP + 22;
 pub const ADD_GROUP_WINDOW: u32 = WM_APP + 23;
 pub const REPLACE_GROUP_WINDOW: u32 = WM_APP + 24;
@@ -1202,12 +1204,14 @@ unsafe fn hide(h: HWND, state: &RefCell<State>) {
     ShowWindow(h, SW_HIDE);
 }
 unsafe fn send(h: HWND, state: &RefCell<State>, action: usize, handle: u64, token: u64) {
-    if matches!(action, OPEN_ONLY | PARK_ONE | CLOSE_ONE | ADD_TO_GROUP)
-        && !state
-            .borrow()
-            .entries
-            .iter()
-            .any(|e| e.data.handle == handle && e.data.token == token && e.data.available())
+    if matches!(
+        action,
+        OPEN_ONLY | PARK_ONE | CLOSE_ONE | ADD_TO_GROUP | EXCLUDE_APP
+    ) && !state
+        .borrow()
+        .entries
+        .iter()
+        .any(|e| e.data.handle == handle && e.data.token == token && e.data.available())
     {
         return;
     }
@@ -1227,6 +1231,12 @@ unsafe fn send(h: HWND, state: &RefCell<State>, action: usize, handle: u64, toke
             hide(h, state);
             PostMessageW(owner, REPLACE_GROUP_WINDOW, group as usize, handle as isize);
         }
+        return;
+    }
+    if action == EXCLUDE_APP {
+        let owner = state.borrow().owner;
+        hide(h, state);
+        PostMessageW(owner, EXCLUDE_APP_MESSAGE, handle as usize, token as isize);
         return;
     }
     if action == ADD_TO_GROUP {
@@ -1390,7 +1400,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     "Open only this window".into(),
                     false,
                 ),
-                crate::dialogs::Item::Action(PARK_ONE as u32, "Park this window".into(), false),
+                crate::dialogs::Item::Action(
+                    PARK_ONE as u32,
+                    "Park this window (keep managed)".into(),
+                    false,
+                ),
                 crate::dialogs::Item::Separator,
                 crate::dialogs::Item::Action(
                     REMOVE_ONE as u32,
@@ -1408,6 +1422,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     false,
                 ),
             );
+            items.push(crate::dialogs::Item::Action(
+                EXCLUDE_APP as u32,
+                "Exclude this app…".into(),
+                false,
+            ));
             items.push(crate::dialogs::Item::Separator);
             items.push(crate::dialogs::Item::Action(
                 CLOSE_ONE as u32,
@@ -2518,6 +2537,48 @@ mod list_tests {
                 "Renamed window"
             );
             assert_eq!(IsWindowVisible(window.handle), 0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod exclusion_tests {
+    use super::*;
+    #[test]
+    fn excluded_group_slot_cannot_open_park_close_add_or_replace() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            {
+                let mut state = window.state.borrow_mut();
+                state.key = "custom-group:1".into();
+                state.update(
+                    window.handle,
+                    vec![Member {
+                        closed: false,
+                        handle: 123,
+                        token: 0,
+                        title: "App excluded — Editor".into(),
+                        frame: [0, 0, 100, 100],
+                        focused: false,
+                        ready: false,
+                    }],
+                    vec![[0, 0, 1920, 1080]],
+                    Backend::Dwm,
+                );
+            }
+            for action in [
+                OPEN_ONLY,
+                PARK_ONE,
+                CLOSE_ONE,
+                ADD_TO_GROUP,
+                EXCLUDE_APP,
+                REPLACE_CLOSED,
+            ] {
+                send(window.handle, &window.state, action, 123, 0);
+                assert!(window.take_actions().is_empty());
+            }
+            send(window.handle, &window.state, REMOVE_FROM_GROUP, 123, 0);
+            assert_eq!(window.take_actions()[0].action, REMOVE_FROM_GROUP);
         }
     }
 }

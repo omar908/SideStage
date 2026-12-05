@@ -39,11 +39,18 @@ unsafe fn replace_inner(
             .find(|e| e.layout.hwnd == handle)
             .ok_or("Placeholder no longer exists")?
             .clone();
+        if app.excluded_apps.contains(&old.app_key) {
+            return Err("Allow this app again in Settings before replacing its saved slot.".into());
+        }
         if custom_ui::marker_matches(&old) {
             return Err("This window is still open; use Edit members instead".into());
         }
         let mut choices = Vec::new();
-        for p in app.previews.iter().filter(|p| p.parking.is_none()) {
+        for p in app
+            .previews
+            .iter()
+            .filter(|p| p.parking.is_none() && !app.user_excluded(p.source.handle))
+        {
             if group
                 .entries
                 .iter()

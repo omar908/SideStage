@@ -20,6 +20,7 @@ impl App {
         c: Candidate,
         mode: crate::enrollment::Intent,
     ) -> Result<(), String> {
+        self.require_allowed(c.handle)?;
         let from_minimize = mode.minimized();
         let source_handle = c.handle;
         if let Some(index) = self

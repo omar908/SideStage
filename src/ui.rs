@@ -5,6 +5,7 @@ mod background_ui;
 mod custom_ui;
 mod dock_ui;
 mod enrollment_ui;
+mod exclusions_ui;
 mod focus_ui;
 mod group_actions;
 mod group_drag_ui;
@@ -152,6 +153,7 @@ struct App {
     active_group: Option<crate::groups::Id>,
     groups: crate::groups::Book,
     custom_groups: crate::custom_groups::Book,
+    excluded_apps: crate::app_exclusions::Book,
     active_custom: Option<u64>,
     custom_buttons: std::collections::HashMap<u64, crate::sections::Button>,
     custom_renderers: std::collections::HashMap<(String, u64, u64), Renderer>,
@@ -221,7 +223,7 @@ impl App {
             (
                 REMOVE,
                 "BUTTON",
-                "Stop managing selected (restore window)",
+                "Stop managing selected window",
                 BS_PUSHBUTTON as u32,
             ),
             (
@@ -391,7 +393,10 @@ impl App {
         }
     }
     unsafe fn refresh_windows(&mut self) {
-        self.candidates = platform::windows();
+        self.candidates = platform::windows()
+            .into_iter()
+            .filter(|c| !self.user_excluded(c.handle))
+            .collect();
         SendMessageW(self.control(SOURCE), CB_RESETCONTENT, 0, 0);
         for c in &self.candidates {
             SendMessageW(
@@ -1122,6 +1127,9 @@ impl App {
         Ok(())
     }
     unsafe fn queue_minimize(&mut self, handle: u64, event_time: u32) {
+        if self.user_excluded(handle) {
+            return;
+        }
         if !self.tracking.accepts_minimize(
             event_time,
             self.ignore_minimize.get(&handle).map(|t| t.elapsed()),
@@ -1228,6 +1236,10 @@ impl App {
         self.verify_parked_sources();
         let pending = std::mem::take(&mut self.pending_minimize);
         for (handle, started) in pending {
+            if self.user_excluded(handle) {
+                self.minimize_groups.remove(&handle);
+                continue;
+            }
             let h = platform::hwnd(handle);
             if IsWindow(h) == 0 {
                 self.minimize_groups.remove(&handle);
@@ -1293,7 +1305,7 @@ impl App {
                             result
                         }
                     }
-                } else if let Some(c) = platform::candidate(h) {
+                } else if let Some(c) = self.allowed_candidate(h) {
                     self.add_source(c, true)
                 } else {
                     continue;
@@ -1476,6 +1488,7 @@ impl App {
             return Err("Emergency hotkey unavailable; switching disabled".into());
         }
         for h in targets {
+            self.require_allowed(*h)?;
             self.session.managed(*h)?;
         }
         self.leave_custom(None)?;
@@ -1487,7 +1500,7 @@ impl App {
         let mut shown = self
             .previews
             .iter()
-            .filter(|p| p.presented)
+            .filter(|p| p.presented && !self.excluded_apps.contains(&p.chrome.app_key))
             .map(|p| p.source.handle)
             .collect::<Vec<_>>();
         let session = &mut self.session;
@@ -2058,6 +2071,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | crate::dock::MESSAGE
             | crate::window_events::MESSAGE
             | crate::window_events::FOREGROUND_MESSAGE
+            | crate::spatial::EXCLUDE_APP_MESSAGE
             | crate::spatial::PREFS_CHANGED
             | crate::spatial::ACTION
             | custom_ui::MANAGE
@@ -2090,6 +2104,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     }
     if let Some(result) = group_drag_ui::handle(ptr, h, msg, w, l) {
         return result;
+    }
+    if exclusions_ui::handle(ptr, h, msg, w, l) {
+        return 0;
     }
     if custom_ui::handle(ptr, h, msg, w, l) {
         return 0;
@@ -2706,6 +2723,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         active_group: None,
         groups: crate::groups::Book::default(),
         custom_groups: prefs.custom_groups,
+        excluded_apps: prefs.excluded_apps,
         active_custom: None,
         custom_buttons: Default::default(),
         custom_renderers: Default::default(),
@@ -2896,6 +2914,7 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
 }
 
 unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) -> bool {
+    let selective;
     {
         let Ok(mut app) = (*ptr).try_borrow_mut() else {
             return false;
@@ -2906,7 +2925,25 @@ unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) -> bool {
         if !app.desktop_gate.eligible(managed, queued, enabled) {
             return false;
         }
-        let open = crate::desktop::has_open_windows();
+        selective = if app.excluded_apps.0.is_empty() {
+            None
+        } else {
+            Some(
+                platform::windows()
+                    .into_iter()
+                    .filter(|c| {
+                        !app.user_excluded(c.handle) && IsIconic(platform::hwnd(c.handle)) == 0
+                    })
+                    .filter_map(|c| {
+                        custom_ui::SelectionTicket::new(c.handle).map(|ticket| (c.handle, ticket))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let open = selective
+            .as_ref()
+            .map(|targets| !targets.is_empty())
+            .unwrap_or_else(crate::desktop::has_open_windows);
         if !app.desktop_gate.begin(managed, queued, enabled, open) {
             app.update_desktop_button();
             return false;
@@ -2917,7 +2954,21 @@ unsafe fn request_show_desktop(ptr: *const RefCell<App>, h: HWND) -> bool {
         }
     }
     // COM can pump messages. Keep App unborrowed so minimize events are not discarded.
-    let result = crate::desktop::invoke();
+    let result = if let Some(targets) = selective {
+        let mut requested = 0;
+        for (handle, ticket) in targets {
+            if ticket.valid() && ShowWindowAsync(platform::hwnd(handle), SW_MINIMIZE) != 0 {
+                requested += 1;
+            }
+        }
+        if requested == 0 {
+            Err("No eligible windows could be minimized; excluded apps were left alone.".into())
+        } else {
+            Ok(())
+        }
+    } else {
+        crate::desktop::invoke()
+    };
     let succeeded = result.is_ok();
     if let Ok(mut app) = (*ptr).try_borrow_mut() {
         app.desktop_gate.complete(result.is_ok());

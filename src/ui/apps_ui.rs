@@ -178,7 +178,7 @@ impl App {
             self.pending_minimize.len(),
             self.tracking.enabled() && self.hotkey && self.session.healthy(),
         );
-        let enabled = eligible && crate::desktop::has_open_windows();
+        let enabled = eligible && self.has_collectible_windows();
         EnableWindow(self.control(SHOW_DESKTOP), enabled.into());
         if let Some(b) = &self.desktop_button {
             b.hint(self.desktop_gate.hint(
@@ -863,6 +863,9 @@ impl App {
         key: &str,
         requested: Option<u64>,
     ) -> Result<(), String> {
+        if self.excluded_apps.contains(key) {
+            return Err(crate::app_exclusions::BLOCKED.into());
+        }
         if let Some(id) = crate::custom_groups::id(key) {
             return self.open_custom(id, requested);
         }
@@ -921,6 +924,7 @@ impl App {
         self.open_window_gesture(handle, None)
     }
     pub(super) unsafe fn show_one(&mut self, handle: u64) -> Result<(), String> {
+        self.require_allowed(handle)?;
         self.cancel_peek();
         self.session.managed(handle)?;
         let index = self
@@ -976,6 +980,7 @@ impl App {
         result
     }
     pub(super) unsafe fn park_member(&mut self, handle: u64) -> Result<(), String> {
+        self.require_allowed(handle)?;
         let original = self.session.managed(handle)?;
         let p = self
             .previews
