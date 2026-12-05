@@ -145,10 +145,18 @@ impl App {
                                 })
                         });
                         Member {
-                            closed: p.is_none() && !marker_matches(e),
+                            closed: !self.excluded_apps.contains(&e.app_key)
+                                && p.is_none()
+                                && !marker_matches(e),
                             handle: e.layout.hwnd,
-                            token: p.map(|p| p.chrome.token).unwrap_or(0),
-                            title: if p.is_some() {
+                            token: if self.excluded_apps.contains(&e.app_key) {
+                                0
+                            } else {
+                                p.map(|p| p.chrome.token).unwrap_or(0)
+                            },
+                            title: if self.excluded_apps.contains(&e.app_key) {
+                                format!("App excluded — {}", e.title)
+                            } else if p.is_some() {
                                 e.title.clone()
                             } else {
                                 format!(
@@ -169,7 +177,8 @@ impl App {
                                     .unwrap_or(layout.normal)
                             },
                             focused: p.is_some() && self.active == Some(e.layout.hwnd),
-                            ready: p.is_some_and(|p| p.parking.is_none()),
+                            ready: !self.excluded_apps.contains(&e.app_key)
+                                && p.is_some_and(|p| p.parking.is_none()),
                         }
                     })
                     .collect()
@@ -187,7 +196,14 @@ impl App {
         self.custom_groups.group(id)?;
         self.capture_app_layouts()?;
         self.leave_custom(None)?;
-        let entries = self.custom_groups.group(id)?.entries.clone();
+        let entries = self
+            .custom_groups
+            .group(id)?
+            .entries
+            .iter()
+            .filter(|e| !self.excluded_apps.contains(&e.app_key))
+            .cloned()
+            .collect::<Vec<_>>();
         for e in &entries {
             if !self
                 .previews
@@ -195,7 +211,7 @@ impl App {
                 .any(|p| p.source.handle == e.layout.hwnd)
                 && marker_matches(e)
             {
-                if let Some(candidate) = platform::candidate(platform::hwnd(e.layout.hwnd)) {
+                if let Some(candidate) = self.allowed_candidate(platform::hwnd(e.layout.hwnd)) {
                     self.track_visible(candidate)?;
                 }
             }
@@ -335,6 +351,9 @@ unsafe fn prompt(
             platform::windows()
                 .into_iter()
                 .filter(|c| {
+                    if app.user_excluded(c.handle) {
+                        return false;
+                    }
                     let h = platform::hwnd(c.handle);
                     if IsIconic(h) != 0 || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != monitor
                     {
@@ -348,7 +367,7 @@ unsafe fn prompt(
         } else {
             app.previews
                 .iter()
-                .filter(|p| p.parking.is_none())
+                .filter(|p| p.parking.is_none() && !app.user_excluded(p.source.handle))
                 .map(|p| p.source.clone())
                 .collect()
         };
@@ -459,7 +478,7 @@ unsafe fn prompt(
                 if !tickets[index].as_ref().is_some_and(|ticket| ticket.valid())
                     || now != identities[index]
                     || now.1.is_none()
-                    || platform::candidate(h).is_none()
+                    || app.allowed_candidate(h).is_none()
                 {
                     return Err(
                         "A selected window closed or changed identity; review the selection again"

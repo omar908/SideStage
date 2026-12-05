@@ -30,7 +30,10 @@ impl App {
     unsafe fn follow_foreground(&mut self, handle: u64, at: u32) -> bool {
         use crate::focus_flow::{Action, Context};
         let h = platform::hwnd(handle);
-        let candidate = platform::candidate(h);
+        if self.user_excluded(handle) {
+            return false;
+        }
+        let candidate = self.allowed_candidate(h);
         let managed = self.previews.iter().find(|p| p.source.handle == handle);
         let action = crate::focus_flow::decide(Context {
             tracking: self.tracking.accepts(at),

@@ -10,6 +10,7 @@ use std::{fs, io::Write, path::PathBuf};
 #[serde(default)]
 pub struct Preferences {
     pub version: u32,
+    pub excluded_apps: crate::app_exclusions::Book,
     pub custom_groups: crate::custom_groups::Book,
     pub preview_width: i32,
     pub layout: Mode,
@@ -29,6 +30,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             version: 1,
+            excluded_apps: Default::default(),
             custom_groups: Default::default(),
             preview_width: crate::sidebar_layout::PREVIEW_WIDTH,
             layout: Mode::Previews,
@@ -49,6 +51,7 @@ impl Default for Preferences {
 impl Preferences {
     fn validate(&self) -> Result<(), String> {
         self.custom_groups.validate()?;
+        self.excluded_apps.validate()?;
         self.preview_sizes.validate()?;
         if self.version != 1 {
             return Err("Unsupported preferences version".into());
@@ -195,6 +198,13 @@ mod tests {
             ..Default::default()
         };
         expected
+            .excluded_apps
+            .add(crate::app_exclusions::Entry {
+                name: "Editor".into(),
+                path: r"C:\Apps\Editor.exe".into(),
+            })
+            .unwrap();
+        expected
             .custom_groups
             .create(
                 "Work",
@@ -241,6 +251,7 @@ mod tests {
         assert_eq!(partial.layout, Mode::Previews);
         assert_eq!(partial.preview_sizes, Default::default());
         assert!(partial.add_all_on_startup);
+        assert!(partial.excluded_apps.0.is_empty());
         partial.validate().unwrap();
         let mut invalid = Preferences {
             preview_width: 1,

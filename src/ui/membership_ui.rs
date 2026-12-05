@@ -14,7 +14,7 @@ pub(super) unsafe fn edit(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Res
         let mut candidates = app
             .previews
             .iter()
-            .filter(|p| p.parking.is_none())
+            .filter(|p| p.parking.is_none() && !app.user_excluded(p.source.handle))
             .map(|p| p.source.clone())
             .collect::<Vec<_>>();
         let monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
@@ -30,7 +30,9 @@ pub(super) unsafe fn edit(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Res
                 candidates.push(c);
             }
         }
-        candidates.retain(|c| !group.entries.iter().any(|e| e.layout.hwnd == c.handle));
+        candidates.retain(|c| {
+            !app.user_excluded(c.handle) && !group.entries.iter().any(|e| e.layout.hwnd == c.handle)
+        });
         candidates.sort_by_key(|c| c.title.to_lowercase());
         (group.name.clone(), group.entries.clone(), candidates)
     };
@@ -83,7 +85,7 @@ pub(super) unsafe fn edit(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Res
         let choice = choices.get(*index).ok_or("Selection changed")?;
         if let Some(c) = &choice.candidate {
             if !choice.ticket.as_ref().is_some_and(|t| t.valid())
-                || platform::candidate(platform::hwnd(c.handle)).is_none()
+                || app.allowed_candidate(platform::hwnd(c.handle)).is_none()
             {
                 return Err(
                     "A selected window closed or changed identity. Reopen Edit members.".into(),

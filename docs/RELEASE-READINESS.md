@@ -7,10 +7,18 @@ performance results remain historical evidence, not current acceptance claims.
 
 - v0.1.0 was published successfully and installed by the user.
 - Installer, manual update checks, and automatic-check opt-out were manually accepted.
-- The first real two-version **Install and restart** test is still pending.
-  v0.1.1 is prepared on this branch; tag only after the PR is merged.
+- v0.1.1 was published successfully. The user manually tested **Install and restart**
+  from installed v0.1.0 to v0.1.1 and reported success. This confirms the first real
+  two-version update; it does not claim offline/failure-path or every OS scenario.
 - The selected product name is **SideStage**, a Windows window manager inspired by
   macOS Stage Manager. The user supplied the final charcoal/mint window-stack SVG.
+
+## Current branch
+
+The user manually tested app exclusions, preserved saved-group placeholders, and
+allowing apps again in Settings, and reported success.
+See [app-exclusion checks](../tests/liveness/APP-EXCLUSIONS.md). Version remains 0.1.1;
+these changes are not part of the already published v0.1.1 release.
 
 ## Implemented
 
@@ -45,8 +53,9 @@ feature-specific evidence and procedures live in ../tests/liveness/.
 - Display topology changes restore windows and pause enrollment rather than silently
   rearranging them across a new configuration.
 - Reopened apps are new windows: closed custom-group slots require explicit replacement.
-- GitHub release packaging and authenticated in-app updates are implemented; the
-  v0.1.0 feed is published; the two-version install/restart test remains pending.
+- GitHub-hosted releases and authenticated in-app updates are published. The real
+  v0.1.0 → v0.1.1 install/restart flow was manually accepted; interrupted/offline
+  update scenarios and additional OS configurations remain separate validation.
 - Windows publisher signing is intentionally not included. Update signatures do
   not remove Windows publisher/SmartScreen warnings.
 - The app, installer, and uninstaller use the supplied SideStage icon. The user
@@ -77,7 +86,7 @@ feature-specific evidence and procedures live in ../tests/liveness/.
       general Settings acceptance does not claim every matrix case.
 - [x] Add tagged release publishing and installation/removal/recovery instructions.
 - [x] Publish the first signed update feed (v0.1.0).
-- [ ] Publish v0.1.1 and test updating from installed v0.1.0 end to end.
+- [x] Publish v0.1.1 and manually confirm Install and restart from installed v0.1.0.
 
 ## Validation boundaries
 

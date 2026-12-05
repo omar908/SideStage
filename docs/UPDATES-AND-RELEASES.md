@@ -110,8 +110,8 @@ retained beside the app.
 
 1. Merge the feature and validate the build manually. Complete the separate
    recovery release-readiness checks before inviting general users.
-2. v0.1.0 is already published. The package/lock version is prepared as 0.1.1.
-   Merge the PR after validation, then tag the merged commit as v0.1.1.
+2. v0.1.0 and v0.1.1 are published; the user confirmed Install and restart
+   from v0.1.0 to v0.1.1. For the next release, bump the version in a PR before tagging.
 3. For later releases, update Cargo.toml and Cargo.lock together on a PR, merge,
    then push a matching version tag. The release workflow publishes all assets.
 4. Install/run the first release, then publish a strictly newer version to test
@@ -149,9 +149,7 @@ state, opt-out/manual retry, actual native file replacement/backups, executable
 architecture, Settings defaults/keyboard scrolling, and native update control
 states. Memory/native file fixtures do not manipulate user windows. The local
 release dry-run compiles packages and signs/verifies metadata without publishing
-or executing an installer. A real two-version update remains manual until releases
-are published; see tests/liveness/UPDATES-AND-RELEASES.md.
+or executing an installer. Additional real-device/update failure scenarios remain manual; see tests/liveness/UPDATES-AND-RELEASES.md.
 
 Manual acceptance: the user tested the installer, manual update checks, and
-automatic-check toggle successfully. The user installed published v0.1.0. A real two-version update remains pending
-until v0.1.1 is published.
+automatic-check toggle successfully. The user installed published v0.1.0. The user confirmed the real v0.1.0 → v0.1.1 Install and restart flow successfully.

@@ -9,7 +9,7 @@ impl WindowAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::RemoveMembership => "Remove from this group (keep managed)",
-            Self::StopManaging => "Stop managing (restore window)",
+            Self::StopManaging => "Stop managing this window",
             Self::CloseWindow => "Close window",
         }
     }

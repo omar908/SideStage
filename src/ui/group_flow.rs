@@ -98,6 +98,7 @@ impl App {
         entry: &Entry,
         scope: Option<u64>,
     ) -> Result<(), String> {
+        self.require_allowed(handle)?;
         let original = self.session.managed(handle)?;
         if !custom_ui::marker_matches(entry) {
             return Err("Window layout identity is no longer valid".into());
@@ -135,6 +136,7 @@ impl App {
         source_group: Option<u64>,
     ) -> Result<(), String> {
         self.cancel_peek();
+        self.require_allowed(handle)?;
         self.session.managed(handle)?;
         self.capture_app_window(handle)?;
         let active = self

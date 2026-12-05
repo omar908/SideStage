@@ -64,3 +64,5 @@ pub const UPDATES: usize = 161;
 pub const UPDATE_CHECK: usize = 162;
 pub const UPDATE_INSTALL: usize = 163;
 pub const UPDATE_RELEASES: usize = 164;
+
+pub const EXCLUDED_APPS: usize = 165;
