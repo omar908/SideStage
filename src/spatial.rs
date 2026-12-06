@@ -38,6 +38,7 @@ pub const ADD_TO_GROUP: usize = 6;
 pub const CLOSE_ONE: usize = 7;
 pub const REPLACE_CLOSED: usize = 8;
 pub const EXCLUDE_APP_MESSAGE: u32 = WM_APP + 33;
+pub const EDIT_GROUP_MEMBERS: u32 = WM_APP + 34;
 pub const MANAGE_GROUP: u32 = WM_APP + 22;
 pub const ADD_GROUP_WINDOW: u32 = WM_APP + 23;
 pub const REPLACE_GROUP_WINDOW: u32 = WM_APP + 24;
@@ -49,6 +50,7 @@ const STATUS: usize = 305;
 const WINDOWS: usize = 306;
 const LIST_TOGGLE: usize = 307;
 const GRID_SCROLL: usize = 308;
+const EDIT_MEMBERS: usize = 311;
 const GROUP_OPTIONS: usize = 309;
 const ROW_REMOVE: usize = 310;
 const EXTRA_ROW_REMOVE: usize = 10000;
@@ -187,6 +189,7 @@ impl Window {
             (OPEN, "Open app", BS_PUSHBUTTON as u32),
             (LIST_TOGGLE, "Hide list", BS_PUSHBUTTON as u32),
             (GROUP_OPTIONS, "Group actions…", BS_PUSHBUTTON as u32),
+            (EDIT_MEMBERS, "Edit members…", BS_PUSHBUTTON as u32),
             (ROW_REMOVE, "Remove", BS_PUSHBUTTON as u32),
             (STATUS, "", SS_NOPREFIX | SS_OWNERDRAW),
             (GRID_SCROLL, "", SBS_VERT as u32),
@@ -449,12 +452,19 @@ impl State {
     fn px(&self, v: i32) -> i32 {
         (v as f64 * self.dpi.max(96) as f64 / 96.).round() as i32
     }
+    fn toolbar_offset(&self) -> i32 {
+        if crate::custom_groups::id(&self.key).is_some() {
+            38
+        } else {
+            0
+        }
+    }
     unsafe fn canvas(&self, h: HWND) -> Rect {
         let mut r = RECT::default();
         GetClientRect(h, &mut r);
         [
             self.px(10),
-            self.px(if r.right < self.px(560) { 88 } else { 52 }),
+            self.px((if r.right < self.px(560) { 88 } else { 52 }) + self.toolbar_offset()),
             if !self.spread && self.list_visible && r.right >= self.px(700) {
                 r.right - self.px(270)
             } else {
@@ -607,6 +617,7 @@ impl State {
                 STATUS,
                 WINDOWS,
                 GROUP_OPTIONS,
+                EDIT_MEMBERS,
                 ROW_REMOVE,
             ] {
                 SendMessageW(GetDlgItem(h, id as i32), WM_SETFONT, font as usize, 1);
@@ -627,7 +638,7 @@ impl State {
                 MoveWindow(
                     GetDlgItem(h, id as i32),
                     x,
-                    self.px(y),
+                    self.px(y + self.toolbar_offset()),
                     width,
                     self.px(28),
                     1,
@@ -643,7 +654,7 @@ impl State {
                 MoveWindow(
                     GetDlgItem(h, id as i32),
                     self.px(x),
-                    self.px(10),
+                    self.px(10 + self.toolbar_offset()),
                     self.px(width),
                     self.px(28),
                     1,
@@ -652,7 +663,7 @@ impl State {
             MoveWindow(
                 GetDlgItem(h, LIST_TOGGLE as i32),
                 r.right - self.px(120),
-                self.px(10),
+                self.px(10 + self.toolbar_offset()),
                 self.px(110),
                 self.px(28),
                 1,
@@ -684,13 +695,7 @@ impl State {
             GetDlgItem(h, STATUS as i32),
             self.px(10),
             r.bottom - self.px(78),
-            (r.right
-                - self.px(if crate::custom_groups::id(&self.key).is_some() {
-                    154
-                } else {
-                    20
-                }))
-            .max(20),
+            (r.right - self.px(20)).max(20),
             self.px(70),
             1,
         );
@@ -702,7 +707,19 @@ impl State {
         MoveWindow(
             GetDlgItem(h, GROUP_OPTIONS as i32),
             r.right - self.px(142),
-            r.bottom - self.px(44),
+            self.px(10),
+            self.px(132),
+            self.px(30),
+            1,
+        );
+        ShowWindow(
+            GetDlgItem(h, EDIT_MEMBERS as i32),
+            if custom { SW_SHOWNA } else { SW_HIDE },
+        );
+        MoveWindow(
+            GetDlgItem(h, EDIT_MEMBERS as i32),
+            r.right - self.px(280),
+            self.px(10),
             self.px(132),
             self.px(30),
             1,
@@ -1078,6 +1095,7 @@ impl State {
             STATUS,
             WINDOWS,
             GROUP_OPTIONS,
+            EDIT_MEMBERS,
             ROW_REMOVE,
         ] {
             if IsWindowVisible(GetDlgItem(h, id as i32)) == 0
@@ -1341,14 +1359,26 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         return 0;
     }
-    if msg == WM_COMMAND && w & 0xffff == GROUP_OPTIONS && (w >> 16) as u32 == BN_CLICKED {
+    if msg == WM_COMMAND
+        && matches!(w & 0xffff, GROUP_OPTIONS | EDIT_MEMBERS)
+        && (w >> 16) as u32 == BN_CLICKED
+    {
         let target = {
             let s = (*ptr).borrow();
             crate::custom_groups::id(&s.key).map(|id| (s.owner, id))
         };
         if let Some((owner, id)) = target {
             hide(h, &*ptr);
-            PostMessageW(owner, MANAGE_GROUP, id as usize, 0);
+            PostMessageW(
+                owner,
+                if w & 0xffff == EDIT_MEMBERS {
+                    EDIT_GROUP_MEMBERS
+                } else {
+                    MANAGE_GROUP
+                },
+                id as usize,
+                0,
+            );
         }
         return 0;
     }
@@ -2649,6 +2679,92 @@ mod app_rule_requests {
             assert_eq!(requests[0].app_rule.as_deref(), Some(r"C:\Apps\Editor.exe"));
             send(window.handle, &window.state, OPEN_ONLY, u64::MAX, 0);
             assert!(window.take_actions().is_empty());
+        }
+    }
+}
+
+#[cfg(test)]
+mod membership_shortcut_tests {
+    use super::*;
+    #[test]
+    fn toolbar_and_row_action_ids_are_distinct() {
+        let ids = [
+            SPREAD,
+            OPEN,
+            ONLY,
+            CLOSE,
+            STATUS,
+            WINDOWS,
+            LIST_TOGGLE,
+            GRID_SCROLL,
+            GROUP_OPTIONS,
+            ROW_REMOVE,
+            EDIT_MEMBERS,
+        ];
+        assert_eq!(
+            ids.iter().collect::<std::collections::HashSet<_>>().len(),
+            ids.len()
+        );
+    }
+    #[test]
+    fn flyout_edit_shortcut_posts_direct_membership_action_for_its_group() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            window.state.borrow_mut().key = "custom-group:42".into();
+            SendMessageW(window.handle, WM_COMMAND, EDIT_MEMBERS, 0);
+            let mut message = MSG::default();
+            assert_ne!(
+                PeekMessageW(
+                    &mut message,
+                    null_mut(),
+                    EDIT_GROUP_MEMBERS,
+                    EDIT_GROUP_MEMBERS,
+                    PM_REMOVE
+                ),
+                0
+            );
+            assert_eq!(message.wParam, 42);
+            assert!(window.take_actions().is_empty());
+        }
+    }
+}
+
+#[cfg(test)]
+mod group_header_tests {
+    use super::*;
+    #[test]
+    fn group_actions_are_at_top_and_clear_both_toolbar_and_preview_at_narrow_and_wide_widths() {
+        unsafe {
+            for width in [360, 900] {
+                let window = Window::new(null_mut()).unwrap();
+                let h = window.handle;
+                window.state.borrow_mut().key = "custom-group:7".into();
+                SetWindowPos(
+                    h,
+                    null_mut(),
+                    0,
+                    0,
+                    width,
+                    640,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                window.state.borrow_mut().layout(h);
+                let rect = |id: usize| {
+                    let mut r = RECT::default();
+                    GetWindowRect(GetDlgItem(h, id as i32), &mut r);
+                    MapWindowPoints(null_mut(), h, &mut r as *mut _ as *mut POINT, 2);
+                    r
+                };
+                let edit = rect(EDIT_MEMBERS);
+                let options = rect(GROUP_OPTIONS);
+                let open = rect(ONLY);
+                let canvas = window.state.borrow().canvas(h);
+                assert!(edit.top >= 0);
+                assert_eq!(edit.top, options.top);
+                assert!(edit.right <= options.left);
+                assert!(edit.bottom <= open.top);
+                assert!(options.bottom < canvas[1]);
+            }
         }
     }
 }

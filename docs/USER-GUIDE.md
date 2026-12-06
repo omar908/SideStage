@@ -104,7 +104,7 @@ Select an app on the left, then choose its membership on the right:
 A group can mix both modes, such as all VS Code windows and only Downloads from Explorer.
 The editor lists staged windows and other eligible open windows. Creating from visible
 windows preselects those on the sidebar monitor; creating from staged windows preselects
-staged sources. Name and save without moving the sources. **Group ⋯ → Edit members…**
+staged sources. Name and save without moving the sources. **Flyout top-right → Edit members…** or **Group ⋯ → Edit members…**
 opens the same editor. Cancel changes nothing; an edited group may be left empty.
 
 A window can belong to multiple groups, with independent saved layouts. Changes to the

@@ -26,6 +26,7 @@ const WINDOWS: i32 = 15;
 const HINT: i32 = 16;
 const SUMMARY: i32 = 17;
 const LABEL: i32 = 18;
+const ALL_SUMMARY: i32 = 19;
 struct State {
     choices: Vec<AppChoice>,
     selected: usize,
@@ -92,6 +93,7 @@ impl State {
             SendMessageW(GetDlgItem(h, APPS), LB_SETCURSEL, self.selected, 0);
         }
         let list = GetDlgItem(h, WINDOWS);
+        ShowWindow(list, SW_HIDE);
         SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
         SendMessageW(list, LVM_DELETECOLUMN, 0, 0);
         if let Some(app) = self.choices.get(self.selected) {
@@ -121,6 +123,11 @@ impl State {
             );
             EnableWindow(GetDlgItem(h, SPECIFIC), 1);
             EnableWindow(list, i32::from(!app.all));
+            ShowWindow(list, if app.all { SW_HIDE } else { SW_SHOWNA });
+            ShowWindow(
+                GetDlgItem(h, ALL_SUMMARY),
+                if app.all { SW_SHOWNA } else { SW_HIDE },
+            );
             let hint = if app.all {
                 "All eligible open windows of this app belong to the group, including future windows. Minimizing parks a window without removing the app. Closed apps are not launched."
             } else {
@@ -145,12 +152,14 @@ impl State {
             EnableWindow(GetDlgItem(h, ALL), 0);
             EnableWindow(GetDlgItem(h, SPECIFIC), 0);
             EnableWindow(list, 0);
+            ShowWindow(GetDlgItem(h, ALL_SUMMARY), SW_HIDE);
         }
         self.summary(h);
         self.syncing = false;
         self.layout(h);
     }
     unsafe fn layout(&mut self, h: HWND) {
+        self.visuals.style_list_view(GetDlgItem(h, WINDOWS));
         let dpi = GetDpiForWindow(h).max(96);
         let scale = dpi as f64 / 96.;
         let px = |v: i32| (v as f64 * scale).round() as i32;
@@ -174,7 +183,17 @@ impl State {
                 wide("Segoe UI").as_ptr(),
             );
             for id in [
-                NAME, APPS, ALL, SPECIFIC, WINDOWS, HINT, SUMMARY, LABEL, 1, 2,
+                NAME,
+                APPS,
+                ALL,
+                SPECIFIC,
+                WINDOWS,
+                ALL_SUMMARY,
+                HINT,
+                SUMMARY,
+                LABEL,
+                1,
+                2,
             ] {
                 SendMessageW(GetDlgItem(h, id), WM_SETFONT, self.font as usize, 1);
             }
@@ -195,6 +214,13 @@ impl State {
             (SPECIFIC, right, px(84), width, px(26)),
             (HINT, right, px(116), width, px(108)),
             (WINDOWS, right, px(232), width, (r.bottom - px(330)).max(1)),
+            (
+                ALL_SUMMARY,
+                right,
+                px(232),
+                width,
+                (r.bottom - px(330)).max(1),
+            ),
             (SUMMARY, px(12), r.bottom - px(88), r.right - px(24), px(36)),
             (1, r.right - px(260), r.bottom - px(44), px(148), px(32)),
             (2, r.right - px(102), r.bottom - px(44), px(90), px(32)),
@@ -303,8 +329,18 @@ unsafe fn create(
             "Specific windows",
             WS_TABSTOP | BS_AUTORADIOBUTTON as u32,
         ),
-        (HINT, "STATIC", "", 0),
+        (
+            HINT,
+            "EDIT",
+            "",
+            WS_TABSTOP
+                | WS_VSCROLL
+                | ES_MULTILINE as u32
+                | ES_READONLY as u32
+                | ES_AUTOVSCROLL as u32,
+        ),
         (SUMMARY, "STATIC", "", 0),
+        (ALL_SUMMARY,"STATIC","All current and future eligible windows are included.\r\n\r\nSwitch to Specific windows to choose individual windows.",0),
         (
             WINDOWS,
             "SysListView32",
@@ -356,16 +392,17 @@ pub unsafe fn run(
 ) -> Result<Option<Answer>, String> {
     let (h, state) = create(owner, name, choices, editing)?;
     let enabled = IsWindowEnabled(owner) != 0;
-    EnableWindow(owner, 0);
+    let mut modal_owner = crate::modal_owner::ModalOwner::new(owner);
     ShowWindow(h, SW_SHOW);
     SetForegroundWindow(h);
     SetFocus(GetDlgItem(h, if editing { APPS } else { NAME }));
     let mut message = MSG::default();
-    while state.borrow().done.is_none() {
+    let mut quit = None;
+    while state.borrow().done.is_none() && IsWindow(h) != 0 {
         let result = GetMessageW(&mut message, null_mut(), 0, 0);
         if result <= 0 {
             if result == 0 {
-                PostQuitMessage(message.wParam as i32);
+                quit = Some(message.wParam as i32);
             }
             break;
         }
@@ -374,16 +411,23 @@ pub unsafe fn run(
             DispatchMessageW(&message);
         }
     }
-    if enabled {
-        EnableWindow(owner, 1);
+    modal_owner.restore();
+    let answer = state.borrow_mut().done.take().flatten();
+    if IsWindow(h) != 0 {
+        DestroyWindow(h);
+    }
+    if enabled && IsWindow(owner) != 0 {
         SetForegroundWindow(owner);
     }
-    let answer = state.borrow_mut().done.take().flatten();
-    DestroyWindow(h);
-
+    if let Some(code) = quit {
+        PostQuitMessage(code);
+    }
     Ok(answer)
 }
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(result) = crate::appearance::paint_solid(h, h, msg, w) {
+        return result;
+    }
     if let Some(result) = crate::appearance::handle(h, msg, w, l) {
         return result;
     }
@@ -420,6 +464,19 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         );
         return 0;
     }
+    if matches!(msg, WM_THEMECHANGED | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE) {
+        if let Ok(state) = (*ptr).try_borrow() {
+            state.visuals.style_list_view(GetDlgItem(h, WINDOWS));
+        }
+    }
+    // DefWindowProc handles SC_CLOSE by synchronously sending WM_CLOSE. Never
+    // retain a state borrow across that call, or the nested close bypasses our loop.
+    if !matches!(
+        msg,
+        WM_SIZE | WM_CLOSE | WM_COMMAND | WM_NOTIFY | WM_NCDESTROY
+    ) {
+        return DefWindowProcW(h, msg, w, l);
+    }
     let Ok(mut state) = (*ptr).try_borrow_mut() else {
         return DefWindowProcW(h, msg, w, l);
     };
@@ -430,6 +487,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_CLOSE => {
             state.done = Some(None);
+            PostMessageW(h, WM_NULL, 0, 0);
             0
         }
         WM_COMMAND => {
@@ -485,6 +543,15 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_NCDESTROY => {
+            if state.done.is_none() {
+                state.done = Some(None);
+            }
+            PostThreadMessageW(
+                windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+                WM_NULL,
+                0,
+                0,
+            );
             SetWindowLongPtrW(h, GWLP_USERDATA, 0);
             DefWindowProcW(h, msg, w, l)
         }
@@ -537,6 +604,112 @@ mod tests {
             let result = state.borrow_mut().done.take().flatten().unwrap();
             assert_eq!(result.apps.len(), 1);
             assert!(result.windows.is_empty());
+            DestroyWindow(h);
+        }
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_regressions {
+    use super::*;
+    #[test]
+    fn system_close_ends_modal_state_before_destroying_the_editor_and_restores_owner() {
+        unsafe {
+            let (owner, owner_state) = create(null_mut(), "Owner", Vec::new(), true).unwrap();
+            let (h, state) = create(owner, "Work", Vec::new(), true).unwrap();
+            {
+                let mut guard = crate::modal_owner::ModalOwner::new(owner);
+                assert_eq!(IsWindowEnabled(owner), 0);
+                SendMessageW(h, WM_SYSCOMMAND, SC_CLOSE as usize, 0);
+                assert!(matches!(state.borrow().done, Some(None)));
+                assert_ne!(IsWindow(h), 0);
+                guard.restore();
+                assert_ne!(IsWindowEnabled(owner), 0);
+                DestroyWindow(h);
+            }
+            assert_ne!(IsWindowEnabled(owner), 0);
+            DestroyWindow(owner);
+            drop(owner_state);
+        }
+    }
+    #[test]
+    fn help_is_readonly_multiline_scrollable_and_list_palette_matches_the_window() {
+        unsafe {
+            let (h, state) = create(null_mut(), "Work", Vec::new(), true).unwrap();
+            let help = GetDlgItem(h, HINT);
+            let style = GetWindowLongPtrW(help, GWL_STYLE) as u32;
+            assert_ne!(style & WS_VSCROLL, 0);
+            assert_ne!(style & ES_MULTILINE as u32, 0);
+            assert_ne!(style & ES_READONLY as u32, 0);
+            let text = (0..100)
+                .map(|i| format!("Help line {i}\r\n"))
+                .collect::<String>();
+            SetWindowTextW(help, wide(&text).as_ptr());
+            SendMessageW(help, EM_LINESCROLL, 0, 80);
+            assert!(SendMessageW(help, EM_GETFIRSTVISIBLELINE, 0, 0) > 0);
+            let brush = state.borrow().visuals.panel();
+            let mut info = LOGBRUSH::default();
+            GetObjectW(
+                brush,
+                std::mem::size_of::<LOGBRUSH>() as i32,
+                &mut info as *mut _ as _,
+            );
+            assert_eq!(
+                SendMessageW(GetDlgItem(h, WINDOWS), LVM_GETBKCOLOR, 0, 0) as u32,
+                info.lbColor
+            );
+            assert_eq!(
+                SendMessageW(GetDlgItem(h, WINDOWS), LVM_GETTEXTCOLOR, 0, 0) as u32,
+                state.borrow().visuals.text()
+            );
+            DestroyWindow(h);
+        }
+    }
+    #[test]
+    fn owner_guard_preserves_a_previously_disabled_owner() {
+        unsafe {
+            let (owner, _state) = create(null_mut(), "Owner", Vec::new(), true).unwrap();
+            EnableWindow(owner, 0);
+            {
+                let _guard = crate::modal_owner::ModalOwner::new(owner);
+            }
+            assert_eq!(IsWindowEnabled(owner), 0);
+            EnableWindow(owner, 1);
+            DestroyWindow(owner);
+        }
+    }
+}
+
+#[cfg(test)]
+mod selection_visibility_tests {
+    use super::*;
+    #[test]
+    fn all_windows_shows_explanation_and_specific_windows_shows_checklist() {
+        unsafe {
+            let choices = vec![AppChoice {
+                app: crate::custom_groups::AppMember {
+                    name: "Editor".into(),
+                    app_key: r"C:\Apps\Editor.exe".into(),
+                },
+                all: true,
+                windows: vec![crate::membership_model::WindowChoice {
+                    handle: 1,
+                    title: "Document".into(),
+                    selected: true,
+                }],
+            }];
+            let (h, state) = create(null_mut(), "Work", choices, true).unwrap();
+            let shown =
+                |id| GetWindowLongPtrW(GetDlgItem(h, id), GWL_STYLE) as u32 & WS_VISIBLE != 0;
+            assert!(!shown(WINDOWS));
+            assert!(shown(ALL_SUMMARY));
+            SendMessageW(h, WM_COMMAND, SPECIFIC as usize, 0);
+            assert!(shown(WINDOWS));
+            assert!(!shown(ALL_SUMMARY));
+            assert!(state.borrow().choices[0].windows[0].selected);
+            SendMessageW(h, WM_COMMAND, ALL as usize, 0);
+            assert!(!shown(WINDOWS));
+            assert!(shown(ALL_SUMMARY));
             DestroyWindow(h);
         }
     }

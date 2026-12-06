@@ -50,6 +50,8 @@ mod launch;
 #[cfg(windows)]
 mod membership_editor;
 mod membership_model;
+#[cfg(windows)]
+mod modal_owner;
 mod model;
 #[cfg(windows)]
 mod paint_alpha;

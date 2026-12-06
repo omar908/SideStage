@@ -2078,6 +2078,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | crate::spatial::EXCLUDE_APP_MESSAGE
             | crate::spatial::PREFS_CHANGED
             | crate::spatial::ACTION
+            | crate::spatial::EDIT_GROUP_MEMBERS
             | custom_ui::MANAGE
             | custom_ui::ADD
             | custom_ui::REPLACE

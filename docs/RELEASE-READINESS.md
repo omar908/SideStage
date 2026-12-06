@@ -25,8 +25,9 @@ See [app-exclusion checks](../tests/liveness/APP-EXCLUSIONS.md) for the extended
 ## Current branch: mixed group membership
 
 All windows app rules and specific-window members can be mixed in one group.
-The shared native create/edit flow and rule lifecycle are implemented; manual
-acceptance is pending. See [manual checks](../tests/liveness/GROUP-APP-MEMBERSHIP.md).
+The user manually accepted All windows/Specific windows behavior, X-close, the
+inclusion summary, and top-right flyout actions. Extended lifecycle checks remain
+available in the manual checklist. See [manual checks](../tests/liveness/GROUP-APP-MEMBERSHIP.md).
 Version remains 0.1.2; this feature is not in the published v0.1.2 release.
 
 ## Implemented
@@ -113,3 +114,7 @@ and real display hardware. Do not equate passing unit tests with full release re
 
 Windows publisher signing, top docking, and alternative preview policies
 are future choices, not required additions to the current core feature set.
+
+The user confirmed All windows/Specific windows behavior and the corrected editor
+X-close. The user also tested the All windows inclusion summary and top-right flyout actions
+and reported success.

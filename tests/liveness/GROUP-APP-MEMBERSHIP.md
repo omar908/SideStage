@@ -1,6 +1,9 @@
 # App and window membership
 
-Manual acceptance pending. Exit the installed copy normally before testing.
+The user manually accepted All windows/Specific windows behavior, corrected X-close,
+the All windows summary, and top-right flyout actions. The extended checklist below
+remains available; acceptance does not claim every hardware or failure scenario.
+Exit the installed copy normally before testing.
 
 1. Open two Explorer windows and a second app. New group (+) opens an app list and
    All windows / Specific windows controls. Keep one app as All windows and select
@@ -28,7 +31,11 @@ Manual acceptance pending. Exit the installed copy normally before testing.
 9. Restart normally: app rules, specific slots, order and layouts persist. A closed
    specific window retains Replace; an app-rule slot never uses Replace. Check an
    older existing group and a group containing no currently running rule apps.
-10. Test minimum window size/high DPI, resizing, long titles, native keyboard access,
+10. Open Edit members from the top-right of a custom-group flyout. All windows
+    should show an inclusion summary instead of a disabled checklist. Close with X, Cancel,
+    Escape and Save, then reopen from different groups; the sidebar must remain
+    clickable. Help must scroll at minimum size and colors should follow Windows.
+11. Test minimum window size/high DPI, resizing, long titles, native keyboard access,
     flyout/Spread, left/right docking and hover peek. Rules do not create a hover
     peek for unavailable app slots. Restore all and normal exit still restore sources.
 

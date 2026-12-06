@@ -623,6 +623,7 @@ pub(super) unsafe fn handle(
             w & 0xffff,
             CUSTOM_GROUPS | CUSTOM_GROUP_MENU | NEW_GROUP | GROUP_ORDER_MANUAL | GROUP_ORDER_RECENT
         ))
+        || msg == crate::spatial::EDIT_GROUP_MEMBERS
         || msg == MANAGE
         || msg == ADD
         || msg == REPLACE)
@@ -647,39 +648,41 @@ pub(super) unsafe fn handle(
         windows_sys::core::w!("StageManager.MenuOpen"),
         1usize as HANDLE,
     );
-    let result =
-        if msg == WM_COMMAND && matches!(w & 0xffff, GROUP_ORDER_MANUAL | GROUP_ORDER_RECENT) {
-            (*ptr)
-                .borrow_mut()
-                .set_group_order(if w & 0xffff == GROUP_ORDER_MANUAL {
-                    custom_groups::Order::Manual
-                } else {
-                    custom_groups::Order::RecentlyUsed
-                });
-            Ok(())
-        } else if msg == WM_COMMAND && w & 0xffff == NEW_GROUP {
-            let visible = (*ptr).borrow().previews.is_empty();
-            prompt(ptr, owner, None, visible)
-        } else if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
-            let id = (*ptr)
-                .borrow()
-                .custom_buttons
-                .iter()
-                .find(|(_, button)| button.handle == l as HWND)
-                .map(|(id, _)| *id);
-            if let Some(id) = id {
-                manage(ptr, owner, id)
+    let result = if msg == WM_COMMAND
+        && matches!(w & 0xffff, GROUP_ORDER_MANUAL | GROUP_ORDER_RECENT)
+    {
+        (*ptr)
+            .borrow_mut()
+            .set_group_order(if w & 0xffff == GROUP_ORDER_MANUAL {
+                custom_groups::Order::Manual
             } else {
-                Ok(())
-            }
+                custom_groups::Order::RecentlyUsed
+            });
+        Ok(())
+    } else if msg == WM_COMMAND && w & 0xffff == NEW_GROUP {
+        let visible = (*ptr).borrow().previews.is_empty();
+        prompt(ptr, owner, None, visible)
+    } else if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
+        let id = (*ptr)
+            .borrow()
+            .custom_buttons
+            .iter()
+            .find(|(_, button)| button.handle == l as HWND)
+            .map(|(id, _)| *id);
+        if let Some(id) = id {
+            manage(ptr, owner, id)
         } else {
-            match msg {
-                MANAGE => manage(ptr, owner, w as u64),
-                ADD => add_window(ptr, owner, w as u64, l as u64),
-                REPLACE => super::replacement_ui::replace(ptr, owner, w as u64, l as u64),
-                _ => global(ptr, owner),
-            }
-        };
+            Ok(())
+        }
+    } else {
+        match msg {
+            crate::spatial::EDIT_GROUP_MEMBERS => super::membership_ui::edit(ptr, owner, w as u64),
+            MANAGE => manage(ptr, owner, w as u64),
+            ADD => add_window(ptr, owner, w as u64, l as u64),
+            REPLACE => super::replacement_ui::replace(ptr, owner, w as u64, l as u64),
+            _ => global(ptr, owner),
+        }
+    };
     RemovePropW(owner, property);
     RemovePropW(owner, windows_sys::core::w!("StageManager.MenuOpen"));
     if let Ok(mut app) = (*ptr).try_borrow_mut() {
