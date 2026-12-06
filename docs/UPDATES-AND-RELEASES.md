@@ -25,7 +25,7 @@ explicit updater migration strategy.
 ## Distribution and trust
 
 The public repository is omar908/SideStage. Cargo.toml and Cargo.lock
-carry the application version (currently 0.1.2). A vMAJOR.MINOR.PATCH tag must match
+carry the application version (currently 0.1.3). A vMAJOR.MINOR.PATCH tag must match
 that version and point to a commit already merged into main. release.yml validates
 this, repeats formatting/Clippy/tests, builds Windows x64, validates PE architecture,
 GUI subsystem and static CRT, and compiles a per-user installer and portable ZIP.

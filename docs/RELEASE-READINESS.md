@@ -28,7 +28,8 @@ All windows app rules and specific-window members can be mixed in one group.
 The user manually accepted All windows/Specific windows behavior, X-close, the
 inclusion summary, and top-right flyout actions. Extended lifecycle checks remain
 available in the manual checklist. See [manual checks](../tests/liveness/GROUP-APP-MEMBERSHIP.md).
-Version remains 0.1.2; this feature is not in the published v0.1.2 release.
+Version 0.1.3 is prepared for this feature. Tag only after merging the PR;
+publishing and the v0.1.2 → v0.1.3 update test remain pending.
 
 ## Implemented
 
