@@ -11,7 +11,7 @@ pub struct Entry {
 #[serde(transparent)]
 pub struct Book(pub Vec<Entry>);
 fn identity(path: &str) -> String {
-    path.replace('/', "\\").to_lowercase()
+    crate::app_identity::key(path)
 }
 impl Entry {
     pub fn matches(&self, path: &str) -> bool {
@@ -29,16 +29,13 @@ impl Book {
         let mut seen = std::collections::HashSet::new();
         for e in &self.0 {
             let path = identity(&e.path);
-            let drive = path.as_bytes().get(1) == Some(&b':')
-                && path.as_bytes().get(2) == Some(&b'\\')
-                && path.as_bytes()[0].is_ascii_alphabetic();
             if e.name.trim().is_empty()
                 || e.name.chars().count() > 128
                 || e.name.chars().any(char::is_control)
                 || e.path.len() > 32768
                 || e.path.chars().any(char::is_control)
                 || !path.ends_with(".exe")
-                || !(drive || path.starts_with("\\\\"))
+                || !crate::app_identity::valid(&e.path)
                 || !seen.insert(path)
             {
                 return Err("Invalid or duplicate excluded app".into());

@@ -3,6 +3,7 @@
 mod activation_bounds;
 mod adaptive_layout;
 mod app_exclusions;
+mod app_identity;
 #[cfg(windows)]
 mod appearance;
 mod auto_hide;
@@ -46,6 +47,11 @@ mod group_icon;
 mod groups;
 #[cfg(windows)]
 mod launch;
+#[cfg(windows)]
+mod membership_editor;
+mod membership_model;
+#[cfg(windows)]
+mod modal_owner;
 mod model;
 #[cfg(windows)]
 mod paint_alpha;

@@ -129,6 +129,7 @@ mod unavailable_tests {
     #[test]
     fn closed_detail_retains_its_slot_but_rejects_pointer_hits() {
         let member = Member {
+            app_rule: None,
             closed: false,
             handle: 99,
             token: 0,

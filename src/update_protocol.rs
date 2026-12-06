@@ -4,6 +4,8 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
+// Legacy updater URL contract: GitHub redirects this to omar908/SideStage.
+// Published clients validate this exact path; do not change it as a branding edit.
 pub const REPOSITORY: &str = "omar908/stage-manager-prototype";
 pub const MAX_MANIFEST: usize = 16 * 1024;
 pub const MAX_PAYLOAD: u64 = 128 * 1024 * 1024;

@@ -80,6 +80,7 @@ impl App {
                     frame = [current.left, current.top, current.right, current.bottom];
                 }
                 Some(Member {
+                    app_rule: None,
                     closed: false,
                     handle: p.source.handle,
                     token: p.chrome.token,
@@ -1038,6 +1039,9 @@ impl App {
     pub(super) unsafe fn open_overview(&mut self, key: String) -> Result<(), String> {
         self.cancel_peek();
         self.set_sidebar_hover(None);
+        if crate::custom_groups::id(&key).is_some() {
+            self.refresh_windows();
+        }
         let name = if let Some(id) = crate::custom_groups::id(&key) {
             self.custom_groups.group(id)?.name.clone()
         } else {

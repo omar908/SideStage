@@ -23,11 +23,18 @@ impl Entry {
         Ok(layout)
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppMember {
+    pub name: String,
+    pub app_key: String,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     pub id: u64,
     pub name: String,
     pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub apps: Vec<AppMember>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -74,6 +81,16 @@ pub fn key(id: u64) -> String {
 pub fn id(key: &str) -> Option<u64> {
     key.strip_prefix("custom-group:")?.parse().ok()
 }
+impl Group {
+    pub fn covers(&self, key: &str) -> bool {
+        self.apps
+            .iter()
+            .any(|a| crate::app_identity::same(&a.app_key, key))
+    }
+    pub fn remove_on_minimize(&self, key: &str) -> bool {
+        !self.covers(key)
+    }
+}
 impl Book {
     pub fn validate(&self) -> Result<(), String> {
         if self.app_layouts.len() > crate::model::MAX_MANAGED || self.recent.len() > 64 {
@@ -101,6 +118,20 @@ impl Book {
                 || g.entries.len() > crate::model::MAX_MANAGED
             {
                 return Err("Invalid saved custom group".into());
+            }
+            if g.apps.len() > crate::model::MAX_MANAGED {
+                return Err("Too many app members".into());
+            }
+            let mut app_keys = std::collections::HashSet::new();
+            for app in &g.apps {
+                if app.name.trim().is_empty()
+                    || app.name.chars().count() > 128
+                    || app.name.chars().any(char::is_control)
+                    || !crate::app_identity::valid(&app.app_key)
+                    || !app_keys.insert(crate::app_identity::key(&app.app_key))
+                {
+                    return Err("Invalid or duplicate app membership".into());
+                }
             }
             let mut members = std::collections::HashSet::new();
             for e in &g.entries {
@@ -234,12 +265,101 @@ impl Book {
         }
         self.next = self.next.checked_add(1).ok_or("Group ID limit reached")?;
         let id = self.next;
-        self.groups.push(Group { id, name, entries });
+        self.groups.push(Group {
+            id,
+            name,
+            entries,
+            apps: Vec::new(),
+        });
         if let Err(e) = self.validate() {
             self.groups.pop();
             return Err(e);
         }
         Ok(id)
+    }
+    pub fn create_mixed(
+        &mut self,
+        name: &str,
+        entries: Vec<Entry>,
+        apps: Vec<AppMember>,
+    ) -> Result<u64, String> {
+        if entries.is_empty() && apps.is_empty() {
+            return Err("Select at least one app or window".into());
+        }
+        let mut next = self.clone();
+        let name = next.name(name, None)?;
+        if next.groups.len() >= 64 {
+            return Err("Maximum of 64 custom groups reached".into());
+        }
+        next.next = next.next.checked_add(1).ok_or("Group ID limit reached")?;
+        let id = next.next;
+        next.groups.push(Group {
+            id,
+            name,
+            entries,
+            apps,
+        });
+        next.validate()?;
+        *self = next;
+        Ok(id)
+    }
+    pub fn set_mixed(
+        &mut self,
+        id: u64,
+        entries: Vec<Entry>,
+        apps: Vec<AppMember>,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        let g = next
+            .groups
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or("Group no longer exists")?;
+        g.entries = entries;
+        g.apps = apps;
+        next.validate()?;
+        *self = next;
+        Ok(())
+    }
+    pub fn remove_app(&mut self, id: u64, key: &str) {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            if !g.covers(key) {
+                return;
+            }
+            g.apps
+                .retain(|a| !crate::app_identity::same(&a.app_key, key));
+            g.entries
+                .retain(|e| !crate::app_identity::same(&e.app_key, key));
+        }
+    }
+    /// A newly observed window starts with its current placement in every matching group.
+    /// Existing lifetime-matched snapshots remain independent, including inactive groups.
+    pub fn include_app_window(&mut self, entry: Entry) -> Result<(), String> {
+        let mut next = self.clone();
+        for g in &mut next.groups {
+            if g.covers(&entry.app_key)
+                && !g.entries.iter().any(|e| {
+                    e.matches(&entry.layout)
+                        && e.marker == entry.marker
+                        && crate::app_identity::same(&e.app_key, &entry.app_key)
+                })
+            {
+                if g.entries
+                    .iter()
+                    .any(|e| e.layout.hwnd == entry.layout.hwnd && !g.covers(&e.app_key))
+                {
+                    return Err("An exact saved window owns this slot. Remove or replace that closed slot before including the new app window.".into());
+                }
+                g.entries.retain(|e| e.layout.hwnd != entry.layout.hwnd);
+                if g.entries.len() >= crate::model::MAX_MANAGED {
+                    return Err("Group capacity reached".into());
+                }
+                g.entries.push(entry.clone());
+            }
+        }
+        next.validate()?;
+        *self = next;
+        Ok(())
     }
     pub fn rename(&mut self, id: u64, name: &str) -> Result<(), String> {
         let name = self.name(name, Some(id))?;
@@ -341,7 +461,13 @@ impl Book {
     }
     pub fn remove(&mut self, id: u64, handle: u64) {
         if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
-            g.entries.retain(|e| e.layout.hwnd != handle);
+            let rules = g.apps.clone();
+            g.entries.retain(|e| {
+                e.layout.hwnd != handle
+                    || rules
+                        .iter()
+                        .any(|a| crate::app_identity::same(&a.app_key, &e.app_key))
+            });
         }
     }
     pub fn forget(&mut self, handle: u64) {
@@ -378,6 +504,117 @@ mod tests {
                 region: None,
             },
         }
+    }
+    fn rule() -> AppMember {
+        AppMember {
+            name: "Editor".into(),
+            app_key: r"C:\Apps\Editor.exe".into(),
+        }
+    }
+    fn app_entry_at(x: i32) -> Entry {
+        let mut e = entry(x);
+        e.app_key = rule().app_key;
+        e
+    }
+    #[test]
+    fn stale_app_removal_and_recycled_handles_cannot_delete_specific_members() {
+        let mut b = Book::default();
+        let id = b
+            .create_mixed("Mixed", vec![entry(10)], vec![rule()])
+            .unwrap();
+        let before = b.clone();
+        assert!(b.include_app_window(app_entry_at(500)).is_err());
+        assert_eq!(b, before);
+        let cache = app_entry_at(10);
+        b.set_mixed(id, vec![cache.clone()], vec![]).unwrap();
+        b.remove_app(id, &rule().app_key);
+        assert_eq!(b.group(id).unwrap().entries, vec![cache.clone()]);
+        b.set_mixed(id, vec![cache.clone()], vec![rule()]).unwrap();
+        b.remove(id, cache.layout.hwnd);
+        assert_eq!(b.group(id).unwrap().entries, vec![cache]);
+    }
+    #[test]
+    fn legacy_groups_default_to_exact_windows_and_mixed_rules_round_trip() {
+        let mut b = Book::default();
+        let id = b.create("Legacy", vec![entry(10)]).unwrap();
+        let mut json = serde_json::to_value(&b).unwrap();
+        json["groups"][0].as_object_mut().unwrap().remove("apps");
+        let old: Book = serde_json::from_value(json).unwrap();
+        assert!(old.group(id).unwrap().apps.is_empty());
+        assert_eq!(old.group(id).unwrap().entries, b.group(id).unwrap().entries);
+        let mixed = b
+            .create_mixed("Mixed", vec![entry(20)], vec![rule()])
+            .unwrap();
+        let loaded: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        loaded.validate().unwrap();
+        assert!(loaded.group(mixed).unwrap().covers("c:/apps/EDITOR.EXE"));
+    }
+    #[test]
+    fn new_app_windows_join_shared_groups_without_overwriting_independent_layouts() {
+        let mut b = Book::default();
+        let a = b
+            .create_mixed("A", vec![app_entry_at(10)], vec![rule()])
+            .unwrap();
+        let other = b
+            .create_mixed("B", vec![app_entry_at(700)], vec![rule()])
+            .unwrap();
+        b.include_app_window(app_entry_at(999)).unwrap();
+        assert_eq!(b.group(a).unwrap().entries[0].layout.normal[0], 10);
+        assert_eq!(b.group(other).unwrap().entries[0].layout.normal[0], 700);
+        let mut fresh = app_entry_at(400);
+        fresh.layout.hwnd = 2;
+        fresh.marker.push_str(".fresh");
+        b.include_app_window(fresh.clone()).unwrap();
+        for id in [a, other] {
+            assert!(b.group(id).unwrap().entries.contains(&fresh));
+        }
+        b.remove_app(a, &rule().app_key);
+        assert!(!b.group(a).unwrap().covers(&rule().app_key));
+        assert!(b.group(a).unwrap().entries.is_empty());
+        assert_eq!(b.group(other).unwrap().entries.len(), 2);
+    }
+    #[test]
+    fn minimize_keeps_app_rules_and_stopped_windows_do_not_delete_the_app_member() {
+        let mut b = Book::default();
+        let id = b
+            .create_mixed("Apps", vec![app_entry_at(10)], vec![rule()])
+            .unwrap();
+        let g = b.group(id).unwrap();
+        assert!(!g.remove_on_minimize(&rule().app_key));
+        assert!(g.remove_on_minimize(r"C:\Other\Editor.exe"));
+        b.forget(1);
+        assert!(b.group(id).unwrap().entries.is_empty());
+        assert_eq!(b.group(id).unwrap().apps, vec![rule()]);
+    }
+    #[test]
+    fn conversion_freezes_windows_and_invalid_rules_leave_the_book_unchanged() {
+        let mut b = Book::default();
+        let id = b
+            .create_mixed("Apps", vec![app_entry_at(10)], vec![rule()])
+            .unwrap();
+        b.set_mixed(id, b.group(id).unwrap().entries.clone(), vec![])
+            .unwrap();
+        b.include_app_window({
+            let mut e = app_entry_at(500);
+            e.layout.hwnd = 2;
+            e
+        })
+        .unwrap();
+        assert_eq!(b.group(id).unwrap().entries.len(), 1);
+        let before = b.clone();
+        assert!(b.set_mixed(id, vec![], vec![rule(), rule()]).is_err());
+        assert_eq!(b, before);
+        assert!(b
+            .create_mixed(
+                "Bad",
+                vec![],
+                vec![AppMember {
+                    name: "Unknown".into(),
+                    app_key: "pid:123".into()
+                }]
+            )
+            .is_err());
+        assert_eq!(b, before);
     }
     #[test]
     fn replacement_preserves_slot_layout_but_uses_new_identity_and_only_changes_one_group() {

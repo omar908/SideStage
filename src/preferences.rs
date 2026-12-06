@@ -229,6 +229,10 @@ mod tests {
                 }],
             )
             .unwrap();
+        expected.custom_groups.groups[0].apps = vec![crate::custom_groups::AppMember {
+            name: "Editor".into(),
+            app_key: r"C:\Apps\Editor.exe".into(),
+        }];
         store.save(&expected).unwrap();
         let (_, loaded, warning) = Store::open(path.clone());
         assert!(warning.is_none());

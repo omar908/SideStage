@@ -316,6 +316,17 @@ impl Style {
     pub unsafe fn panel(&self) -> HBRUSH {
         self.surface.borrow().panel
     }
+    /// Common controls paint their own surface and do not use WM_CTLCOLOR.
+    pub unsafe fn style_list_view(&self, control: HWND) {
+        if control.is_null() {
+            return;
+        }
+        let s = self.surface.borrow();
+        let background = brush_color(s.panel);
+        SendMessageW(control, LVM_SETBKCOLOR, 0, background as isize);
+        SendMessageW(control, LVM_SETTEXTBKCOLOR, 0, background as isize);
+        SendMessageW(control, LVM_SETTEXTCOLOR, 0, s.text as isize);
+    }
     pub unsafe fn border(&self) -> HBRUSH {
         self.surface.borrow().border
     }

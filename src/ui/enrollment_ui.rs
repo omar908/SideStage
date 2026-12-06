@@ -116,6 +116,9 @@ impl App {
         if mode.select() {
             self.reveal_selected();
         }
+        if let Err(error) = self.sync_app_memberships() {
+            self.notice = error;
+        }
         Ok(())
     }
 }

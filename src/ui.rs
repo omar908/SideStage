@@ -1,4 +1,5 @@
 mod activation_ui;
+mod app_membership_ui;
 mod apps_ui;
 mod auto_hide_ui;
 mod background_ui;
@@ -1228,6 +1229,9 @@ impl App {
             }
         }
         if refresh {
+            if let Err(error) = self.sync_app_memberships() {
+                self.notice = error;
+            }
             self.layout();
         }
     }
@@ -2074,6 +2078,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             | crate::spatial::EXCLUDE_APP_MESSAGE
             | crate::spatial::PREFS_CHANGED
             | crate::spatial::ACTION
+            | crate::spatial::EDIT_GROUP_MEMBERS
             | custom_ui::MANAGE
             | custom_ui::ADD
             | custom_ui::REPLACE
@@ -2272,11 +2277,15 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 .as_ref()
                 .map(|w| w.take_actions())
                 .unwrap_or_default();
-            let overview_key = app.overview.as_ref().map(|w| w.key()).unwrap_or_default();
             for request in requests {
+                let overview_key = request.context.clone();
                 if let Some(id) = crate::custom_groups::id(&overview_key) {
                     if request.action == crate::spatial::REMOVE_FROM_GROUP {
-                        app.custom_groups.remove(id, request.handle);
+                        if let Some(key) = &request.app_rule {
+                            app.custom_groups.remove_app(id, key);
+                        } else {
+                            app.custom_groups.remove(id, request.handle);
+                        }
                         app.save_preferences();
                         continue;
                     }

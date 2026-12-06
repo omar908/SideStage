@@ -36,31 +36,7 @@ struct State {
     palette_pixels: Vec<u32>,
     palette_size: (i32, i32),
 }
-// Native modal ownership is restored on every exit, before the dialog dies.
-struct ModalOwner {
-    window: HWND,
-    restore: bool,
-}
-impl ModalOwner {
-    unsafe fn new(window: HWND) -> Self {
-        let restore = IsWindowEnabled(window) != 0;
-        EnableWindow(window, 0);
-        Self { window, restore }
-    }
-    unsafe fn restore(&mut self) {
-        if self.restore && IsWindow(self.window) != 0 {
-            EnableWindow(self.window, 1);
-        }
-        self.restore = false;
-    }
-}
-impl Drop for ModalOwner {
-    fn drop(&mut self) {
-        unsafe {
-            self.restore();
-        }
-    }
-}
+use crate::modal_owner::ModalOwner;
 pub struct Answer {
     pub background: Background,
     pub swatches: Vec<Background>,

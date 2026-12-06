@@ -191,7 +191,18 @@ impl App {
                     .iter()
                     .any(|e| e.layout.hwnd == handle && custom_ui::marker_matches(e))
             }) {
-                self.custom_groups.remove(id, handle);
+                let rule_member = self
+                    .previews
+                    .iter()
+                    .find(|p| p.source.handle == handle)
+                    .is_some_and(|p| {
+                        self.custom_groups
+                            .group(id)
+                            .is_ok_and(|g| !g.remove_on_minimize(&p.chrome.app_key))
+                    });
+                if !rule_member {
+                    self.custom_groups.remove(id, handle);
+                }
                 self.save_preferences();
             }
         }

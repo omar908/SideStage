@@ -260,6 +260,7 @@ mod tests {
             );
             assert_eq!(GetForegroundWindow(), before);
             window.state.borrow_mut().member = Some(Member {
+                app_rule: None,
                 closed: false,
                 handle: 42,
                 token: 123,

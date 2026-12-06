@@ -2,9 +2,17 @@
 
 ## SideStage naming and compatibility
 
-The product and executable are now SideStage / SideStage.exe. The repository,
-Cargo package, instance/guard identities, install registry key, signing key, and
-%LOCALAPPDATA%\StageManagerPrototype data directory remain unchanged.
+The product and executable are SideStage / SideStage.exe. The public repository is
+omar908/SideStage. Cargo package, instance/guard identities, install registry key,
+signing key, and %LOCALAPPDATA%\StageManagerPrototype data directory remain unchanged.
+
+Published updaters still use omar908/stage-manager-prototype for feed and signed
+asset URLs. Keep that legacy URL in src/update_protocol.rs and the legacy download
+filename below. GitHub redirects the old repository name to SideStage; do not
+reuse the old name for another repository. The renamed repository retains its
+identity, releases, signing secret, and main-branch protection. Legacy metadata
+and payload URLs were fetched after the rename and the v0.1.2 signature/hash were
+verified locally without running the downloaded executable.
 
 New installer and portable assets use SideStage names. A byte-identical
 stage-manager-prototype.exe asset remains published because v0.1.0 pins that URL.
@@ -16,8 +24,8 @@ explicit updater migration strategy.
 
 ## Distribution and trust
 
-The public repository is omar908/stage-manager-prototype. Cargo.toml and Cargo.lock
-carry the application version (currently 0.1.1). A vMAJOR.MINOR.PATCH tag must match
+The public repository is omar908/SideStage. Cargo.toml and Cargo.lock
+carry the application version (currently 0.1.3). A vMAJOR.MINOR.PATCH tag must match
 that version and point to a commit already merged into main. release.yml validates
 this, repeats formatting/Clippy/tests, builds Windows x64, validates PE architecture,
 GUI subsystem and static CRT, and compiles a per-user installer and portable ZIP.

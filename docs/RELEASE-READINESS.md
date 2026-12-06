@@ -10,15 +10,26 @@ performance results remain historical evidence, not current acceptance claims.
 - v0.1.1 was published successfully. The user manually tested **Install and restart**
   from installed v0.1.0 to v0.1.1 and reported success. This confirms the first real
   two-version update; it does not claim offline/failure-path or every OS scenario.
+- v0.1.2 was published successfully. The user manually tested **Install and restart**
+  from installed v0.1.1 to v0.1.2 and reported success.
 - The selected product name is **SideStage**, a Windows window manager inspired by
   macOS Stage Manager. The user supplied the final charcoal/mint window-stack SVG.
 
-## Current branch
+## App exclusions (released in v0.1.2)
 
 The user manually tested app exclusions, preserved saved-group placeholders, and
 allowing apps again in Settings, and reported success.
-See [app-exclusion checks](../tests/liveness/APP-EXCLUSIONS.md). Version remains 0.1.1;
-these changes are not part of the already published v0.1.1 release.
+These changes are included in published v0.1.2.
+See [app-exclusion checks](../tests/liveness/APP-EXCLUSIONS.md) for the extended checklist.
+
+## Current branch: mixed group membership
+
+All windows app rules and specific-window members can be mixed in one group.
+The user manually accepted All windows/Specific windows behavior, X-close, the
+inclusion summary, and top-right flyout actions. Extended lifecycle checks remain
+available in the manual checklist. See [manual checks](../tests/liveness/GROUP-APP-MEMBERSHIP.md).
+Version 0.1.3 is prepared for this feature. Tag only after merging the PR;
+publishing and the v0.1.2 → v0.1.3 update test remain pending.
 
 ## Implemented
 
@@ -29,6 +40,8 @@ these changes are not part of the already published v0.1.1 release.
   overview, scrollable Spread, and full-title tooltips.
 - Native Settings with immediate saving, per-setting resets, background editing,
   persisted preferences, and shared sidebar actions.
+- Persistent user app exclusions, reversible Settings management, and saved group
+  placeholders that preserve excluded apps’ layouts.
 - Focus/minimize enrollment, taskbar/Alt+Tab reconciliation, system-window exclusions,
   sleep/wake tracking refresh, and appbar reservation repair.
 - Default-on startup collection with opt-out, managed Show desktop/Return, and
@@ -54,8 +67,9 @@ feature-specific evidence and procedures live in ../tests/liveness/.
   rearranging them across a new configuration.
 - Reopened apps are new windows: closed custom-group slots require explicit replacement.
 - GitHub-hosted releases and authenticated in-app updates are published. The real
-  v0.1.0 → v0.1.1 install/restart flow was manually accepted; interrupted/offline
-  update scenarios and additional OS configurations remain separate validation.
+  v0.1.0 → v0.1.1 and v0.1.1 → v0.1.2 install/restart flows were manually accepted;
+  interrupted/offline update scenarios and additional OS configurations remain
+  separate validation.
 - Windows publisher signing is intentionally not included. Update signatures do
   not remove Windows publisher/SmartScreen warnings.
 - The app, installer, and uninstaller use the supplied SideStage icon. The user
@@ -87,6 +101,7 @@ feature-specific evidence and procedures live in ../tests/liveness/.
 - [x] Add tagged release publishing and installation/removal/recovery instructions.
 - [x] Publish the first signed update feed (v0.1.0).
 - [x] Publish v0.1.1 and manually confirm Install and restart from installed v0.1.0.
+- [x] Publish v0.1.2 and manually confirm Install and restart from installed v0.1.1.
 
 ## Validation boundaries
 
@@ -100,3 +115,7 @@ and real display hardware. Do not equate passing unit tests with full release re
 
 Windows publisher signing, top docking, and alternative preview policies
 are future choices, not required additions to the current core feature set.
+
+The user confirmed All windows/Specific windows behavior and the corrected editor
+X-close. The user also tested the All windows inclusion summary and top-right flyout actions
+and reported success.

@@ -137,6 +137,7 @@ impl App {
             .map(|g| {
                 g.entries
                     .iter()
+                    .filter(|e| !g.covers(&e.app_key) || marker_matches(e))
                     .map(|e| {
                         let p = self.previews.iter().find(|p| {
                             p.source.handle == e.layout.hwnd
@@ -145,6 +146,7 @@ impl App {
                                 })
                         });
                         Member {
+                            app_rule: g.covers(&e.app_key).then(|| e.app_key.clone()),
                             closed: !self.excluded_apps.contains(&e.app_key)
                                 && p.is_none()
                                 && !marker_matches(e),
@@ -184,6 +186,57 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
+        if let Ok(group) = self.custom_groups.group(id) {
+            for (index, rule) in group.apps.iter().enumerate() {
+                if !members.iter().any(|m| {
+                    m.app_rule
+                        .as_ref()
+                        .is_some_and(|key| crate::app_identity::same(key, &rule.app_key))
+                }) {
+                    let area = self.monitors.first().map(|m| m.area).unwrap_or(RECT {
+                        left: 0,
+                        top: 0,
+                        right: 1920,
+                        bottom: 1080,
+                    });
+                    let offset = (index as i32 % 8) * 24;
+                    members.push(Member {
+                        app_rule: Some(rule.app_key.clone()),
+                        closed: false,
+                        handle: u64::MAX - index as u64,
+                        token: 0,
+                        title: format!(
+                            "{} — {}",
+                            rule.name,
+                            if self.excluded_apps.contains(&rule.app_key) {
+                                "App excluded"
+                            } else if self.candidates.iter().any(|c| platform::candidate(
+                                platform::hwnd(c.handle)
+                            )
+                            .is_some()
+                                && platform::process_image(platform::pid(platform::hwnd(c.handle)))
+                                    .is_some_and(|path| crate::app_identity::same(
+                                        &path,
+                                        &rule.app_key
+                                    )))
+                            {
+                                "Open group to include windows"
+                            } else {
+                                "Not running"
+                            }
+                        ),
+                        frame: [
+                            area.left + 40 + offset,
+                            area.top + 40 + offset,
+                            area.left + 440 + offset,
+                            area.top + 300 + offset,
+                        ],
+                        focused: false,
+                        ready: false,
+                    });
+                }
+            }
+        }
         members.sort_by_key(|m: &Member| m.available());
         members
     }
@@ -194,6 +247,7 @@ impl App {
     ) -> Result<(), String> {
         self.cancel_peek();
         self.custom_groups.group(id)?;
+        self.discover_group_apps(id)?;
         self.capture_app_layouts()?;
         self.leave_custom(None)?;
         let entries = self
@@ -344,171 +398,11 @@ unsafe fn prompt(
     existing: Option<u64>,
     visible: bool,
 ) -> Result<(), String> {
-    let (candidates, initial) = {
-        let app = (*ptr).borrow();
-        let monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
-        let candidates = if visible {
-            platform::windows()
-                .into_iter()
-                .filter(|c| {
-                    if app.user_excluded(c.handle) {
-                        return false;
-                    }
-                    let h = platform::hwnd(c.handle);
-                    if IsIconic(h) != 0 || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != monitor
-                    {
-                        return false;
-                    }
-                    let mut r = RECT::default();
-                    GetWindowRect(h, &mut r) != 0
-                        && !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_null()
-                })
-                .collect::<Vec<_>>()
-        } else {
-            app.previews
-                .iter()
-                .filter(|p| p.parking.is_none() && !app.user_excluded(p.source.handle))
-                .map(|p| p.source.clone())
-                .collect()
-        };
-        let initial = (1..10000)
-            .map(|i| format!("Workspace {i}"))
-            .find(|name| {
-                !app.custom_groups
-                    .groups
-                    .iter()
-                    .any(|g| g.name.eq_ignore_ascii_case(name))
-            })
-            .unwrap_or("Workspace".into());
-        let initial = if let Some(id) = existing {
-            app.custom_groups.group(id)?.name.clone()
-        } else {
-            initial
-        };
-        (candidates, initial)
-    };
-    if candidates.is_empty() {
-        return Err("No eligible windows available for this selection".into());
+    if let Some(id) = existing {
+        super::membership_ui::add(ptr, owner, id)
+    } else {
+        super::membership_ui::create(ptr, owner, visible)
     }
-    // Capture full identities before the native dialog pumps timers and events.
-    let tickets = candidates
-        .iter()
-        .map(|c| SelectionTicket::new(c.handle))
-        .collect::<Vec<_>>();
-    let identities = candidates
-        .iter()
-        .map(|c| {
-            let h = platform::hwnd(c.handle);
-            (
-                platform::pid(h),
-                platform::process(platform::pid(h))
-                    .ok()
-                    .and_then(|p| platform::times(p.0))
-                    .map(|t| t.0),
-            )
-        })
-        .collect::<Vec<_>>();
-    let labels = {
-        let app = (*ptr).borrow();
-        candidates
-            .iter()
-            .map(|c| {
-                if !visible {
-                    app.previews
-                        .iter()
-                        .find(|p| p.source.handle == c.handle)
-                        .map(|p| format!("{} — {}", p.chrome.app_name, c.title))
-                        .unwrap_or_else(|| c.title.clone())
-                } else {
-                    c.title.clone()
-                }
-            })
-            .collect::<Vec<_>>()
-    };
-    let answer = crate::dialogs::labelled_prompt(
-        owner,
-        if existing.is_some() {
-            "Add windows to custom group"
-        } else {
-            "Create custom group from windows"
-        },
-        &initial,
-        Some(&labels),
-        crate::dialogs::PromptLabels {
-            field: if existing.is_some() {
-                "Existing group"
-            } else {
-                "Group name"
-            },
-            hint: Some(if visible {
-                "Review visible windows on this monitor. App grouping and existing layouts are kept."
-            } else {
-                "All staged windows are listed, including parked windows in other apps and groups. Select the windows to include."
-            }),
-            confirm: if existing.is_some() {
-                "Add selected windows"
-            } else {
-                "Create group"
-            },
-            readonly: existing.is_some(),
-            selected: None,
-            allow_empty: false,
-        },
-        None,
-    )?;
-    if let Some(answer) = answer {
-        let mut app = (*ptr).borrow_mut();
-        if existing.is_none() {
-            app.custom_groups.name(&answer.name, None)?;
-        }
-        if answer.selected.is_empty() {
-            return Err("Select at least one window".into());
-        }
-        let mut entries = Vec::new();
-        for index in answer.selected {
-            if let Some(c) = candidates.get(index) {
-                let h = platform::hwnd(c.handle);
-                let now = (
-                    platform::pid(h),
-                    platform::process(platform::pid(h))
-                        .ok()
-                        .and_then(|p| platform::times(p.0))
-                        .map(|t| t.0),
-                );
-                if !tickets[index].as_ref().is_some_and(|ticket| ticket.valid())
-                    || now != identities[index]
-                    || now.1.is_none()
-                    || app.allowed_candidate(h).is_none()
-                {
-                    return Err(
-                        "A selected window closed or changed identity; review the selection again"
-                            .into(),
-                    );
-                }
-                if visible
-                    && (IsIconic(h) != 0
-                        || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)
-                            != MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST))
-                {
-                    return Err("A selected window is no longer visible on this monitor".into());
-                }
-                if visible {
-                    app.track_visible(c.clone())?;
-                }
-                entries.push(app.custom_entry(c.handle)?);
-            }
-        }
-        if let Some(id) = existing {
-            for e in entries {
-                app.custom_groups.add(id, e)?;
-            }
-        } else {
-            app.custom_groups.create(&answer.name, entries)?;
-        }
-        app.save_preferences();
-        app.layout();
-    }
-    Ok(())
 }
 unsafe fn manage(ptr: *const RefCell<App>, owner: HWND, id: u64) -> Result<(), String> {
     let (name, mut ordering) = {
@@ -729,6 +623,7 @@ pub(super) unsafe fn handle(
             w & 0xffff,
             CUSTOM_GROUPS | CUSTOM_GROUP_MENU | NEW_GROUP | GROUP_ORDER_MANUAL | GROUP_ORDER_RECENT
         ))
+        || msg == crate::spatial::EDIT_GROUP_MEMBERS
         || msg == MANAGE
         || msg == ADD
         || msg == REPLACE)
@@ -753,39 +648,41 @@ pub(super) unsafe fn handle(
         windows_sys::core::w!("StageManager.MenuOpen"),
         1usize as HANDLE,
     );
-    let result =
-        if msg == WM_COMMAND && matches!(w & 0xffff, GROUP_ORDER_MANUAL | GROUP_ORDER_RECENT) {
-            (*ptr)
-                .borrow_mut()
-                .set_group_order(if w & 0xffff == GROUP_ORDER_MANUAL {
-                    custom_groups::Order::Manual
-                } else {
-                    custom_groups::Order::RecentlyUsed
-                });
-            Ok(())
-        } else if msg == WM_COMMAND && w & 0xffff == NEW_GROUP {
-            let visible = (*ptr).borrow().previews.is_empty();
-            prompt(ptr, owner, None, visible)
-        } else if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
-            let id = (*ptr)
-                .borrow()
-                .custom_buttons
-                .iter()
-                .find(|(_, button)| button.handle == l as HWND)
-                .map(|(id, _)| *id);
-            if let Some(id) = id {
-                manage(ptr, owner, id)
+    let result = if msg == WM_COMMAND
+        && matches!(w & 0xffff, GROUP_ORDER_MANUAL | GROUP_ORDER_RECENT)
+    {
+        (*ptr)
+            .borrow_mut()
+            .set_group_order(if w & 0xffff == GROUP_ORDER_MANUAL {
+                custom_groups::Order::Manual
             } else {
-                Ok(())
-            }
+                custom_groups::Order::RecentlyUsed
+            });
+        Ok(())
+    } else if msg == WM_COMMAND && w & 0xffff == NEW_GROUP {
+        let visible = (*ptr).borrow().previews.is_empty();
+        prompt(ptr, owner, None, visible)
+    } else if msg == WM_COMMAND && w & 0xffff == CUSTOM_GROUP_MENU {
+        let id = (*ptr)
+            .borrow()
+            .custom_buttons
+            .iter()
+            .find(|(_, button)| button.handle == l as HWND)
+            .map(|(id, _)| *id);
+        if let Some(id) = id {
+            manage(ptr, owner, id)
         } else {
-            match msg {
-                MANAGE => manage(ptr, owner, w as u64),
-                ADD => add_window(ptr, owner, w as u64, l as u64),
-                REPLACE => super::replacement_ui::replace(ptr, owner, w as u64, l as u64),
-                _ => global(ptr, owner),
-            }
-        };
+            Ok(())
+        }
+    } else {
+        match msg {
+            crate::spatial::EDIT_GROUP_MEMBERS => super::membership_ui::edit(ptr, owner, w as u64),
+            MANAGE => manage(ptr, owner, w as u64),
+            ADD => add_window(ptr, owner, w as u64, l as u64),
+            REPLACE => super::replacement_ui::replace(ptr, owner, w as u64, l as u64),
+            _ => global(ptr, owner),
+        }
+    };
     RemovePropW(owner, property);
     RemovePropW(owner, windows_sys::core::w!("StageManager.MenuOpen"));
     if let Ok(mut app) = (*ptr).try_borrow_mut() {
