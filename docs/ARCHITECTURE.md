@@ -1,0 +1,118 @@
+# Architecture and recovery
+
+SideStage uses native Win32/GDI and DWM. Windows remain recoverable through a
+separate guard and an independent journal. UI preferences, group layouts and
+recovery records have different lifetimes; do not combine their storage.
+
+## Modules
+
+- `model`: serializable recovery records and thumbnail geometry.
+- `platform`: Win32 identity, placement, monitor enumeration, and DWM wrappers.
+- `recovery`: journal, watchdog, startup recovery, and single-instance lifecycle.
+- `sidebar`: transactional stage switching and rollback.
+- `groups`: membership, application organization, and row geometry.
+- `sections`: native section controls.
+- `dialogs`: native grouping menus and reviewed workspace selection.
+- `ui/group_actions`: retained custom-group proof-of-concept commands.
+- `ui/apps_ui`: app tiles, app activation, and single-window actions.
+- `appearance`: Windows palette, clear alpha surface, local backing layout, and fallback policy.
+- `paint_alpha`: captured clipping regions, buffered opacity, RGBA initialization, and clipped theme-text composition.
+- `backdrop`: isolated Windows compositor runtime and reusable localized blur visuals.
+- `spatial_model`: monitor mapping, overlap selection, spread placement, request identity.
+- `spatial`: modeless native spatial overview and preview lifecycle.
+- `parking`: asynchronous minimize-enrollment readiness and timeout policy.
+- `dock`: Shell appbar work-area reservation and cleanup.
+- `window_events`: native out-of-context minimize/geometry notification source.
+- `tracking`: testable enrollment intent, hook ownership, stale-event filtering, refresh retries, and display-topology policy.
+- `ui/tracking_ui`: power/display lifecycle adapter, capture refresh, and docking repair.
+- `watchdog` / `system_clock`: testable recovery decisions and Windows awake-only time.
+- `geometry`: bounded pre-minimize outer bounds, matched by process identity.
+- `capture`: worker-owned WinRT/D3D11 capture and bounded frame cache.
+- `preview`: selectable DWM/WGC rendering.
+- `ui`: native sidebar orchestration and preview panel, replaceable later.
+- `controls`: shared native command identifiers.
+- `cards`: owned application icons and per-card native removal controls.
+- `diagnostics`: independent modeless lab window with its own DPI/font lifecycle.
+- `demo`: changing source windows for manual tests.
+- `smoke`: isolated desktop recovery experiments.
+
+MIT licensed. A separate project from Clippy-board; no code or settings in that
+application are changed by this prototype.
+
+## Recovery foundation
+
+Before changing a source, save its original WINDOWPLACEMENT with an atomic,
+flushed journal replacement. Normal removal/stop/exit restores the latest
+in-memory working placement and retires the original record only after successful
+restoration. Crash/watchdog recovery uses the original on-disk placement. Identify it using its HWND, PID, process creation
+time, and a per-session window property, avoiding restoration of a recycled HWND.
+The recovery journal stores placement and identity, not window titles, pixels, or
+document contents. Saved groups separately persist their display titles and layouts.
+
+A separate copy of the executable waits on the UI process and a heartbeat event.
+It restores journaled windows when the UI process exits or stops responding for
+about eight seconds. The UI refuses further placement if the guard intervened or
+exited. The guard keeps the single-instance object alive until recovery ends.
+
+The journal lives in `%LOCALAPPDATA%\StageManagerPrototype\recovery.json`.
+Startup retries pending restoration. If neither process is running:
+
+```powershell
+.\target\release\SideStage.exe --recover
+```
+
+This is a recovery mechanism, not an absolute guarantee. Killing both processes,
+corrupting the journal, a target app refusing Windows requests, privilege changes,
+or system failure remain limitations. Failed restore requests retain journal
+entries. Accepted asynchronous placement requests may still depend on the target
+app responding. Never rely on a thumbnail as the only way to reach important work.
+
+## Full-size parking
+
+Displayed outer bounds are saved separately from Windows normal restore bounds.
+Parking unmaximizes the source as needed but requests its full saved width/height
+off-screen; activation can re-maximize it. Normal and snapped/stretched sources
+return to their displayed rectangle rather than an older unsnapped restore size.
+This preserves geometry, not Windows snap-layout membership or snap-assist state.
+
+Parking reserves 256 logical pixels beyond the leftmost edge of the whole virtual desktop (576 physical pixels at 225% scaling). The target uses the higher of source-window and monitor DPI, including DPI-unaware apps, and retains that clearance if off-screen DPI changes. Settled actual bounds are verified asynchronously after enrollment, app/group switches, and explicit parking. Up to three position-only corrections use the actual final width; checks stop within three seconds and a failed regular park restores the source instead of claiming success. Reopening/removing a source or stopping management cancels its pending checks. See [parking clearance manual checks](../tests/liveness/PARKING-CLEARANCE.md).
+
+**Show desktop** is available as a monitor-shaped sidebar button in both preview and icon modes, and in the menu. It parks currently shown managed windows using the normal verified parking action. It saves the current app/custom-group arrangement, clears the current workspace indicator, and preserves membership, manual order, and other groups’ layouts. While everything remains parked, the same button/menu changes to **Return to …** and restores the previous custom group or exact app workspace, including its previous focus when available. Closed/reused windows are skipped safely, and deleted groups are not recreated. Opening another workspace makes the next click show the desktop for that workspace. The return bookmark is session-only; group layouts remain saved as usual. You can also open a group/app tile directly. Unmanaged windows stay untouched; this is separate from Add all windows and does not invoke the Windows Show desktop toggle or minimize-to-remove gesture.
+
+While minimize enrollment is enabled, native foreground, move/size, and top-level
+location events retain up to 512 recent eligible on-screen frames. This captures
+pre-minimize dimensions that are no longer available from minimized icon bounds.
+History contains positions/state and process identity only, no titles or pixels.
+Create/destroy notifications clear reused handles; observations are checked against
+the journaled process identity before use. Missing history falls back to available
+restore geometry. Existing journals without the new frame field remain readable.
+
+Diagnostics shows actual versus saved outer size for the selected source. These
+are outer pixels; restored versus maximized chrome/client space can differ. App
+constraints or DPI transitions can adjust requested dimensions, so native results
+need manual validation. Group behavior is unchanged by this sizing change.
+
+
+## Maximized activation verification
+
+Managed activation keeps the existing restore path, then briefly verifies the actual maximized visible frame against its current monitor work area. Overflowing frames receive at most two nonactivating, position/size-only corrections within two seconds. Invisible resize borders are preserved; correctly fitted, normal, and snapped windows are not resized by this check. It uses no executable-name exceptions. Checks are canceled when a source is parked, removed, restored down, interactively moved, suspended, or blocked by recovery. The timer exists only while checks are pending. Diagnostics includes the first/latest observation for the most recently checked source. Crash-recovery journal placement remains unchanged. See [maximized activation checks](../tests/liveness/MAXIMIZED-ACTIVATION.md); The user confirmed ChatGPT first activation through app/custom groups and compatibility with other apps and normal/snapped windows.
+
+Opacity clipping is centralized for sidebar, toolbar, overview, Spread, and peek rendering. See the [rendering-path audit and regressions](../tests/liveness/OPACITY-CLIPPING.md).
+
+## Shared policy and actions
+
+- Shared enrollment lives in src/ui/enrollment_ui.rs, with intent/admission policy
+  in src/enrollment.rs. Focus, minimize, explicit parking and group creation share
+  guard checks, native setup, journal registration and rollback.
+- Settings and sidebar controls share typed actions in src/settings_model.rs and
+  src/ui/settings_ui.rs. New controls should call these actions rather than repeat effects.
+- Built-in system exclusions live in src/window_exclusions.rs. User exclusions live
+  in src/app_exclusions.rs and are composed through src/ui/exclusions_ui.rs. Match
+  executable identity rather than localized window titles. Exclusion restores
+  managed windows through existing recovery cleanup and retains saved group slots.
+- Session/window lifetime validation must precede actions. Never use an HWND alone
+  as durable identity, remove a journal record before successful restoration, or
+  force-terminate source applications.
+
+For user-facing behavior see [the user guide](USER-GUIDE.md). For signed updates
+and repository naming compatibility see [release architecture](UPDATES-AND-RELEASES.md).
