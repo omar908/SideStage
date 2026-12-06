@@ -116,3 +116,16 @@ Opacity clipping is centralized for sidebar, toolbar, overview, Spread, and peek
 
 For user-facing behavior see [the user guide](USER-GUIDE.md). For signed updates
 and repository naming compatibility see [release architecture](UPDATES-AND-RELEASES.md).
+
+## Mixed group membership
+
+custom_groups::Group.apps stores persistent executable rules; entries stores exact-window
+slots and lifetime-bound layout caches for app-rule instances. Legacy JSON defaults apps
+to empty. Native discovery and enrollment stay in ui/app_membership_ui and the existing
+enrollment adapter. membership_model and membership_editor share creation/edit selection.
+
+Rule reconciliation runs on enrollment/parking completion and explicit group activation,
+not a new discovery timer. Inactive groups keep their own window layouts. Excluded apps
+win over group rules. Removing an app member preserves other groups and managed windows;
+minimizing a rule instance leaves membership intact. Flyout requests capture their source
+group and app-rule identity so switching the overview cannot retarget queued removals.

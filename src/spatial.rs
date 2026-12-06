@@ -903,6 +903,11 @@ impl State {
                 }
                 let button = self.row_removals[used].0;
                 self.row_removals[used].1 = Some(target);
+                let rule = self
+                    .entries
+                    .iter()
+                    .any(|e| e.data.handle == target.0 && e.data.app_rule.is_some());
+                SetWindowTextW(button, wide(if rule { "App ×" } else { "Remove" }).as_ptr());
                 SendMessageW(button, WM_SETFONT, self.font as usize, 0);
                 let mut at = POINT {
                     x: client.right - self.px(70),
@@ -1030,6 +1035,11 @@ impl State {
                     MapWindowPoints(list, h, &mut at, 1);
                     let target = &self.list_members[index];
                     self.remove_target = Some((target.0, target.1));
+                    let rule = self
+                        .entries
+                        .iter()
+                        .any(|e| e.data.handle == target.0 && e.data.app_rule.is_some());
+                    SetWindowTextW(button, wide(if rule { "App ×" } else { "Remove" }).as_ptr());
                     SetWindowPos(
                         button,
                         HWND_TOP,
@@ -1250,7 +1260,15 @@ unsafe fn send(h: HWND, state: &RefCell<State>, action: usize, handle: u64, toke
         if s.actions.len() >= 32 {
             return;
         }
+        let app_rule = s
+            .entries
+            .iter()
+            .find(|e| e.data.handle == handle && e.data.token == token)
+            .and_then(|e| e.data.app_rule.clone());
+        let context = s.key.clone();
         s.actions.push(spatial_model::Request {
+            context,
+            app_rule,
             action,
             handle,
             token,
@@ -1456,9 +1474,18 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     if token == 0 { 0 } else { 3 },
                     crate::dialogs::Item::Action(
                         REMOVE_FROM_GROUP as u32,
-                        crate::window_actions::WindowAction::RemoveMembership
-                            .label()
-                            .into(),
+                        if (*ptr)
+                            .borrow()
+                            .entries
+                            .iter()
+                            .any(|e| e.data.handle == handle && e.data.app_rule.is_some())
+                        {
+                            "Remove app from this group (keep managed)".into()
+                        } else {
+                            crate::window_actions::WindowAction::RemoveMembership
+                                .label()
+                                .into()
+                        },
                         false,
                     ),
                 );
@@ -1824,7 +1851,7 @@ unsafe extern "system" fn removal_hint_proc(
                 s.title_target = None;
                 s.title_tip.show(
                     parent,
-                    crate::window_actions::WindowAction::RemoveMembership.description(),
+                    &format!("{} App × removes the whole all-windows app rule; use Edit members to choose specific windows.",crate::window_actions::WindowAction::RemoveMembership.description()),
                 );
                 let mut event = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1958,6 +1985,7 @@ mod list_tests {
     fn fixture_members() -> Vec<Member> {
         vec![
             Member {
+                app_rule: None,
                 closed: false,
                 handle: 1,
                 token: 10,
@@ -1967,6 +1995,7 @@ mod list_tests {
                 ready: true,
             },
             Member {
+                app_rule: None,
                 closed: false,
                 handle: 2,
                 token: 20,
@@ -2281,6 +2310,7 @@ mod list_tests {
             let h = window.handle;
             let mut members = (1..=40)
                 .map(|id| Member {
+                    app_rule: None,
                     closed: false,
                     handle: id,
                     token: id * 10,
@@ -2491,6 +2521,7 @@ mod list_tests {
             let window = Window::new(null_mut()).expect("create hidden flyout");
             let members = vec![
                 Member {
+                    app_rule: None,
                     closed: false,
                     handle: 1,
                     token: 1,
@@ -2500,6 +2531,7 @@ mod list_tests {
                     ready: true,
                 },
                 Member {
+                    app_rule: None,
                     closed: false,
                     handle: 2,
                     token: 2,
@@ -2554,6 +2586,7 @@ mod exclusion_tests {
                 state.update(
                     window.handle,
                     vec![Member {
+                        app_rule: None,
                         closed: false,
                         handle: 123,
                         token: 0,
@@ -2579,6 +2612,43 @@ mod exclusion_tests {
             }
             send(window.handle, &window.state, REMOVE_FROM_GROUP, 123, 0);
             assert_eq!(window.take_actions()[0].action, REMOVE_FROM_GROUP);
+        }
+    }
+}
+
+#[cfg(test)]
+mod app_rule_requests {
+    use super::*;
+    #[test]
+    fn app_removal_retains_rule_and_group_identity_even_after_flyout_switches() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            {
+                let mut s = window.state.borrow_mut();
+                s.key = "custom-group:12".into();
+                s.update(
+                    window.handle,
+                    vec![Member {
+                        app_rule: Some(r"C:\Apps\Editor.exe".into()),
+                        closed: false,
+                        handle: u64::MAX,
+                        token: 0,
+                        title: "Editor — Not running".into(),
+                        frame: [0, 0, 400, 300],
+                        focused: false,
+                        ready: false,
+                    }],
+                    vec![[0, 0, 1920, 1080]],
+                    Backend::Dwm,
+                );
+            }
+            send(window.handle, &window.state, REMOVE_FROM_GROUP, u64::MAX, 0);
+            window.state.borrow_mut().key = "custom-group:99".into();
+            let requests = window.take_actions();
+            assert_eq!(requests[0].context, "custom-group:12");
+            assert_eq!(requests[0].app_rule.as_deref(), Some(r"C:\Apps\Editor.exe"));
+            send(window.handle, &window.state, OPEN_ONLY, u64::MAX, 0);
+            assert!(window.take_actions().is_empty());
         }
     }
 }

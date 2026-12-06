@@ -91,23 +91,51 @@ the panel's source list and add these windows. Close them when finished.
 
 ## Custom groups with saved layouts
 
-Use the top **New group (+)** button (stacked windows with a plus at compact widths) to choose from all staged windows across apps and custom groups, including parked windows and other monitors. Rows include the app name and window title. If nothing is staged yet, it starts with visible windows. **Menu → Custom groups → Create group from visible windows…** remains a separate way to start from the sidebar monitor. Name the group and capture its arrangement without moving any window. You can also explicitly choose Create group from all staged windows in the menu. Groups appear above app tiles and use their own shared stacked-window glyph in preview and icon-rail layouts. The rail keeps New group on its own header row so existing controls remain accessible. Minimizing continues to enroll into app grouping automatically.
+Use **New group (+)** or the Custom groups menu to open the shared membership editor.
+Select an app on the left, then choose its membership on the right:
 
-A window can belong to several groups, each with an independent saved layout. Moving/resizing windows in the active custom group is saved automatically when switching via another group/app header, and on normal Stop/exit. Other groups retain their own arrangements. Click a group header or empty tile space to restore the group’s available windows at that layout. When no custom group is active, clicking an individual preview opens only that member. With a custom group active, clicking an individual preview from any app or group adds/opens that window in the active group, preserving its other memberships and leaving the other shown windows alone. Header/icon clicks still switch the whole app/group. Right-click for the same spatial overview, window list, and Spread browsing used by app tiles.
+- **All windows** keeps an app rule, including currently open eligible windows and
+  windows enrolled later. Closing every window leaves a **Not running** app slot.
+  SideStage does not launch closed apps. Opening the group discovers eligible open
+  windows; opening its flyout remains passive.
+- **Specific windows** saves only the checked windows and their placements. Switching
+  from All windows freezes the current selection. Existing saved groups keep this mode.
 
-Use the visible **⋯** beside a group title (also available in the icon rail), or **Group actions…** in its flyout, for Open group, Park group, Save current layout, Edit members, Rename, and Delete. **Edit members…** opens a checkbox list: current members are checked; managed windows and eligible visible windows can be added. Uncheck a row to remove only that membership. Cancel leaves membership unchanged; saving an empty selection keeps an empty group. Menu → Custom groups → [name] remains available. Adding a member already in a group leaves its saved layout unchanged. Save current layout updates only currently shown, valid members; parked or unavailable members keep their saved placement.
+A group can mix both modes, such as all VS Code windows and only Downloads from Explorer.
+The editor lists staged windows and other eligible open windows. Creating from visible
+windows preselects those on the sidebar monitor; creating from staged windows preselects
+staged sources. Name and save without moving the sources. **Group ⋯ → Edit members…**
+opens the same editor. Cancel changes nothing; an edited group may be left empty.
 
-In the flyout, every visible window row has a **Remove** button to remove only that membership. Closed rows also show **Replace…**; the same **Replace closed window…** action is available by right-click. Select one staged window to inherit that slot’s saved position, size, and maximized state. Windows already in the group are excluded. Replacement changes only this group and never launches an app. An active group shows the replacement immediately; an inactive group applies its layout when opened. Right-click a window to **Remove from this group (keep managed)**, **Add to custom group**, **Stop managing (restore window)**, or explicitly **Close window**. Deleting a group keeps its windows managed in their app tiles. Stopping management removes the window from every group; minimizing it again enrolls it normally into its app tile.
+A window can belong to multiple groups, with independent saved layouts. Changes to the
+active custom group are saved when switching away or exiting normally. Existing window
+layouts are retained when converting to an app rule. A newly observed window starts at
+its current placement; closed windows are never matched to new ones by title or order.
 
-Minimizing a member removes it from the custom group active at the time of the minimize, and parks it under its app; its other custom memberships remain. Minimizing an unrelated/new window still enrolls it into app grouping only. An emptied group can remain active for building a new arrangement. Explicit Park group keeps membership unchanged.
+Click a group header/icon to open its available members. An app rule can collect eligible
+open windows even when they were not staged yet. Excluded apps remain excluded. New
+matching windows join app rules through normal enrollment without stealing focus.
 
-**Manual is the default group order**, including when loading older preferences. Drag a custom group’s header or icon to reorder it, or use its menu (⋯ or flyout Group actions) → **Move up / Move down**. Dragging shows a translucent snapshot of the tile following the pointer plus an insertion line, scrolls near the viewport edges, and commits on release; Escape or dropping outside the group area cancels. Preview clicks keep their individual-window action; new groups append at the end. Opening a group keeps its position and scroll offset. The current group has the same solid active marker in preview and icon modes, without adding Active to its name. Preview and icon tiles use the left marker without an outer active outline; keyboard focus in the icon rail is shown by a small underline. The marker remains distinct from keyboard focus. **Menu → Group order → Recently used** enables active-first/recent ordering with a separator below the active group. Switching back to Manual restores the saved manual order. Hovering a custom-group or app-group name/icon immediately shows the same native info bubble with the full name, window counts, and concise actions; it is suppressed during dragging. Another separator distinguishes app tiles. App tiles keep an independent saved placement: arranging a custom group does not change the app tile’s geometry or the placement restored by its header.
+With a custom group active, clicking a window preview joins/opens it in that group;
+headers switch the whole group/app. Minimizing a **specific-window** member removes
+that membership. Minimizing an **All windows** member parks it and keeps the app rule.
 
-Names, membership, ordering mode, manual order, recent history, app placements, and group layouts persist in preferences. Existing windows can reconnect after restarting SideStage using a window-lifetime marker plus process identity; closed/replaced windows keep their saved position as dimmed **Application closed** placeholders and are never relaunched or substituted. Hover, preview clicks, Enter, and Open only cannot activate these entries. Existing-but-unmanaged sources are labeled **Not managed** until opening the group safely reconnects them. Reopened applications are distinct windows; use Replace to explicitly reconnect a closed slot while preserving its layout, or Edit members to add a window with its current layout. A fully off-screen saved placement is moved to an available monitor when restored. Crash/watchdog recovery still uses the original recovery journal.
+The flyout and Spread share the existing previews and per-window Open only behavior.
+Exact-window rows have **Remove** and closed placeholders have **Replace…**. App-rule
+rows have **App ×**, and their context menu says **Remove app from this group**: this
+removes that entire app rule and its cached layouts from this group, keeping windows
+managed elsewhere. Use Edit members to switch to Specific windows for a subset.
 
-See [custom group manual checks](../tests/liveness/CUSTOM-GROUPS.md).
+**Stop managing this window** restores it and permits future enrollment; an app rule
+can include it again. **Exclude this app…** prevents enrollment globally while retaining
+saved memberships. **Close window** asks the source app to close. Deleting a group keeps
+its windows managed in their app tiles and other groups.
 
-Managed snapped layouts retain their proportions when the sidebar changes the available desktop area. Visible windows reflow without activation; parked windows and saved group layouts resolve when opened. Native snap recognition uses the separate restore rectangle and anchored visible bounds, including invisible frame margins. Freely positioned windows keep their chosen size. User moves out of a snap clear the relative layout; original crash/watchdog recovery geometry is unchanged. See [layout recalculation checks](../tests/liveness/LAYOUT-REFLOW.md).
+Groups retain manual ordering, drag reordering, full-title tooltips, and independent
+layouts. Exact closed-window slots still require explicit replacement. Rules match the
+same executable path as app grouping; copies installed elsewhere are separate.
+
+See [mixed-membership manual checks](../tests/liveness/GROUP-APP-MEMBERSHIP.md).
 
 ## Excluded apps
 

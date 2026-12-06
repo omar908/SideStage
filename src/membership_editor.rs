@@ -1,0 +1,543 @@
+//! Native, two-pane app/window membership editor. No enrollment or source-window actions.
+use crate::{
+    membership_model::{self, Answer, AppChoice},
+    platform::{self, wide},
+};
+use std::{
+    cell::RefCell,
+    ptr::{null, null_mut},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Controls::*,
+        HiDpi::*,
+        Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled, SetFocus},
+        WindowsAndMessaging::*,
+    },
+};
+const NAME: i32 = 11;
+const APPS: i32 = 12;
+const ALL: i32 = 13;
+const SPECIFIC: i32 = 14;
+const WINDOWS: i32 = 15;
+const HINT: i32 = 16;
+const SUMMARY: i32 = 17;
+const LABEL: i32 = 18;
+struct State {
+    choices: Vec<AppChoice>,
+    selected: usize,
+    font: HFONT,
+    dpi: u32,
+    syncing: bool,
+    allow_empty: bool,
+    done: Option<Option<Answer>>,
+    visuals: crate::appearance::Style,
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        if !self.font.is_null() {
+            unsafe {
+                DeleteObject(self.font);
+            }
+        }
+    }
+}
+impl State {
+    unsafe fn capture(&mut self, h: HWND) {
+        if self.syncing {
+            return;
+        }
+        let Some(app) = self.choices.get_mut(self.selected) else {
+            return;
+        };
+        if app.all {
+            return;
+        }
+        for (i, window) in app.windows.iter_mut().enumerate() {
+            window.selected = (SendMessageW(
+                GetDlgItem(h, WINDOWS),
+                LVM_GETITEMSTATE,
+                i,
+                LVIS_STATEIMAGEMASK as isize,
+            ) >> 12)
+                == 2;
+        }
+    }
+    unsafe fn summary(&self, h: HWND) {
+        let apps = self.choices.iter().filter(|a| a.all).count();
+        let windows = self
+            .choices
+            .iter()
+            .filter(|a| !a.all)
+            .flat_map(|a| &a.windows)
+            .filter(|w| w.selected)
+            .count();
+        SetWindowTextW(GetDlgItem(h,SUMMARY),wide(&format!("{apps} app rules · {windows} specific windows. Existing window layouts are preserved.")).as_ptr());
+    }
+    unsafe fn render(&mut self, h: HWND, rebuild: bool) {
+        self.syncing = true;
+        if rebuild {
+            SendMessageW(GetDlgItem(h, APPS), LB_RESETCONTENT, 0, 0);
+            for app in &self.choices {
+                SendMessageW(
+                    GetDlgItem(h, APPS),
+                    LB_ADDSTRING,
+                    0,
+                    wide(&app.label()).as_ptr() as isize,
+                );
+            }
+            SendMessageW(GetDlgItem(h, APPS), LB_SETCURSEL, self.selected, 0);
+        }
+        let list = GetDlgItem(h, WINDOWS);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        SendMessageW(list, LVM_DELETECOLUMN, 0, 0);
+        if let Some(app) = self.choices.get(self.selected) {
+            let labels = app
+                .windows
+                .iter()
+                .map(|w| w.title.clone())
+                .collect::<Vec<_>>();
+            let selected = app
+                .windows
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| app.all || w.selected)
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>();
+            crate::dialogs::populate_checklist(list, &labels, Some(&selected));
+            SendMessageW(GetDlgItem(h, ALL), BM_SETCHECK, usize::from(app.all), 0);
+            SendMessageW(
+                GetDlgItem(h, SPECIFIC),
+                BM_SETCHECK,
+                usize::from(!app.all),
+                0,
+            );
+            EnableWindow(
+                GetDlgItem(h, ALL),
+                i32::from(crate::app_identity::valid(&app.app.app_key)),
+            );
+            EnableWindow(GetDlgItem(h, SPECIFIC), 1);
+            EnableWindow(list, i32::from(!app.all));
+            let hint = if app.all {
+                "All eligible open windows of this app belong to the group, including future windows. Minimizing parks a window without removing the app. Closed apps are not launched."
+            } else {
+                "Check the exact windows to save. Closed saved windows keep their placeholders. Minimizing removes a specific window from the active group."
+            };
+            let text = format!(
+                "{}\r\n{}\r\n{}",
+                app.app.name,
+                if app.windows.is_empty() {
+                    "No eligible windows are open. The app will not be launched."
+                } else {
+                    &app.app.app_key
+                },
+                hint
+            );
+            SetWindowTextW(GetDlgItem(h, HINT), wide(&text).as_ptr());
+        } else {
+            SetWindowTextW(
+                GetDlgItem(h, HINT),
+                wide("No apps available. Open or stage an app, then reopen this editor.").as_ptr(),
+            );
+            EnableWindow(GetDlgItem(h, ALL), 0);
+            EnableWindow(GetDlgItem(h, SPECIFIC), 0);
+            EnableWindow(list, 0);
+        }
+        self.summary(h);
+        self.syncing = false;
+        self.layout(h);
+    }
+    unsafe fn layout(&mut self, h: HWND) {
+        let dpi = GetDpiForWindow(h).max(96);
+        let scale = dpi as f64 / 96.;
+        let px = |v: i32| (v as f64 * scale).round() as i32;
+        if self.dpi != dpi || self.font.is_null() {
+            let old = self.font;
+            self.dpi = dpi;
+            self.font = CreateFontW(
+                -px(14),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide("Segoe UI").as_ptr(),
+            );
+            for id in [
+                NAME, APPS, ALL, SPECIFIC, WINDOWS, HINT, SUMMARY, LABEL, 1, 2,
+            ] {
+                SendMessageW(GetDlgItem(h, id), WM_SETFONT, self.font as usize, 1);
+            }
+            if !old.is_null() {
+                DeleteObject(old);
+            }
+        }
+        let mut r = RECT::default();
+        GetClientRect(h, &mut r);
+        let left = (r.right / 3).max(px(140)).min(px(250));
+        let right = left + px(24);
+        let width = (r.right - right - px(12)).max(1);
+        for (id, x, y, w, height) in [
+            (LABEL, px(12), px(12), px(90), px(24)),
+            (NAME, px(104), px(10), r.right - px(116), px(28)),
+            (APPS, px(12), px(52), left, (r.bottom - px(150)).max(1)),
+            (ALL, right, px(52), width, px(26)),
+            (SPECIFIC, right, px(84), width, px(26)),
+            (HINT, right, px(116), width, px(108)),
+            (WINDOWS, right, px(232), width, (r.bottom - px(330)).max(1)),
+            (SUMMARY, px(12), r.bottom - px(88), r.right - px(24), px(36)),
+            (1, r.right - px(260), r.bottom - px(44), px(148), px(32)),
+            (2, r.right - px(102), r.bottom - px(44), px(90), px(32)),
+        ] {
+            MoveWindow(GetDlgItem(h, id), x, y, w.max(1), height.max(1), 1);
+        }
+        SendMessageW(
+            GetDlgItem(h, WINDOWS),
+            LVM_SETCOLUMNWIDTH,
+            0,
+            (width - px(28)).max(px(80)) as isize,
+        );
+        InvalidateRect(h, null(), 1);
+    }
+}
+unsafe fn create(
+    owner: HWND,
+    name: &str,
+    choices: Vec<AppChoice>,
+    editing: bool,
+) -> Result<(HWND, Box<RefCell<State>>), String> {
+    let instance = GetModuleHandleW(null());
+    let class = wide("SideStage.GroupMembershipEditor");
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(procedure),
+        hInstance: instance,
+        hIcon: platform::app_icon(),
+        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+        hbrBackground: GetSysColorBrush(COLOR_WINDOW),
+        lpszClassName: class.as_ptr(),
+        ..Default::default()
+    };
+    if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+        return Err(platform::err("Register membership editor"));
+    }
+    let state = Box::new(RefCell::new(State {
+        choices,
+        selected: 0,
+        font: null_mut(),
+        dpi: 0,
+        syncing: true,
+        allow_empty: editing,
+        done: None,
+        visuals: crate::appearance::Style::new(false),
+    }));
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    GetMonitorInfoW(
+        MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST),
+        &mut info,
+    );
+    let scale = GetDpiForWindow(owner).max(96) as f64 / 96.;
+    let px = |v: f64| (v * scale).round() as i32;
+    let width = px(760.).min((info.rcWork.right - info.rcWork.left - 24).max(1));
+    let height = px(620.).min((info.rcWork.bottom - info.rcWork.top - 24).max(1));
+    let h = CreateWindowExW(
+        WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT,
+        class.as_ptr(),
+        wide(if editing {
+            "SideStage — Edit group members"
+        } else {
+            "SideStage — Create custom group"
+        })
+        .as_ptr(),
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        info.rcWork.left + 12,
+        info.rcWork.top + 12,
+        width,
+        height,
+        owner,
+        null_mut(),
+        instance,
+        &*state as *const RefCell<State> as _,
+    );
+    if h.is_null() {
+        return Err(platform::err("Create membership editor"));
+    }
+    for (id, class, label, style) in [
+        (LABEL, "STATIC", "Group name", 0),
+        (
+            NAME,
+            "EDIT",
+            name,
+            WS_TABSTOP
+                | WS_BORDER
+                | ES_AUTOHSCROLL as u32
+                | if editing { ES_READONLY as u32 } else { 0 },
+        ),
+        (
+            APPS,
+            "LISTBOX",
+            "",
+            WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY as u32,
+        ),
+        (
+            ALL,
+            "BUTTON",
+            "All windows (including future windows)",
+            WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON as u32,
+        ),
+        (
+            SPECIFIC,
+            "BUTTON",
+            "Specific windows",
+            WS_TABSTOP | BS_AUTORADIOBUTTON as u32,
+        ),
+        (HINT, "STATIC", "", 0),
+        (SUMMARY, "STATIC", "", 0),
+        (
+            WINDOWS,
+            "SysListView32",
+            "",
+            WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL,
+        ),
+        (
+            1,
+            "BUTTON",
+            if editing {
+                "Save members"
+            } else {
+                "Create group"
+            },
+            WS_TABSTOP | WS_GROUP | BS_DEFPUSHBUTTON as u32,
+        ),
+        (2, "BUTTON", "Cancel", WS_TABSTOP),
+    ] {
+        if CreateWindowExW(
+            0,
+            wide(class).as_ptr(),
+            wide(label).as_ptr(),
+            WS_CHILD | WS_VISIBLE | style,
+            0,
+            0,
+            1,
+            1,
+            h,
+            id as usize as HMENU,
+            instance,
+            null(),
+        )
+        .is_null()
+        {
+            DestroyWindow(h);
+            return Err(platform::err("Create membership control"));
+        }
+    }
+    SendMessageW(GetDlgItem(h, NAME), EM_SETLIMITTEXT, 64, 0);
+    state.borrow_mut().visuals.attach(h);
+    state.borrow_mut().render(h, true);
+    Ok((h, state))
+}
+pub unsafe fn run(
+    owner: HWND,
+    name: &str,
+    choices: Vec<AppChoice>,
+    editing: bool,
+) -> Result<Option<Answer>, String> {
+    let (h, state) = create(owner, name, choices, editing)?;
+    let enabled = IsWindowEnabled(owner) != 0;
+    EnableWindow(owner, 0);
+    ShowWindow(h, SW_SHOW);
+    SetForegroundWindow(h);
+    SetFocus(GetDlgItem(h, if editing { APPS } else { NAME }));
+    let mut message = MSG::default();
+    while state.borrow().done.is_none() {
+        let result = GetMessageW(&mut message, null_mut(), 0, 0);
+        if result <= 0 {
+            if result == 0 {
+                PostQuitMessage(message.wParam as i32);
+            }
+            break;
+        }
+        if IsDialogMessageW(h, &message) == 0 {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    if enabled {
+        EnableWindow(owner, 1);
+        SetForegroundWindow(owner);
+    }
+    let answer = state.borrow_mut().done.take().flatten();
+    DestroyWindow(h);
+
+    Ok(answer)
+}
+unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(result) = crate::appearance::handle(h, msg, w, l) {
+        return result;
+    }
+    if msg == WM_NCCREATE {
+        let create = &*(l as *const CREATESTRUCTW);
+        SetWindowLongPtrW(h, GWLP_USERDATA, create.lpCreateParams as isize);
+    }
+    let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
+    if ptr.is_null() {
+        return DefWindowProcW(h, msg, w, l);
+    }
+    if msg == WM_GETMINMAXINFO {
+        let scale = GetDpiForWindow(h).max(96) as f64 / 96.;
+        let limits = &mut *(l as *mut MINMAXINFO);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info);
+        limits.ptMinTrackSize.x = ((540. * scale) as i32).min(info.rcWork.right - info.rcWork.left);
+        limits.ptMinTrackSize.y = ((450. * scale) as i32).min(info.rcWork.bottom - info.rcWork.top);
+        return 0;
+    }
+    if msg == WM_DPICHANGED {
+        let r = &*(l as *const RECT);
+        SetWindowPos(
+            h,
+            null_mut(),
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        return 0;
+    }
+    let Ok(mut state) = (*ptr).try_borrow_mut() else {
+        return DefWindowProcW(h, msg, w, l);
+    };
+    match msg {
+        WM_SIZE => {
+            state.layout(h);
+            0
+        }
+        WM_CLOSE => {
+            state.done = Some(None);
+            0
+        }
+        WM_COMMAND => {
+            let id = (w & 0xffff) as i32;
+            let notification = (w >> 16) as u32;
+            if state.syncing {
+                return 0;
+            }
+            if id == 2 && notification == BN_CLICKED {
+                state.done = Some(None);
+                return 0;
+            }
+            if id == APPS && notification == LBN_SELCHANGE {
+                state.capture(h);
+                let index = SendMessageW(GetDlgItem(h, APPS), LB_GETCURSEL, 0, 0);
+                if index >= 0 {
+                    state.selected = index as usize;
+                    state.render(h, false);
+                }
+                return 0;
+            }
+            if [ALL, SPECIFIC].contains(&id) && notification == BN_CLICKED {
+                state.capture(h);
+                let index = state.selected;
+                if let Some(app) = state.choices.get_mut(index) {
+                    app.set_all(id == ALL);
+                }
+                state.render(h, true);
+                return 0;
+            }
+            if id == 1 && notification == BN_CLICKED {
+                state.capture(h);
+                let mut text = vec![0u16; GetWindowTextLengthW(GetDlgItem(h, NAME)) as usize + 1];
+                let n = GetWindowTextW(GetDlgItem(h, NAME), text.as_mut_ptr(), text.len() as i32);
+                match membership_model::answer(
+                    &String::from_utf16_lossy(&text[..n.max(0) as usize]),
+                    &state.choices,
+                    state.allow_empty,
+                ) {
+                    Ok(answer) => state.done = Some(Some(answer)),
+                    Err(error) => {
+                        SetWindowTextW(GetDlgItem(h, SUMMARY), wide(&error).as_ptr());
+                    }
+                }
+            }
+            0
+        }
+        WM_NOTIFY => {
+            if !state.syncing {
+                state.capture(h);
+                state.summary(h);
+            }
+            0
+        }
+        WM_NCDESTROY => {
+            SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+            DefWindowProcW(h, msg, w, l)
+        }
+        _ => DefWindowProcW(h, msg, w, l),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn choice(all: bool) -> AppChoice {
+        AppChoice {
+            app: crate::custom_groups::AppMember {
+                name: "Editor".into(),
+                app_key: r"C:\Apps\Editor.exe".into(),
+            },
+            all,
+            windows: vec![crate::membership_model::WindowChoice {
+                handle: 1,
+                title: "Document".into(),
+                selected: true,
+            }],
+        }
+    }
+    #[test]
+    fn hidden_editor_keeps_initial_selection_and_focus_does_not_cancel() {
+        unsafe {
+            let (h, state) = create(null_mut(), "Work", vec![choice(false)], true).unwrap();
+            assert_eq!(IsWindowVisible(h), 0);
+            assert!(state.borrow().choices[0].windows[0].selected);
+            SendMessageW(h, WM_COMMAND, 2 | ((BN_SETFOCUS as usize) << 16), 0);
+            assert!(state.borrow().done.is_none());
+            SendMessageW(h, WM_CLOSE, 0, 0);
+            assert!(matches!(state.borrow().done, Some(None)));
+            DestroyWindow(h);
+        }
+    }
+    #[test]
+    fn native_mode_switch_and_save_use_the_shared_membership_selection() {
+        unsafe {
+            let (h, state) = create(null_mut(), "Work", vec![choice(false)], true).unwrap();
+            SendMessageW(h, WM_COMMAND, ALL as usize, 0);
+            assert!(state.borrow().choices[0].all);
+            assert_eq!(IsWindowEnabled(GetDlgItem(h, WINDOWS)), 0);
+            SendMessageW(h, WM_COMMAND, SPECIFIC as usize, 0);
+            assert!(!state.borrow().choices[0].all);
+            assert!(state.borrow().choices[0].windows[0].selected);
+            SendMessageW(h, WM_COMMAND, ALL as usize, 0);
+            SendMessageW(h, WM_COMMAND, 1, 0);
+            let result = state.borrow_mut().done.take().flatten().unwrap();
+            assert_eq!(result.apps.len(), 1);
+            assert!(result.windows.is_empty());
+            DestroyWindow(h);
+        }
+    }
+}

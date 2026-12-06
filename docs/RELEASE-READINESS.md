@@ -22,6 +22,13 @@ allowing apps again in Settings, and reported success.
 These changes are included in published v0.1.2.
 See [app-exclusion checks](../tests/liveness/APP-EXCLUSIONS.md) for the extended checklist.
 
+## Current branch: mixed group membership
+
+All windows app rules and specific-window members can be mixed in one group.
+The shared native create/edit flow and rule lifecycle are implemented; manual
+acceptance is pending. See [manual checks](../tests/liveness/GROUP-APP-MEMBERSHIP.md).
+Version remains 0.1.2; this feature is not in the published v0.1.2 release.
+
 ## Implemented
 
 - Native Win32/GDI sidebar with DWM previews; WGC remains an experimental comparison.

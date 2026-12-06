@@ -2,6 +2,8 @@
 pub type Rect = [i32; 4];
 #[derive(Clone)]
 pub struct Member {
+    /// App-wide membership; None means an exact saved window.
+    pub app_rule: Option<String>,
     /// True only after the saved source lifetime ends.
     pub closed: bool,
     pub handle: u64,
@@ -153,6 +155,7 @@ mod tests {
     fn members() -> Vec<Member> {
         vec![
             Member {
+                app_rule: None,
                 closed: false,
                 handle: 1,
                 token: 1,
@@ -162,6 +165,7 @@ mod tests {
                 ready: true,
             },
             Member {
+                app_rule: None,
                 closed: false,
                 handle: 2,
                 token: 2,
@@ -214,6 +218,7 @@ mod tests {
         let monitors = [[-1920, 0, 0, 1080], [0, -200, 2560, 1440]];
         let m = [
             Member {
+                app_rule: None,
                 closed: false,
                 handle: 1,
                 token: 1,
@@ -223,6 +228,7 @@ mod tests {
                 ready: true,
             },
             Member {
+                app_rule: None,
                 closed: false,
                 handle: 2,
                 token: 2,
@@ -245,14 +251,16 @@ mod tests {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Request {
+    pub context: String,
+    pub app_rule: Option<String>,
     pub action: usize,
     pub handle: u64,
     pub token: u64,
 }
 impl Request {
-    pub fn matches(self, handle: u64, token: u64) -> bool {
+    pub fn matches(&self, handle: u64, token: u64) -> bool {
         self.handle == handle && self.token == token
     }
 }
@@ -262,6 +270,8 @@ mod request_tests {
     #[test]
     fn old_overview_requests_cannot_target_reenrolled_handles() {
         let r = Request {
+            context: String::new(),
+            app_rule: None,
             action: 2,
             handle: 100,
             token: 1,

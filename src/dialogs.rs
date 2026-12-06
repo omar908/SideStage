@@ -544,7 +544,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     DefWindowProcW(h, msg, w, l)
 }
 
-unsafe fn populate_checklist(list: HWND, items: &[String], selected: Option<&[usize]>) {
+pub(crate) unsafe fn populate_checklist(list: HWND, items: &[String], selected: Option<&[usize]>) {
     SendMessageW(
         list,
         LVM_SETEXTENDEDLISTVIEWSTYLE,
