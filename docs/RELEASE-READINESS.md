@@ -5,6 +5,9 @@ performance results remain historical evidence, not current acceptance claims.
 
 ## Release status
 
+- v0.1.4 is prepared on this branch; tag it only after merging to main. Publication
+  and the v0.1.3 → v0.1.4 update still need validation.
+
 - v0.1.0 was published successfully and installed by the user.
 - Installer, manual update checks, and automatic-check opt-out were manually accepted.
 - v0.1.1 was published successfully. The user manually tested **Install and restart**
@@ -142,7 +145,7 @@ The dialogs retain their current behavior; recovery safeguards are unchanged.
 ### Edit members name changes — manually accepted
 
 The user accepted renaming through Edit members, validation, and cancellation.
-Extended checks remain available below; the newly added Ctrl+A shortcut awaits manual checking.
+Extended checks remain available below; the user also accepted Ctrl+A in both Edit members and Rename group.
 
 - Rename an existing group in Edit members, save, and reopen it.
 - Change its name and membership together, then verify both persist after restarting.
