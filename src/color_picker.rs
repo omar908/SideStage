@@ -36,6 +36,7 @@ struct State {
     palette_pixels: Vec<u32>,
     palette_size: (i32, i32),
 }
+#[cfg(test)]
 use crate::modal_owner::ModalOwner;
 pub struct Answer {
     pub background: Background,
@@ -358,25 +359,10 @@ pub unsafe fn show(
     SendMessageW(GetDlgItem(h, HEX as i32), EM_SETLIMITTEXT, 7, 0);
     layout(h);
     sync(h, &mut state.borrow_mut());
-    let enabled = IsWindowEnabled(owner) != 0;
-    let mut modal_owner = ModalOwner::new(owner);
+    let mut modal = crate::modal_owner::Session::owned(owner, h);
     ShowWindow(h, SW_SHOW);
     SetForegroundWindow(h);
-    let mut msg = MSG::default();
-    let mut quit = None;
-    while state.borrow().done.is_none() {
-        let result = GetMessageW(&mut msg, null_mut(), 0, 0);
-        if result <= 0 {
-            if result == 0 {
-                quit = Some(msg.wParam);
-            }
-            break;
-        }
-        if IsDialogMessageW(h, &msg) == 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
+    let pump = modal.run(|| state.borrow().done.is_some());
     let answer = {
         let s = state.borrow();
         (s.done == Some(true)).then(|| Answer {
@@ -387,17 +373,9 @@ pub unsafe fn show(
     if GetCapture() == h {
         ReleaseCapture();
     }
-    // Restore the owner before destroying the active owned window. Otherwise
-    // Windows can transfer activation while the owner is still disabled.
-    modal_owner.restore();
-    DestroyWindow(h);
+    modal.finish();
     DeleteObject(font);
-    if enabled && IsWindow(owner) != 0 {
-        SetForegroundWindow(owner);
-    }
-    if let Some(code) = quit {
-        PostQuitMessage(code as i32);
-    }
+    pump?;
     Ok(answer)
 }
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -409,7 +387,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         );
     }
     if msg == WM_NCDESTROY {
-        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        crate::modal_owner::detached(h);
         return DefWindowProcW(h, msg, w, l);
     }
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
@@ -459,7 +437,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     match msg {
         WM_ERASEBKGND => 1,
         WM_CLOSE => {
-            s.done = Some(false);
+            crate::modal_owner::complete(&mut s.done, false);
             0
         }
         WM_DPICHANGED => {
@@ -479,7 +457,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         WM_COMMAND => {
             let id = w & 0xffff;
             if id == IDCANCEL as usize {
-                s.done = Some(false);
+                crate::modal_owner::complete(&mut s.done, false);
             } else if id == IDOK as usize {
                 {
                     let mut text = [0u16; 32];
@@ -488,7 +466,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                         Background::parse_color(&String::from_utf16_lossy(&text[..n as usize]))
                     {
                         s.new.color = c;
-                        s.done = Some(true);
+                        crate::modal_owner::complete(&mut s.done, true);
                     }
                 }
             } else if id == HEX && (w >> 16) as u32 == EN_CHANGE && !s.syncing {

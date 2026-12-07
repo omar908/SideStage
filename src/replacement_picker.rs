@@ -12,7 +12,7 @@ use windows_sys::Win32::{
         Controls::*,
         HiDpi::*,
         Input::KeyboardAndMouse::{
-            EnableWindow, IsWindowEnabled, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+            EnableWindow, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
         },
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -69,7 +69,7 @@ impl State {
     fn confirm(&mut self, index: Option<usize>) {
         if self.done.is_none() {
             if let Some(i) = index.filter(|i| *i < self.labels.len()) {
-                self.done = Some(Some(i));
+                crate::modal_owner::complete(&mut self.done, Some(i));
             }
         }
     }
@@ -329,37 +329,15 @@ pub unsafe fn show(
     items: &[Item],
 ) -> Result<Option<usize>, String> {
     let picker = Picker::new(owner, group, original, items)?;
-    let enabled = IsWindowEnabled(owner) != 0;
-    if enabled {
-        EnableWindow(owner, 0);
-    }
+    let mut modal = crate::modal_owner::Session::owned(owner, picker.handle);
     ShowWindow(picker.handle, SW_SHOW);
     SetForegroundWindow(picker.handle);
     SetFocus(picker.state.borrow().list);
-    let mut quit = None;
-    while picker.state.borrow().done.is_none() {
-        let mut msg = std::mem::zeroed();
-        let result = GetMessageW(&mut msg, null_mut(), 0, 0);
-        if result <= 0 {
-            if result == 0 {
-                quit = Some(msg.wParam);
-            }
-            break;
-        }
-        if IsDialogMessageW(picker.handle, &msg) == 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
+    let pump = modal.run(|| picker.state.borrow().done.is_some());
     let answer = picker.state.borrow_mut().done.take().flatten();
-    if enabled && IsWindow(owner) != 0 {
-        EnableWindow(owner, 1);
-        SetForegroundWindow(owner);
-    }
+    modal.finish();
     drop(picker);
-    if let Some(code) = quit {
-        PostQuitMessage(code as i32);
-    }
+    pump?;
     Ok(answer)
 }
 unsafe extern "system" fn list_proc(
@@ -403,7 +381,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         );
     }
     if msg == WM_NCDESTROY {
-        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        crate::modal_owner::detached(h);
         return DefWindowProcW(h, msg, w, l);
     }
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
@@ -425,7 +403,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if let Ok(mut s) = (*ptr).try_borrow_mut() {
         match msg {
             WM_CLOSE => {
-                s.done = Some(None);
+                crate::modal_owner::complete(&mut s.done, None);
                 return 0;
             }
             WM_COMMAND => {
@@ -437,7 +415,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                         let selected = s.selected();
                         s.confirm(selected);
                     }
-                    x if x == IDCANCEL as usize => s.done = Some(None),
+                    x if x == IDCANCEL as usize => crate::modal_owner::complete(&mut s.done, None),
                     _ => {}
                 }
                 return 0;

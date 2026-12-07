@@ -106,6 +106,11 @@ The editor lists staged windows and other eligible open windows. Creating from v
 windows preselects those on the sidebar monitor; creating from staged windows preselects
 staged sources. Name and save without moving the sources. **Flyout top-right → Edit members…** or **Group ⋯ → Edit members…**
 opens the same editor. Cancel changes nothing; an edited group may be left empty.
+Rename directly in **Edit members** and Save to apply the name and membership
+changes together. **Group ⋯ → Rename group…** (also available under the flyout’s
+**Group actions**) remains available for a name-only change. Cancel leaves both unchanged.
+A **Not running** All-windows row waits for that app to reopen; it is not an
+individual saved slot and has no Replace action.
 
 A window can belong to multiple groups, with independent saved layouts. Changes to the
 active custom group are saved when switching away or exiting normally. Existing window

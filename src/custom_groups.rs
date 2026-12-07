@@ -321,6 +321,20 @@ impl Book {
         *self = next;
         Ok(())
     }
+    /// Commit name and membership together; failed validation leaves the group untouched.
+    pub fn edit_mixed(
+        &mut self,
+        id: u64,
+        name: &str,
+        entries: Vec<Entry>,
+        apps: Vec<AppMember>,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        next.rename(id, name)?;
+        next.set_mixed(id, entries, apps)?;
+        *self = next;
+        Ok(())
+    }
     pub fn remove_app(&mut self, id: u64, key: &str) {
         if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
             if !g.covers(key) {
@@ -961,5 +975,39 @@ mod tests {
         loaded.validate().unwrap();
         assert!(b.create(" work ", vec![entry(0)]).is_err());
         assert!(b.create("Empty", vec![]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+    #[test]
+    fn editing_name_and_membership_is_atomic_and_survives_serialization() {
+        let rule = AppMember {
+            name: "Editor".into(),
+            app_key: r"C:\Apps\editor.exe".into(),
+        };
+        let mut book = Book::default();
+        let id = book
+            .create_mixed("Work", vec![], vec![rule.clone()])
+            .unwrap();
+        let other = book
+            .create_mixed("Other", vec![], vec![rule.clone()])
+            .unwrap();
+        let before = book.clone();
+        assert!(book.edit_mixed(id, "Other", vec![], vec![]).is_err());
+        assert_eq!(book, before);
+        assert!(book
+            .edit_mixed(id, "New name", vec![], vec![rule.clone(), rule])
+            .is_err());
+        assert_eq!(book, before);
+        book.edit_mixed(id, " New name ", vec![], vec![]).unwrap();
+        assert_eq!(book.group(id).unwrap().name, "New name");
+        assert!(book.group(id).unwrap().apps.is_empty());
+        assert_eq!(book.group(other).unwrap(), before.group(other).unwrap());
+        let restored: Book = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+        assert_eq!(restored, book);
+        book.rename(id, "Name only").unwrap();
+        assert_eq!(book.group(id).unwrap().name, "Name only");
     }
 }

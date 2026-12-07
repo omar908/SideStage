@@ -115,3 +115,24 @@ mod tests {
             .is_err());
     }
 }
+
+#[cfg(test)]
+mod deployment_tests {
+    #[test]
+    fn persisted_installed_app_exclusion_does_not_silently_exclude_a_development_copy() {
+        let saved = r#"[{"name":"clippy","path":"C:\\Users\\Test\\AppData\\Local\\clippy-board\\clippy.exe"}]"#;
+        let mut book: super::Book = serde_json::from_str(saved).unwrap();
+        assert!(book.contains(r"c:\users\test\appdata\local\clippy-board\clippy.exe"));
+        let development = r"D:\Code\clippy\src-tauri\target\release\clippy.exe";
+        assert!(!book.contains(development));
+        book.add(super::Entry {
+            name: "clippy development".into(),
+            path: development.into(),
+        })
+        .unwrap();
+        assert!(book.contains(development));
+        book.allow(&[development.into()]);
+        assert!(!book.contains(development));
+        assert!(book.contains(r"C:\Users\Test\AppData\Local\clippy-board\clippy.exe"));
+    }
+}

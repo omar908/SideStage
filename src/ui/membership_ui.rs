@@ -162,13 +162,17 @@ unsafe fn run(
         choices.sort_by_key(|c| c.app.name.to_lowercase());
         (name, original, choices, sources)
     };
-    let Some(answer) = crate::membership_editor::run(owner, &name, choices, id.is_some())? else {
+    let name_validation = (*ptr).borrow().custom_groups.clone();
+    let Some(answer) =
+        crate::membership_editor::run(owner, &name, choices, id.is_some(), (&name_validation, id))?
+    else {
         return Ok(());
     };
     let mut app = (*ptr).borrow_mut();
     if let (Some(id), Some(original)) = (id, &original) {
         let current = app.custom_groups.group(id)?;
-        if current.apps != original.apps
+        if current.name != original.name
+            || current.apps != original.apps
             || current
                 .entries
                 .iter()
@@ -185,9 +189,7 @@ unsafe fn run(
             return Err("Group membership changed while editing. Reopen Edit members.".into());
         }
     }
-    if id.is_none() {
-        app.custom_groups.name(&answer.name, None)?;
-    }
+    app.custom_groups.name(&answer.name, id)?;
     for handle in &answer.windows {
         let source = sources.get(handle).ok_or("Selection changed")?;
         if source.candidate.is_some()
@@ -233,7 +235,8 @@ unsafe fn run(
         }
     }
     let group = if let Some(id) = id {
-        app.custom_groups.set_mixed(id, entries, answer.apps)?;
+        app.custom_groups
+            .edit_mixed(id, &answer.name, entries, answer.apps)?;
         id
     } else {
         app.custom_groups
