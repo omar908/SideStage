@@ -7,6 +7,8 @@ use std::{
     cell::RefCell,
     ptr::{null, null_mut},
 };
+#[cfg(test)]
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
@@ -14,7 +16,7 @@ use windows_sys::Win32::{
     UI::{
         Controls::*,
         HiDpi::*,
-        Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled, SetFocus},
+        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         WindowsAndMessaging::*,
     },
 };
@@ -34,6 +36,7 @@ struct State {
     dpi: u32,
     syncing: bool,
     allow_empty: bool,
+    name_validation: Option<(crate::custom_groups::Book, Option<u64>)>,
     done: Option<Option<Answer>>,
     visuals: crate::appearance::Style,
 }
@@ -263,6 +266,7 @@ unsafe fn create(
         dpi: 0,
         syncing: true,
         allow_empty: editing,
+        name_validation: None,
         done: None,
         visuals: crate::appearance::Style::new(false),
     }));
@@ -306,10 +310,7 @@ unsafe fn create(
             NAME,
             "EDIT",
             name,
-            WS_TABSTOP
-                | WS_BORDER
-                | ES_AUTOHSCROLL as u32
-                | if editing { ES_READONLY as u32 } else { 0 },
+            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
         ),
         (
             APPS,
@@ -389,39 +390,18 @@ pub unsafe fn run(
     name: &str,
     choices: Vec<AppChoice>,
     editing: bool,
+    names: (&crate::custom_groups::Book, Option<u64>),
 ) -> Result<Option<Answer>, String> {
     let (h, state) = create(owner, name, choices, editing)?;
-    let enabled = IsWindowEnabled(owner) != 0;
-    let mut modal_owner = crate::modal_owner::ModalOwner::new(owner);
+    state.borrow_mut().name_validation = Some((names.0.clone(), names.1));
+    let mut modal = crate::modal_owner::Session::owned(owner, h);
     ShowWindow(h, SW_SHOW);
     SetForegroundWindow(h);
     SetFocus(GetDlgItem(h, if editing { APPS } else { NAME }));
-    let mut message = MSG::default();
-    let mut quit = None;
-    while state.borrow().done.is_none() && IsWindow(h) != 0 {
-        let result = GetMessageW(&mut message, null_mut(), 0, 0);
-        if result <= 0 {
-            if result == 0 {
-                quit = Some(message.wParam as i32);
-            }
-            break;
-        }
-        if IsDialogMessageW(h, &message) == 0 {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-    modal_owner.restore();
+    let pump = modal.run(|| state.borrow().done.is_some());
     let answer = state.borrow_mut().done.take().flatten();
-    if IsWindow(h) != 0 {
-        DestroyWindow(h);
-    }
-    if enabled && IsWindow(owner) != 0 {
-        SetForegroundWindow(owner);
-    }
-    if let Some(code) = quit {
-        PostQuitMessage(code);
-    }
+    modal.finish();
+    pump?;
     Ok(answer)
 }
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -486,7 +466,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_CLOSE => {
-            state.done = Some(None);
+            crate::modal_owner::complete(&mut state.done, None);
             PostMessageW(h, WM_NULL, 0, 0);
             0
         }
@@ -497,7 +477,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 return 0;
             }
             if id == 2 && notification == BN_CLICKED {
-                state.done = Some(None);
+                crate::modal_owner::complete(&mut state.done, None);
                 return 0;
             }
             if id == APPS && notification == LBN_SELCHANGE {
@@ -522,12 +502,15 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 state.capture(h);
                 let mut text = vec![0u16; GetWindowTextLengthW(GetDlgItem(h, NAME)) as usize + 1];
                 let n = GetWindowTextW(GetDlgItem(h, NAME), text.as_mut_ptr(), text.len() as i32);
-                match membership_model::answer(
-                    &String::from_utf16_lossy(&text[..n.max(0) as usize]),
-                    &state.choices,
-                    state.allow_empty,
-                ) {
-                    Ok(answer) => state.done = Some(Some(answer)),
+                let name = String::from_utf16_lossy(&text[..n.max(0) as usize]);
+                if let Some((book, id)) = &state.name_validation {
+                    if let Err(error) = book.name(&name, *id) {
+                        SetWindowTextW(GetDlgItem(h, SUMMARY), wide(&error).as_ptr());
+                        return 0;
+                    }
+                }
+                match membership_model::answer(&name, &state.choices, state.allow_empty) {
+                    Ok(answer) => crate::modal_owner::complete(&mut state.done, Some(answer)),
                     Err(error) => {
                         SetWindowTextW(GetDlgItem(h, SUMMARY), wide(&error).as_ptr());
                     }
@@ -544,15 +527,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_NCDESTROY => {
             if state.done.is_none() {
-                state.done = Some(None);
+                crate::modal_owner::complete(&mut state.done, None);
             }
-            PostThreadMessageW(
-                windows_sys::Win32::System::Threading::GetCurrentThreadId(),
-                WM_NULL,
-                0,
-                0,
-            );
-            SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+
+            crate::modal_owner::detached(h);
             DefWindowProcW(h, msg, w, l)
         }
         _ => DefWindowProcW(h, msg, w, l),
@@ -711,6 +689,60 @@ mod selection_visibility_tests {
             assert!(!shown(WINDOWS));
             assert!(shown(ALL_SUMMARY));
             DestroyWindow(h);
+        }
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+    #[test]
+    fn editing_name_is_writable_and_duplicate_validation_keeps_dialog_open() {
+        unsafe {
+            let mut book = crate::custom_groups::Book::default();
+            let app = crate::custom_groups::AppMember {
+                name: "Editor".into(),
+                app_key: r"C:\Apps\editor.exe".into(),
+            };
+            let id = book
+                .create_mixed("Work", vec![], vec![app.clone()])
+                .unwrap();
+            book.create_mixed("Other", vec![], vec![app]).unwrap();
+            let (h, state) = create(null_mut(), "Work", vec![], true).unwrap();
+            state.borrow_mut().name_validation = Some((book, Some(id)));
+            let name = GetDlgItem(h, NAME);
+            assert_eq!(
+                GetWindowLongW(name, GWL_STYLE) as u32 & ES_READONLY as u32,
+                0
+            );
+            for invalid in ["", "Other", " other "] {
+                SetWindowTextW(name, wide(invalid).as_ptr());
+                SendMessageW(h, WM_COMMAND, 1, 0);
+                assert!(state.borrow().done.is_none());
+                assert!(GetWindowTextLengthW(GetDlgItem(h, SUMMARY)) > 0);
+            }
+            SetWindowTextW(name, wide(" New work ").as_ptr());
+            SendMessageW(h, WM_COMMAND, 1, 0);
+            let answer = state.borrow_mut().done.take().flatten().unwrap();
+            assert_eq!(answer.name, "New work");
+            assert!(answer.windows.is_empty() && answer.apps.is_empty());
+            DestroyWindow(h);
+        }
+    }
+    #[test]
+    fn cancelling_edited_name_never_returns_a_save_answer() {
+        unsafe {
+            for (msg, w) in [
+                (WM_COMMAND, 2),
+                (WM_CLOSE, 0),
+                (WM_SYSCOMMAND, SC_CLOSE as usize),
+            ] {
+                let (h, state) = create(null_mut(), "Work", vec![], true).unwrap();
+                SetWindowTextW(GetDlgItem(h, NAME), wide("Unsaved name").as_ptr());
+                SendMessageW(h, msg, w, 0);
+                assert!(matches!(state.borrow().done, Some(None)));
+                DestroyWindow(h);
+            }
         }
     }
 }

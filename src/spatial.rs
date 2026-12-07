@@ -2220,6 +2220,37 @@ mod list_tests {
         }
     }
     #[test]
+    fn replacement_buttons_target_each_closed_slot_but_not_a_not_running_app_rule() {
+        unsafe {
+            let window = Window::new(null_mut()).unwrap();
+            let mut members = fixture_members();
+            for member in &mut members {
+                member.token = 0;
+                member.ready = false;
+                member.closed = true;
+            }
+            let mut rule = members[0].clone();
+            rule.handle = 99;
+            rule.closed = false;
+            rule.app_rule = Some(r"C:\Apps\notepad++.exe".into());
+            members.push(rule);
+            let mut s = window.state.borrow_mut();
+            s.key = crate::custom_groups::key(7);
+            s.update(window.handle, members, vec![], Backend::Dwm);
+            let targets = s
+                .row_replacements
+                .iter()
+                .filter_map(|(_, target)| *target)
+                .collect::<Vec<_>>();
+            assert_eq!(targets, vec![(1, 0), (2, 0)]);
+            for (button, target) in &s.row_replacements {
+                if target.is_some() {
+                    assert_ne!(GetWindowLongPtrW(*button, GWL_STYLE) as u32 & WS_VISIBLE, 0);
+                }
+            }
+        }
+    }
+    #[test]
     fn every_visible_group_row_has_remove_without_hover_or_selection() {
         unsafe {
             let window = Window::new(null_mut()).unwrap();

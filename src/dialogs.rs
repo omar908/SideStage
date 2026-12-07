@@ -8,12 +8,7 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::{LibraryLoader::GetModuleHandleW, SystemServices::SS_NOPREFIX},
-    UI::{
-        Controls::*,
-        HiDpi::*,
-        Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled, SetFocus},
-        WindowsAndMessaging::*,
-    },
+    UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
 };
 pub enum Item {
     Action(u32, String, bool),
@@ -243,6 +238,42 @@ unsafe fn run_prompt(
     validate: Option<Validator>,
     single_selection: bool,
 ) -> Result<Option<Answer>, String> {
+    let (h, state) = create_prompt(
+        owner,
+        title,
+        initial,
+        items,
+        labels,
+        validate,
+        single_selection,
+    )?;
+    let mut modal = crate::modal_owner::Session::owned(owner, h);
+    ShowWindow(h, SW_SHOW);
+    SetForegroundWindow(h);
+    SetFocus(if single_selection {
+        state.borrow().list
+    } else {
+        state.borrow().edit
+    });
+    SendMessageW(state.borrow().edit, EM_SETSEL, 0, -1);
+    let pump = modal.run(|| state.borrow().done.is_some());
+    let answer = state.borrow_mut().done.take().flatten();
+    modal.finish();
+    if !state.borrow().font.is_null() {
+        DeleteObject(state.borrow().font);
+    }
+    pump?;
+    Ok(answer)
+}
+unsafe fn create_prompt(
+    owner: HWND,
+    title: &str,
+    initial: &str,
+    items: Option<&[String]>,
+    labels: PromptLabels<'_>,
+    validate: Option<Validator>,
+    single_selection: bool,
+) -> Result<(HWND, Box<RefCell<State>>), String> {
     let PromptLabels {
         field,
         hint,
@@ -398,51 +429,7 @@ unsafe fn run_prompt(
         }
         return Err(platform::err("Create group prompt controls"));
     }
-    let was_enabled = IsWindowEnabled(owner) != 0;
-    EnableWindow(owner, 0);
-    ShowWindow(h, SW_SHOW);
-    SetForegroundWindow(h);
-    SetFocus(if single_selection {
-        state.borrow().list
-    } else {
-        state.borrow().edit
-    });
-    SendMessageW(state.borrow().edit, EM_SETSEL, 0, -1);
-    let mut quit = None;
-    loop {
-        if state.borrow().done.is_some() || IsWindow(h) == 0 {
-            break;
-        }
-        let mut msg = std::mem::zeroed();
-        let result = GetMessageW(&mut msg, null_mut(), 0, 0);
-        if result <= 0 {
-            if result == 0 {
-                quit = Some(msg.wParam);
-            }
-            break;
-        }
-        if IsDialogMessageW(h, &msg) == 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    let answer = state.borrow_mut().done.take().flatten();
-    if was_enabled && IsWindow(owner) != 0 {
-        EnableWindow(owner, 1);
-    }
-    if IsWindow(h) != 0 {
-        DestroyWindow(h);
-    }
-    if was_enabled && IsWindow(owner) != 0 {
-        SetForegroundWindow(owner);
-    }
-    if !state.borrow().font.is_null() {
-        DeleteObject(state.borrow().font);
-    }
-    if let Some(code) = quit {
-        PostQuitMessage(code as i32);
-    }
-    Ok(answer)
+    Ok((h, state))
 }
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
@@ -453,7 +440,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         );
     }
     if msg == WM_NCDESTROY {
-        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        crate::modal_owner::detached(h);
         return DefWindowProcW(h, msg, w, l);
     }
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
@@ -477,11 +464,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if let Ok(mut s) = (*ptr).try_borrow_mut() {
         match msg {
             WM_CLOSE => {
-                s.done = Some(None);
+                crate::modal_owner::complete(&mut s.done, None);
                 return 0;
             }
             WM_COMMAND if w & 0xffff == IDCANCEL as usize => {
-                s.done = Some(None);
+                crate::modal_owner::complete(&mut s.done, None);
                 return 0;
             }
             WM_COMMAND if w & 0xffff == IDOK as usize => {
@@ -513,7 +500,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     SetWindowTextW(s.hint, wide("Select at least one window.").as_ptr());
                     return 0;
                 }
-                s.done = Some(Some(Answer { name, selected }));
+                crate::modal_owner::complete(&mut s.done, Some(Answer { name, selected }));
                 return 0;
             }
             WM_SIZE => {
@@ -696,6 +683,70 @@ mod checklist_tests {
             SendMessageW(list, LVM_SETITEMSTATE, 0, &state as *const _ as isize);
             assert_eq!(checked_rows(list, 2), vec![0]);
             DestroyWindow(owner);
+        }
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use super::*;
+    #[test]
+    fn rename_prompt_saves_typed_name_and_persisted_group_identity() {
+        unsafe {
+            let (h, state) = create_prompt(
+                null_mut(),
+                "Rename custom group",
+                "Workspace 1",
+                None,
+                PromptLabels {
+                    field: "Group name",
+                    hint: None,
+                    confirm: "Save",
+                    readonly: false,
+                    selected: None,
+                    allow_empty: false,
+                },
+                None,
+                false,
+            )
+            .unwrap();
+            let edit = state.borrow().edit;
+            assert_eq!(
+                GetWindowLongW(edit, GWL_STYLE) as u32 & ES_READONLY as u32,
+                0
+            );
+            // Invalid names keep the real dialog open, so a user can correct them.
+            SetWindowTextW(edit, wide("   ").as_ptr());
+            SendMessageW(h, WM_COMMAND, IDOK as usize, 0);
+            assert!(state.borrow().done.is_none());
+            assert!(GetWindowTextLengthW(state.borrow().hint) > 0);
+            SetWindowTextW(edit, wide("Renamed workspace").as_ptr());
+            SendMessageW(h, WM_COMMAND, IDOK as usize, 0);
+            let answer = state
+                .borrow_mut()
+                .done
+                .take()
+                .flatten()
+                .expect("Save must complete rename");
+            assert_eq!(answer.name, "Renamed workspace");
+            assert!(answer.selected.is_empty());
+            let mut book = crate::custom_groups::Book::default();
+            let id = book
+                .create_mixed(
+                    "Workspace 1",
+                    vec![],
+                    vec![crate::custom_groups::AppMember {
+                        name: "Editor".into(),
+                        app_key: r"C:\Apps\editor.exe".into(),
+                    }],
+                )
+                .unwrap();
+            book.rename(id, &answer.name).unwrap();
+            let restored: crate::custom_groups::Book =
+                serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+            assert_eq!(restored.group(id).unwrap().name, "Renamed workspace");
+            DestroyWindow(h);
+            DeleteObject(state.borrow().font);
         }
     }
 }

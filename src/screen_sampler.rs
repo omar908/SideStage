@@ -110,33 +110,20 @@ pub unsafe fn sample(owner: HWND) -> Result<Option<u32>, String> {
         SetFocus(h);
         SetCapture(h);
         SetTimer(h, 1, 30, None);
-        let mut msg = MSG::default();
-        let mut quit = None;
-        while state.borrow().done.is_none() {
-            let code = GetMessageW(&mut msg, null_mut(), 0, 0);
-            if code <= 0 {
-                if code == 0 {
-                    quit = Some(msg.wParam);
-                }
-                break;
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        let mut modal = crate::modal_owner::Session::raw(h);
+        let pump = modal.run(|| state.borrow().done.is_some());
         KillTimer(h, 1);
         if GetCapture() == h {
             ReleaseCapture();
         }
-        DestroyWindow(h);
-        if let Some(code) = quit {
-            PostQuitMessage(code as i32);
-        }
+        modal.finish();
         let mut s = state.borrow_mut();
-        if let Some(error) = s.error.take() {
+        let sampled = if let Some(error) = s.error.take() {
             Err(error)
         } else {
             Ok(s.done.flatten())
-        }
+        };
+        pump.and(sampled)
     };
     SelectObject(dc, old);
     DeleteObject(bitmap);
@@ -152,7 +139,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         );
     }
     if msg == WM_NCDESTROY {
-        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        crate::modal_owner::detached(h);
         return DefWindowProcW(h, msg, w, l);
     }
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
@@ -190,28 +177,28 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let mut p = POINT::default();
             if GetCursorPos(&mut p) != 0 {
                 match sample_pixel(s.dc, s.origin, p) {
-                    Ok(color) => s.done = Some(Some(color)),
+                    Ok(color) => crate::modal_owner::complete(&mut s.done, Some(color)),
                     Err(error) => {
                         s.error = Some(error);
-                        s.done = Some(None);
+                        crate::modal_owner::complete(&mut s.done, None);
                     }
                 }
             } else {
                 s.error = Some(platform::err("Read pointer position"));
-                s.done = Some(None);
+                crate::modal_owner::complete(&mut s.done, None);
             }
             0
         }
         WM_CLOSE | WM_RBUTTONUP => {
-            s.done = Some(None);
+            crate::modal_owner::complete(&mut s.done, None);
             0
         }
         WM_KEYDOWN if w == 0x1b => {
-            s.done = Some(None);
+            crate::modal_owner::complete(&mut s.done, None);
             0
         }
         WM_TIMER if GetAsyncKeyState(0x1b) as u16 & 0x8000 != 0 => {
-            s.done = Some(None);
+            crate::modal_owner::complete(&mut s.done, None);
             0
         }
         _ => {

@@ -129,3 +129,14 @@ not a new discovery timer. Inactive groups keep their own window layouts. Exclud
 win over group rules. Removing an app member preserves other groups and managed windows;
 minimizing a rule instance leaves membership intact. Flyout requests capture their source
 group and app-rule identity so switching the overview cannot retarget queued removals.
+
+## Native modal dialogs
+
+`modal_owner::Session` owns the shared message pump and cleanup for group prompts,
+replacement selection, membership editing, background editing, and screen sampling.
+Owned sessions restore the owner before destroying the dialog; nested sessions
+preserve an already-disabled parent. Raw sampling sessions bypass dialog-key routing
+and leave owner activation alone. Completion and native destruction wake the pump,
+and quit codes propagate after cleanup. Each caller retains its controls, result
+validation, and GDI/capture cleanup. Hidden native fixtures cover close/cancel/save,
+Escape, nested ownership, early return/unwind, destruction, owner messages, and quit.

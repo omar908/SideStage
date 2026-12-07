@@ -47,6 +47,18 @@ placements for crash recovery, but recovery is best effort. Preferences and grou
 remain under `%LOCALAPPDATA%\StageManagerPrototype` for compatibility. Avoid
 force-killing both SideStage and its guard.
 
+## Security and transparency
+
+SideStage launches a separate recovery guard to restore managed windows after a
+crash. Explicit demo/test modes also launch helper copies; release scripts build
+and package the app. Automated scanners may flag these process launches and scripts.
+
+Preferences, group titles/layouts, and recovery records stay on your PC. Optional
+HTTPS update checks contact GitHub; installing asks first and verifies signed update
+metadata and the downloaded binary. Update signatures are separate from Windows
+publisher signing. See [Security and privacy](docs/SECURITY-AND-PRIVACY.md) for the
+stored data, network behavior, source references, and scanner findings explained.
+
 ## Documentation
 
 - [User guide](docs/USER-GUIDE.md): controls, groups, exclusions, Settings, and recovery shortcuts.
