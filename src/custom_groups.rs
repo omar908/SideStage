@@ -87,6 +87,21 @@ impl Group {
             .iter()
             .any(|a| crate::app_identity::same(&a.app_key, key))
     }
+    /// Current membership for foreground routing, with native lifetime markers supplied
+    /// by the adapter. A recycled handle or closed exact slot cannot claim a window.
+    pub fn contains_window(
+        &self,
+        app: &str,
+        current: Option<&SavedWindow>,
+        mut live: impl FnMut(&Entry) -> bool,
+    ) -> bool {
+        self.covers(app)
+            || self.entries.iter().any(|entry| {
+                crate::app_identity::same(&entry.app_key, app)
+                    && current.is_some_and(|window| entry.matches(window))
+                    && live(entry)
+            })
+    }
     pub fn remove_on_minimize(&self, key: &str) -> bool {
         !self.covers(key)
     }
@@ -529,6 +544,37 @@ mod tests {
         let mut e = entry(x);
         e.app_key = rule().app_key;
         e
+    }
+    #[test]
+    fn foreground_membership_distinguishes_exact_lifetimes_and_all_window_rules() {
+        let saved = entry(30);
+        let mut group = Group {
+            id: 1,
+            name: "Work".into(),
+            entries: vec![saved.clone()],
+            apps: vec![],
+        };
+        assert!(group.contains_window("app", Some(&saved.layout), |_| true));
+        assert!(!group.contains_window("app", Some(&saved.layout), |_| false));
+        let mut reopened = saved.layout.clone();
+        reopened.process_created += 1;
+        assert!(!group.contains_window("app", Some(&reopened), |_| true));
+        reopened = saved.layout.clone();
+        reopened.hwnd += 1;
+        assert!(!group.contains_window("app", Some(&reopened), |_| true));
+        assert!(!group.contains_window("another-app", Some(&saved.layout), |_| true));
+        group.apps.push(AppMember {
+            name: "App".into(),
+            app_key: "app".into(),
+        });
+        assert!(group.contains_window("app", Some(&reopened), |_| false));
+        group.entries.clear();
+        assert!(group.contains_window("app", Some(&reopened), |_| false));
+        group.apps.clear();
+        assert!(!group.contains_window("app", Some(&saved.layout), |_| true));
+        group.entries.push(saved.clone());
+        assert!(group.contains_window("app", Some(&saved.layout), |_| true));
+        assert!(!group.contains_window("app", Some(&reopened), |_| true));
     }
     #[test]
     fn stale_app_removal_and_recycled_handles_cannot_delete_specific_members() {

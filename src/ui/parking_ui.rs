@@ -17,6 +17,8 @@ impl App {
             w.hide();
         }
         self.app_focus.clear();
+        self.foreground_history.clear();
+        self.minimize_handoff.clear();
         self.active_app = None;
         self.active_group = None;
         self.selected = 0;
@@ -139,6 +141,9 @@ impl App {
                             .find(|p| p.source.handle == id)
                             .map(|p| p.chrome.app_key.clone())
                     });
+                    if let Some(key) = &self.active_app {
+                        self.foreground_history.used(key);
+                    }
                 }
             }
             self.desktop_return = None;

@@ -290,6 +290,7 @@ impl App {
             self.active_custom = Some(id);
             self.active_app = Some(custom_groups::key(id));
             self.custom_groups.used(id);
+            self.foreground_history.used(&custom_groups::key(id));
             if self.custom_groups.active_first() {
                 self.scroll = 0;
             }
@@ -334,6 +335,7 @@ impl App {
         self.active_app = Some(custom_groups::key(id));
         self.active_custom = Some(id);
         self.custom_groups.used(id);
+        self.foreground_history.used(&custom_groups::key(id));
         if self.custom_groups.active_first() {
             self.scroll = 0;
         }

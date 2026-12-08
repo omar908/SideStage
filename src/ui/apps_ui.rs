@@ -915,6 +915,7 @@ impl App {
         }
         self.activate_stage(&handles, Some(focus), None)?;
         self.active_app = Some(key.into());
+        self.foreground_history.used(key);
         self.app_focus.insert(key.into(), focus);
         if let Some(i) = self.previews.iter().position(|p| p.source.handle == focus) {
             self.selected = i;
@@ -977,6 +978,9 @@ impl App {
                 self.app_focus.insert(key, handle);
             }
             self.selected = index;
+            if let Some(key) = &self.active_app {
+                self.foreground_history.used(key);
+            }
         }
         result
     }
