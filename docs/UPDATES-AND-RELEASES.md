@@ -25,7 +25,7 @@ explicit updater migration strategy.
 ## Distribution and trust
 
 The public repository is omar908/SideStage. Cargo.toml and Cargo.lock
-carry the application version (currently 0.1.3). A vMAJOR.MINOR.PATCH tag must match
+carry the application version. A vMAJOR.MINOR.PATCH tag must match
 that version and point to a commit already merged into main. release.yml validates
 this, repeats formatting/Clippy/tests, builds Windows x64, validates PE architecture,
 GUI subsystem and static CRT, and compiles a per-user installer and portable ZIP.
@@ -116,14 +116,17 @@ retained beside the app.
 
 ## Release procedure
 
-1. Merge the feature and validate the build manually. Complete the separate
-   recovery release-readiness checks before inviting general users.
-2. v0.1.0 and v0.1.1 are published; the user confirmed Install and restart
-   from v0.1.0 to v0.1.1. For the next release, bump the version in a PR before tagging.
-3. For later releases, update Cargo.toml and Cargo.lock together on a PR, merge,
-   then push a matching version tag. The release workflow publishes all assets.
-4. Install/run the first release, then publish a strictly newer version to test
-   the full Check → confirm → download → restore → replace → restart flow.
+1. Validate the feature build manually. Complete the separate recovery checks in
+   [release readiness](RELEASE-READINESS.md) before inviting general users.
+2. In the feature/version PR, update Cargo.toml and Cargo.lock together and update
+   release readiness with included changes, completed checks, and remaining validation.
+   Mark publication and the installed-version upgrade test as pending.
+3. Merge the PR, pull main, then push its matching version tag. The release workflow
+   publishes the assets. Do not mark publication successful until it finishes.
+4. From the previous installed release, test Check → confirm → download → restore →
+   replace → restart. Record the actual publication and upgrade results afterwards
+   in a follow-up documentation PR or the next work branch. Keep untested failure
+   paths and OS scenarios explicitly pending.
 
 A workflow_dispatch can retry an existing main-ancestor tag. If a previous attempt
 left a draft, inspect/remove that incomplete draft before retrying creation. Never

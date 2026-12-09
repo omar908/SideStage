@@ -140,3 +140,24 @@ and leave owner activation alone. Completion and native destruction wake the pum
 and quit codes propagate after cleanup. Each caller retains its controls, result
 validation, and GDI/capture cleanup. Hidden native fixtures cover close/cancel/save,
 Escape, nested ownership, early return/unwind, destruction, owner messages, and quit.
+
+## Foreground group routing
+
+Taskbar/Alt+Tab events share the foreground policy and existing stage activation.
+The adapter computes current membership from app rules and lifetime-checked exact
+slots, then asks focus_flow::History for current-group priority, session MRU, or the
+app fallback. Successful group activations and individual gestures update the same
+history; automatic routing does not call the membership-adding sidebar gesture.
+History is bounded, independent of persisted sidebar order, and cleared by stop/restart.
+Managed windows are reconciled even if Windows has already restored them; presented
+members in the matching active group do not reapply layouts or activate again.
+
+Foreground routing also distinguishes the automatic focus handoff after minimizing
+a shown managed source. MinimizeHandoff records the last-input snapshot when minimize is handled
+and distinguishes subsequent input from the unchanged automatic handoff; native event
+ordering uses wrapping tick arithmetic, without a timed lockout. It gates foreground routing, not native minimize/parking or membership actions.
+
+A first foreground request for a managed window that is still parking, verifying,
+or temporarily ineligible is retained for up to 30 readiness polls at 100 ms.
+Retries follow only that same foreground window and cancel on focus change, pause,
+or expiry. New-source eligibility keeps its existing ten-poll budget.

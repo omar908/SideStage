@@ -89,6 +89,20 @@ For recognizable, changing source windows, run this in another terminal:
 It creates four independent test windows with counters/progress bars. Refresh
 the panel's source list and add these windows. Close them when finished.
 
+## Taskbar and Alt+Tab group routing
+
+Selecting an already managed window through the taskbar or Alt+Tab keeps the current
+app/custom group if it contains that window. Otherwise SideStage opens the most
+recently used group containing it, focuses that window, and restores the group's
+layout. With no matching history, it uses the window's app group.
+
+Specific-window membership matches the actual window lifetime, not its title or
+another window from the same app. All-windows membership matches the app rule.
+Routing rechecks membership, so removed slots and deleted groups cannot claim a window.
+History lasts for this run only, does not reorder the sidebar, and clears on Restore
+all/stop. Explicit sidebar clicks retain their current actions. New-window enrollment,
+app exclusions, paused tracking, and recovery safeguards remain in effect.
+
 ## Custom groups with saved layouts
 
 Use **New group (+)** or the Custom groups menu to open the shared membership editor.

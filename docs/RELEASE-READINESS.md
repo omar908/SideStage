@@ -5,8 +5,10 @@ performance results remain historical evidence, not current acceptance claims.
 
 ## Release status
 
-- v0.1.4 is prepared on this branch; tag it only after merging to main. Publication
-  and the v0.1.3 → v0.1.4 update still need validation.
+- v0.1.5 is prepared on this branch with session-only recent-group foreground routing.
+  The user accepted taskbar/Alt+Tab first-selection behavior and confirmed minimizing
+  does not switch groups on December 8, 2026. Publication and the v0.1.4 → v0.1.5
+  installed upgrade test remain pending; tag only after merging to main.
 
 - v0.1.0 was published successfully and installed by the user.
 - Installer, manual update checks, and automatic-check opt-out were manually accepted.
@@ -17,6 +19,9 @@ performance results remain historical evidence, not current acceptance claims.
   from installed v0.1.1 to v0.1.2 and reported success.
 - v0.1.3 was published successfully. The user manually tested **Install and restart**
   from installed v0.1.2 to v0.1.3 and reported success.
+- v0.1.4 was published successfully after PR #19 merged. On December 7, 2026,
+  the user manually tested **Install and restart** from installed v0.1.3 to v0.1.4
+  and reported success.
 - The selected product name is **SideStage**, a Windows window manager inspired by
   macOS Stage Manager. The user supplied the final charcoal/mint window-stack SVG.
 
@@ -76,7 +81,8 @@ feature-specific evidence and procedures live in ../tests/liveness/.
   explicit replacement. All windows app rules can include newly observed eligible
   windows without launching the application or guessing old-window identity.
 - GitHub-hosted releases and authenticated in-app updates are published. The real
-  v0.1.0 → v0.1.1, v0.1.1 → v0.1.2, and v0.1.2 → v0.1.3 install/restart flows
+  v0.1.0 → v0.1.1, v0.1.1 → v0.1.2, v0.1.2 → v0.1.3, and
+  v0.1.3 → v0.1.4 install/restart flows
   were manually accepted;
   interrupted/offline update scenarios and additional OS configurations remain
   separate validation.
@@ -113,6 +119,15 @@ feature-specific evidence and procedures live in ../tests/liveness/.
 - [x] Publish v0.1.1 and manually confirm Install and restart from installed v0.1.0.
 - [x] Publish v0.1.2 and manually confirm Install and restart from installed v0.1.1.
 - [x] Publish v0.1.3 and manually confirm Install and restart from installed v0.1.2.
+- [x] Publish v0.1.4 and manually confirm Install and restart from installed v0.1.3.
+
+## When to update this document
+
+Update this checklist in the feature/version PR before merging: describe the release
+contents, automated results, manual acceptance already obtained, and remaining checks.
+Record publication and the installed-version upgrade result only after they happen,
+in a follow-up documentation PR or the next work branch. Pending checks remain pending;
+a successful normal upgrade does not establish offline/interrupted-update behavior.
 
 ## Validation boundaries
 
@@ -128,7 +143,7 @@ and real display hardware. Do not equate passing unit tests with full release re
 Windows publisher signing, top docking, and alternative preview policies
 are future choices, not required additions to the current core feature set.
 
-## Shared dialog lifecycle cleanup — manually accepted
+## Shared dialog lifecycle cleanup (released in v0.1.4) — manually accepted
 
 Automated validation covers shared ownership, completion, input routing, and quit
 propagation with private hidden windows. The user accepted group dialogs, replacement,
@@ -155,3 +170,61 @@ Extended checks remain available below; the user also accepted Ctrl+A in both Ed
 
 Native control and model regressions cover writable names, inline validation,
 cancellation, atomic name/membership updates, and serialization.
+
+## Recent-group routing (v0.1.5) — core flow manually accepted
+
+On December 8, 2026, the user accepted first-selection routing through both taskbar
+and Alt+Tab and confirmed that minimizing still does not switch groups. This records
+the reported core flow; the extended checklist below is retained for further validation.
+
+Automated regressions cover current-group priority, competing app/custom recency,
+removed/deleted membership, session reset, bounded history, and exact-window lifetimes
+versus All-windows rules. Existing stale-event, paused-tracking, and enrollment policy
+regressions remain in place.
+
+- Open a custom group containing an editor, switch to another app group, then select
+  the editor through the taskbar/Alt+Tab: return to the custom group and focus the editor.
+- While already in a matching app/custom group, select another member and stay there.
+- Use two custom groups containing the same window; verify the most recently used wins
+  when the current group does not contain it.
+- Explicitly open that window's app group, switch elsewhere, and select it again:
+  the app group should now win over older custom history.
+- With Specific windows, another window of the same app must not claim that exact slot;
+  with All windows, another eligible managed app window can return to that group.
+- Remove membership/delete the previous group; verify routing skips it. Replace a closed
+  exact slot and verify only the replacement can match it.
+- Restart SideStage or use Restore all/stop and resume: old routing history is cleared.
+- Confirm excluded apps stay untouched, paused tracking does not switch groups, manual
+  sidebar ordering remains unchanged, and normal sidebar gestures still work.
+
+Local validation passed: 304 tests, strict all-target/all-feature Clippy, formatting,
+release compilation, and installer/portable packaging.
+
+Release validation: use the extended feature checklist as needed; after tagging/publishing,
+test Install and restart from v0.1.4 and record the observed result separately.
+
+### Minimize foreground handoff — manually accepted
+
+Minimizing a shown managed window can give another source foreground without a
+new taskbar/Alt+Tab request. A timestamp-based input guard suppresses that automatic
+handoff until newer input; no fixed cooldown is used. Regression tests cover repeated
+handoffs, subsequent input, stale events, tick wraparound, and unavailable input data.
+
+- Minimize one and then the final window in an app group: do not switch groups.
+- Immediately click another taskbar window or use Alt+Tab: normal recent-group routing works.
+- Repeat in custom groups and verify per-window minimize membership behavior remains intact.
+
+### First-selection readiness — manually accepted
+
+Managed foreground selections now retry temporary parking/eligibility states instead
+of dropping the request. Retries are bounded and cancel on focus change or pause.
+The minimize guard compares the last-input snapshot captured at minimize, avoiding
+cross-timestamp ordering assumptions for the first new input. Automated regressions
+cover first-event retry, cancellation/expiry, and differing input/event tick values.
+
+- Immediately after switching groups or minimizing, select a parked member once
+  through the taskbar and repeat with Alt+Tab; no second selection should be needed.
+- Repeat after leaving windows settled for several seconds.
+- Minimize without selecting another window: no automatic group switch.
+- While a selection is settling, focus a different window or pause tracking; the old
+  request must not pull focus back later.

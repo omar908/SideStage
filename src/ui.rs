@@ -131,6 +131,8 @@ struct App {
     tracking: crate::tracking::Tracker<crate::window_events::Source>,
     wake_refresh: crate::tracking::Refresh,
     focus_readiness: Option<crate::focus_flow::Readiness>,
+    foreground_history: crate::focus_flow::History,
+    minimize_handoff: crate::focus_flow::MinimizeHandoff,
     tracking_displays: Vec<crate::tracking::Display>,
     desktop_gate: crate::desktop::Gate,
     pending_minimize: Vec<(u64, Instant)>,
@@ -1136,6 +1138,15 @@ impl App {
             self.ignore_minimize.get(&handle).map(|t| t.elapsed()),
         ) {
             return;
+        }
+        if self
+            .previews
+            .iter()
+            .any(|p| p.source.handle == handle && p.presented)
+        {
+            self.minimize_handoff
+                .started(event_time, focus_ui::input_time());
+            self.cancel_foreground_retry();
         }
         if self.pending_minimize.len() < crate::model::MAX_MANAGED
             && !self.pending_minimize.iter().any(|p| p.0 == handle)
@@ -2709,6 +2720,8 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         tracking: Default::default(),
         wake_refresh: Default::default(),
         focus_readiness: None,
+        foreground_history: Default::default(),
+        minimize_handoff: Default::default(),
         tracking_displays: vec![],
         desktop_gate: crate::desktop::Gate::default(),
         pending_minimize: Vec::new(),

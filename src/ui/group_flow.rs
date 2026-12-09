@@ -174,6 +174,7 @@ impl App {
             self.show_one(handle)?;
             self.custom_groups = updated;
             self.active_app = Some(custom_groups::key(id));
+            self.foreground_history.used(&custom_groups::key(id));
             self.save_preferences();
             self.notice =
                 "Window added to the active group. Minimize to remove it from this group.".into();
