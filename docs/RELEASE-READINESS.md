@@ -5,10 +5,16 @@ performance results remain historical evidence, not current acceptance claims.
 
 ## Release status
 
-- v0.1.5 is prepared on this branch with session-only recent-group foreground routing.
+- v0.1.6 is prepared on this branch with app-hidden/close-to-tray cleanup. The user
+  accepted ChatGPT X-close, opening its saved group without resurrecting it, and
+  reopening from its tray icon. Publication and the v0.1.5 → v0.1.6 installed upgrade
+  test remain pending; tag only after merging to main.
+
+- v0.1.5 was published with session-only recent-group foreground routing.
   The user accepted taskbar/Alt+Tab first-selection behavior and confirmed minimizing
-  does not switch groups on December 8, 2026. Publication and the v0.1.4 → v0.1.5
-  installed upgrade test remain pending; tag only after merging to main.
+  does not switch groups on December 8, 2026. v0.1.5 was published and the user
+  completed Install and restart from v0.1.4. A ChatGPT X-close/tray lifecycle issue
+  was reported afterwards; its fix is prepared for v0.1.6 and manually accepted below.
 
 - v0.1.0 was published successfully and installed by the user.
 - Installer, manual update checks, and automatic-check opt-out were manually accepted.
@@ -200,8 +206,8 @@ regressions remain in place.
 Local validation passed: 304 tests, strict all-target/all-feature Clippy, formatting,
 release compilation, and installer/portable packaging.
 
-Release validation: use the extended feature checklist as needed; after tagging/publishing,
-test Install and restart from v0.1.4 and record the observed result separately.
+Release validation: the user completed Install and restart from v0.1.4 to v0.1.5.
+The subsequently reported ChatGPT close-to-tray issue is tracked separately below.
 
 ### Minimize foreground handoff — manually accepted
 
@@ -228,3 +234,26 @@ cover first-event retry, cancellation/expiry, and differing input/event tick val
 - Minimize without selecting another window: no automatic group switch.
 - While a selection is settling, focus a different window or pause tracking; the old
   request must not pull focus back later.
+
+## App-hidden window cleanup (v0.1.6) — core flow manually accepted
+
+The user manually accepted ChatGPT closing to the tray, opening its saved group
+without bringing back the hidden window, and reopening it from the tray. The
+extended checklist below remains available; this does not claim every item was tested.
+
+Normal cleanup restores working placement while keeping app-hidden windows hidden,
+retires their recovery record only after successful cleanup, and preserves saved
+custom-group markers/layouts. Activation rejects hidden sources even before periodic
+cleanup. Minimized and parked sources remain visible to Win32 and stay managed.
+Original crash/watchdog recovery behavior remains unchanged.
+
+- Close ChatGPT using its X button; if it goes to the tray, its live preview should
+  disappear and opening a saved group must not resurrect the hidden window.
+- Reopen ChatGPT from its own tray icon; verify interaction and normal enrollment.
+- Repeat with app and custom groups, then close SideStage normally while ChatGPT is
+  tray-hidden: it should remain hidden.
+- Confirm ordinary minimize/parking and restoration still work in other apps.
+
+Read-only diagnostics: run tests/liveness/window-state.ps1 with ProcessName ChatGPT
+to inspect visibility, enabled/hung state, native class, owner/popup, and recovery
+membership. It does not collect window titles or change windows/processes.
