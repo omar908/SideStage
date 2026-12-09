@@ -527,6 +527,16 @@ pub fn restore(saved: &SavedWindow) -> Result<(), String> {
     Ok(())
 }
 
+/// Normal cleanup respects an app hiding its own window (for example close-to-tray).
+/// Restore the working placement without showing it; crash recovery still uses restore.
+pub fn restore_working(saved: &SavedWindow) -> Result<(), String> {
+    let mut working = saved.clone();
+    if unsafe { IsWindowVisible(hwnd(saved.hwnd)) } == 0 {
+        working.show = SW_HIDE as u32;
+    }
+    restore(&working)
+}
+
 /// Restore placement while retaining the recovery identity and journal entry.
 pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
     reveal_placement(saved, false)
@@ -535,6 +545,9 @@ pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
 /// Managed activation re-maximizes against the current work area. The original
 /// journal restore path continues to use reveal without this adjustment.
 pub fn reveal_for_activation(saved: &SavedWindow) -> Result<(), String> {
+    if unsafe { IsWindowVisible(hwnd(saved.hwnd)) } == 0 {
+        return Err("The app hid this window. Reopen it from the app or its tray icon.".into());
+    }
     reveal_placement(&resolved_layout(saved), true)
 }
 
@@ -1016,6 +1029,45 @@ mod activation_tests {
             assert_eq!(steps.len(), 1);
             assert_eq!(steps[0].showCmd, show as u32);
             assert_eq!(steps[0].ptMaxPosition.x, 200);
+        }
+    }
+}
+
+#[cfg(test)]
+mod hidden_lifecycle_tests {
+    use super::*;
+    #[test]
+    fn hidden_app_cleanup_keeps_it_hidden_and_activation_does_not_resurrect_it() {
+        unsafe {
+            let h = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("Private tray fixture").as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                50,
+                50,
+                400,
+                250,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            );
+            assert!(!h.is_null());
+            let mut saved = snapshot(h, "StageManagerPrototype.HiddenFixture").unwrap();
+            saved.show = SW_SHOWNORMAL as u32;
+            let group_marker = wide("StageManagerPrototype.Workspace.HiddenFixture");
+            assert_ne!(SetPropW(h, group_marker.as_ptr(), 1usize as HANDLE), 0);
+            assert!(same_window(&saved));
+            assert_eq!(IsWindowVisible(h), 0);
+            assert!(reveal_for_activation(&saved).is_err());
+            assert_eq!(IsWindowVisible(h), 0);
+            assert!(same_window(&saved));
+            restore_working(&saved).unwrap();
+            assert_eq!(IsWindowVisible(h), 0);
+            assert!(!same_window(&saved));
+            assert_eq!(GetPropW(h, group_marker.as_ptr()) as usize, 1);
+            DestroyWindow(h);
         }
     }
 }

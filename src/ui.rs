@@ -1602,6 +1602,32 @@ impl App {
             self.block_tracking();
         }
         self.check_dock();
+        // Parking keeps WS_VISIBLE. App-hidden windows (including close-to-tray)
+        // retire through normal cleanup, never be revealed by cached previews.
+        if self.benchmark.is_none() && self.session.healthy() {
+            let hidden = self
+                .previews
+                .iter()
+                .filter(|p| {
+                    p.identity.as_ref().is_some_and(platform::same_window)
+                        && IsWindowVisible(platform::hwnd(p.source.handle)) == 0
+                })
+                .map(|p| (p.source.handle, p.latest_placement.clone()))
+                .collect::<Vec<_>>();
+            for (handle, latest) in hidden {
+                match self.session.finish(handle, latest.as_ref()) {
+                    Ok(()) => {
+                        self.previews.retain(|p| p.source.handle != handle);
+                        self.pending_minimize.retain(|p| p.0 != handle);
+                        self.parking_checks.remove(&handle);
+                        self.minimize_groups.remove(&handle);
+                    }
+                    Err(error) => {
+                        self.notice = format!("Hidden window cleanup remains pending: {error}")
+                    }
+                }
+            }
+        }
         self.previews.retain(|p| {
             if self.benchmark.is_some() {
                 IsWindow(platform::hwnd(p.source.handle)) != 0

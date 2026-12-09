@@ -245,3 +245,11 @@ Menu → Settings opens one modeless, resizable native window; repeated opens br
 Valid changes apply and save immediately. Numbers save on Enter or leaving the field, including when closing Settings. Each preference shows its default, a Modified indicator when appropriate, and a per-setting Reset. Invalid edits stay inline without changing saved values. Save failures expose Retry; retries set an absolute value rather than toggling again. Save-only retries do not clear an unrelated native apply failure. Background editing reuses the existing color/opacity/swatches picker. Settings and sidebar controls use the same typed actions, and state changes made through either path stay synchronized. Reset affects preferences only, preserving managed windows, groups and recovery records.
 
 The short sidebar menu keeps common window/group actions, auto-hide, Settings, Diagnostics, and restore/exit. Advanced Settings includes preview backend, monitor selection and docking repair.
+
+## Apps that close to the tray
+
+An app can hide its window without ending its process. SideStage stops managing
+that hidden window rather than showing it again from a cached preview. Saved custom
+group layouts remain; reopen the window from the app or its tray icon to make it
+eligible again. Normal SideStage exit keeps app-hidden windows hidden. Crash recovery
+continues to use its original recovery placements.

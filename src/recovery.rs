@@ -300,6 +300,12 @@ impl Session {
         if !platform::same_window(&saved) {
             return Err("Managed source closed or changed identity".into());
         }
+        if unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(platform::hwnd(target))
+        } == 0
+        {
+            return Err("The app hid this window. Reopen it from the app or its tray icon.".into());
+        }
         Ok(saved)
     }
     pub fn show(
@@ -444,7 +450,7 @@ impl Session {
         if let Some(original) = journal.windows.iter().find(|w| w.hwnd == target) {
             if platform::same_window(original) {
                 let working = crate::model::working_placement(original, latest)?;
-                platform::restore(&platform::resolved_layout(&working))?;
+                platform::restore_working(&platform::resolved_layout(&working))?;
             }
             journal.windows.retain(|w| w.hwnd != target);
             save(&self.path, &journal)?;
