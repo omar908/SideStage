@@ -5,10 +5,16 @@ performance results remain historical evidence, not current acceptance claims.
 
 ## Release status
 
-- v0.1.6 is prepared on this branch with app-hidden/close-to-tray cleanup. The user
+- v0.1.7 is prepared on this branch with tray-safe normal exit. The user confirmed
+  that exiting SideStage after ChatGPT closes to the tray works and other parked
+  windows restore correctly. Publication and v0.1.6 → v0.1.7 installed upgrade
+  validation remain pending; tag only after merging to main.
+
+- v0.1.6 was published with app-hidden/close-to-tray cleanup. The user
   accepted ChatGPT X-close, opening its saved group without resurrecting it, and
-  reopening from its tray icon. Publication and the v0.1.5 → v0.1.6 installed upgrade
-  test remain pending; tag only after merging to main.
+  reopening from its tray icon. The user also confirmed the
+  v0.1.5 → v0.1.6 installed upgrade succeeded. An exit-only tray reappearance was
+  subsequently reported; its fix is prepared for v0.1.7 and manually accepted below.
 
 - v0.1.5 was published with session-only recent-group foreground routing.
   The user accepted taskbar/Alt+Tab first-selection behavior and confirmed minimizing
@@ -257,3 +263,29 @@ Original crash/watchdog recovery behavior remains unchanged.
 Read-only diagnostics: run tests/liveness/window-state.ps1 with ProcessName ChatGPT
 to inspect visibility, enabled/hung state, native class, owner/popup, and recovery
 membership. It does not collect window titles or change windows/processes.
+
+## Tray-safe normal exit (v0.1.7) — manually accepted
+
+The user manually accepted exiting SideStage after closing ChatGPT to the tray
+and confirmed other parked windows restore correctly. The extended checklist remains
+available below; this records the reported checks, not every possible exit scenario.
+
+Local validation includes 309 passing tests, strict all-target/all-feature Clippy,
+formatting, release compilation, and installer/portable packaging.
+
+Session fallback and explicit guard stop now share the normal restoration policy.
+Unexpected process death, watchdog intervention, and startup/manual recovery retain
+the original recovery policy. App-hidden on-screen sources receive no placement
+messages during normal cleanup; hidden off-screen sources regain recoverable geometry
+without being shown. App-owned cloaking is recognized separately from shell/virtual-
+desktop cloaking, which remains managed.
+
+Automated regressions cover normal final journal cleanup and repeated guard passes,
+no placement messages for on-screen hidden windows, hidden off-screen recovery, and
+app-versus-shell cloaking.
+
+- X-close ChatGPT to the tray, wait several seconds, and exit SideStage normally.
+  ChatGPT must remain in the tray without a new ghost taskbar window.
+- Repeat with immediate SideStage exit after ChatGPT closes.
+- Reopen ChatGPT from its tray icon after SideStage exits; verify interaction.
+- Check normal exit with other parked/minimized windows and app/custom groups.

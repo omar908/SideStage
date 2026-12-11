@@ -1610,7 +1610,7 @@ impl App {
                 .iter()
                 .filter(|p| {
                     p.identity.as_ref().is_some_and(platform::same_window)
-                        && IsWindowVisible(platform::hwnd(p.source.handle)) == 0
+                        && platform::app_hidden(platform::hwnd(p.source.handle))
                 })
                 .map(|p| (p.source.handle, p.latest_placement.clone()))
                 .collect::<Vec<_>>();
