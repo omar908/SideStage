@@ -79,27 +79,51 @@ pub fn save(path: &Path, journal: &Journal) -> Result<(), String> {
     Ok(())
 }
 
-pub fn recover_file(path: &Path) -> Result<(), String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RestoreIntent {
+    Normal,
+    Recovery,
+}
+impl RestoreIntent {
+    fn for_guard(explicit_stop: bool) -> Self {
+        if explicit_stop {
+            Self::Normal
+        } else {
+            Self::Recovery
+        }
+    }
+}
+fn restore_journal(path: &Path, target: Option<u64>, intent: RestoreIntent) -> Result<(), String> {
     let mut journal = load(path)?;
     if journal.windows.is_empty() {
         return Ok(());
     }
     let mut failures = Vec::new();
-    journal
-        .windows
-        .retain(|saved| match platform::restore(saved) {
+    journal.windows.retain(|saved| {
+        if target.is_some_and(|h| h != saved.hwnd) {
+            return true;
+        }
+        let result = match intent {
+            RestoreIntent::Normal => platform::restore_working(saved),
+            RestoreIntent::Recovery => platform::restore(saved),
+        };
+        match result {
             Ok(()) => false,
             Err(e) => {
                 failures.push(e);
                 true
             }
-        });
+        }
+    });
     save(path, &journal)?;
     if failures.is_empty() {
         Ok(())
     } else {
         Err(failures.join("; "))
     }
+}
+pub fn recover_file(path: &Path) -> Result<(), String> {
+    restore_journal(path, None, RestoreIntent::Recovery)
 }
 
 fn event(base: &str, suffix: &str, manual: bool) -> Result<Handle, String> {
@@ -300,10 +324,7 @@ impl Session {
         if !platform::same_window(&saved) {
             return Err("Managed source closed or changed identity".into());
         }
-        if unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(platform::hwnd(target))
-        } == 0
-        {
+        if platform::app_hidden(platform::hwnd(target)) {
             return Err("The app hid this window. Reopen it from the app or its tray icon.".into());
         }
         Ok(saved)
@@ -466,26 +487,16 @@ impl Session {
         {
             return Err("Guard recovery is still in progress; retry shortly".into());
         }
-        let mut journal = load(&self.path)?;
-        let mut errors = Vec::new();
-        journal.windows.retain(|w| {
-            if target.is_some_and(|h| h != w.hwnd) {
-                return true;
-            }
-            match platform::restore(w) {
-                Ok(()) => false,
-                Err(e) => {
-                    errors.push(e);
-                    true
-                }
-            }
-        });
-        save(&self.path, &journal)?;
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join("; "))
-        }
+        let intervened = unsafe { WaitForSingleObject(self.recovered.0, 0) } == WAIT_OBJECT_0;
+        restore_journal(
+            &self.path,
+            target,
+            if intervened {
+                RestoreIntent::Recovery
+            } else {
+                RestoreIntent::Normal
+            },
+        )
     }
 }
 
@@ -553,7 +564,10 @@ pub fn guard(args: &[String]) -> Result<(), String> {
             unsafe {
                 SetEvent(recovered.0);
             }
-            let result = recover_file(path);
+            // An explicit normal stop is not a crash, including when parent exit
+            // and stop become signaled together. All normal cleanup respects tray hiding.
+            let explicit_stop = unsafe { WaitForSingleObject(stop.0, 0) } == WAIT_OBJECT_0;
+            let result = restore_journal(path, None, RestoreIntent::for_guard(explicit_stop));
             // A marker without window names gives the smoke test an observable completion signal.
             if let Some(dir) = path.parent() {
                 let _ = File::create(dir.join("guard-finished"));
@@ -580,5 +594,60 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"not json");
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod normal_exit_tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    #[test]
+    fn session_fallback_and_guard_normal_stop_keep_hidden_sources_hidden_and_retire_journal() {
+        for intent in [RestoreIntent::Normal, RestoreIntent::for_guard(true)] {
+            unsafe {
+                let h = CreateWindowExW(
+                    0,
+                    wide("STATIC").as_ptr(),
+                    std::ptr::null(),
+                    WS_OVERLAPPEDWINDOW,
+                    60,
+                    60,
+                    400,
+                    250,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()),
+                    std::ptr::null(),
+                );
+                assert!(!h.is_null());
+                let mut saved =
+                    platform::snapshot(h, "StageManagerPrototype.NormalExitFixture").unwrap();
+                saved.show = SW_SHOWNORMAL as u32;
+                let dir = std::env::temp_dir().join(format!(
+                    "sidestage-exit-test-{}-{}",
+                    std::process::id(),
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap()
+                        .as_nanos()
+                ));
+                fs::create_dir_all(&dir).unwrap();
+                let path = dir.join("recovery.json");
+                let mut journal = Journal::fresh();
+                journal.windows.push(saved.clone());
+                save(&path, &journal).unwrap();
+                restore_journal(&path, None, intent).unwrap();
+                assert_eq!(IsWindowVisible(h), 0);
+                assert!(load(&path).unwrap().windows.is_empty());
+                assert!(!platform::same_window(&saved));
+                // A final guard pass must be harmless after the UI retired the source.
+                restore_journal(&path, None, RestoreIntent::for_guard(true)).unwrap();
+                assert_eq!(IsWindowVisible(h), 0);
+                assert_eq!(RestoreIntent::for_guard(false), RestoreIntent::Recovery);
+                DestroyWindow(h);
+                fs::remove_file(&path).unwrap();
+                fs::remove_dir(&dir).unwrap();
+            }
+        }
     }
 }

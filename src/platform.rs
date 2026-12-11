@@ -530,11 +530,43 @@ pub fn restore(saved: &SavedWindow) -> Result<(), String> {
 /// Normal cleanup respects an app hiding its own window (for example close-to-tray).
 /// Restore the working placement without showing it; crash recovery still uses restore.
 pub fn restore_working(saved: &SavedWindow) -> Result<(), String> {
-    let mut working = saved.clone();
-    if unsafe { IsWindowVisible(hwnd(saved.hwnd)) } == 0 {
-        working.show = SW_HIDE as u32;
+    if !same_window(saved) {
+        return Ok(());
     }
-    restore(&working)
+    if app_hidden(hwnd(saved.hwnd)) {
+        // A tray-hidden on-screen window needs no native placement message at all.
+        // Reapplying placement can make frameworks recreate their closed surface.
+        let mut bounds = RECT::default();
+        let on_screen = unsafe {
+            GetWindowRect(hwnd(saved.hwnd), &mut bounds) != 0
+                && !MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL).is_null()
+        };
+        if on_screen {
+            unsafe {
+                RemovePropW(hwnd(saved.hwnd), wide(&saved.property).as_ptr());
+            }
+            return Ok(());
+        }
+        // A source hidden while parked must regain recoverable geometry, still hidden.
+        let mut working = saved.clone();
+        working.show = SW_HIDE as u32;
+        return restore(&working);
+    }
+    restore(saved)
+}
+/// App cloaking is distinct from shell/virtual-desktop cloaking, which stays managed.
+pub fn app_hidden(h: HWND) -> bool {
+    unsafe {
+        let mut cloaked = 0u32;
+        let flags =
+            (DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut cloaked as *mut _ as _, 4) == 0)
+                .then_some(cloaked);
+        app_hidden_state(IsWindowVisible(h) != 0, flags)
+    }
+}
+
+fn app_hidden_state(visible: bool, cloaked: Option<u32>) -> bool {
+    !visible || cloaked.is_some_and(|flags| flags & DWM_CLOAKED_APP != 0)
 }
 
 /// Restore placement while retaining the recovery identity and journal entry.
@@ -545,7 +577,7 @@ pub fn reveal(saved: &SavedWindow) -> Result<(), String> {
 /// Managed activation re-maximizes against the current work area. The original
 /// journal restore path continues to use reveal without this adjustment.
 pub fn reveal_for_activation(saved: &SavedWindow) -> Result<(), String> {
-    if unsafe { IsWindowVisible(hwnd(saved.hwnd)) } == 0 {
+    if app_hidden(hwnd(saved.hwnd)) {
         return Err("The app hid this window. Reopen it from the app or its tray icon.".into());
     }
     reveal_placement(&resolved_layout(saved), true)
@@ -1067,6 +1099,120 @@ mod hidden_lifecycle_tests {
             assert_eq!(IsWindowVisible(h), 0);
             assert!(!same_window(&saved));
             assert_eq!(GetPropW(h, group_marker.as_ptr()) as usize, 1);
+            DestroyWindow(h);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tray_exit_tests {
+    use super::*;
+    #[test]
+    fn shell_virtual_desktop_cloaking_is_not_app_close_to_tray() {
+        assert!(app_hidden_state(false, None));
+        assert!(app_hidden_state(true, Some(DWM_CLOAKED_APP)));
+        assert!(!app_hidden_state(true, Some(DWM_CLOAKED_SHELL)));
+        assert!(!app_hidden_state(true, Some(DWM_CLOAKED_INHERITED)));
+        assert!(!app_hidden_state(true, None));
+    }
+    unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if msg == WM_NCCREATE {
+            SetWindowLongPtrW(
+                h,
+                GWLP_USERDATA,
+                (*(l as *const CREATESTRUCTW)).lpCreateParams as isize,
+            );
+        }
+        let count = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut u32;
+        if msg == WM_WINDOWPOSCHANGING && !count.is_null() {
+            *count += 1;
+        }
+        DefWindowProcW(h, msg, w, l)
+    }
+    #[test]
+    fn normal_cleanup_does_not_send_placement_messages_to_an_already_hidden_on_screen_window() {
+        unsafe {
+            let class = wide("SideStage.TrayExitFixture");
+            let module =
+                windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                hInstance: module,
+                lpszClassName: class.as_ptr(),
+                ..Default::default()
+            };
+            assert!(RegisterClassW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
+            let mut changes = 0u32;
+            let h = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_OVERLAPPEDWINDOW,
+                50,
+                50,
+                400,
+                250,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                module,
+                &mut changes as *mut _ as _,
+            );
+            assert!(!h.is_null());
+            let mut saved = snapshot(h, "StageManagerPrototype.TrayExitFixture").unwrap();
+            saved.show = SW_SHOWNORMAL as u32;
+            let before = changes;
+            restore_working(&saved).unwrap();
+            assert_eq!(changes, before);
+            assert_eq!(IsWindowVisible(h), 0);
+            assert!(!same_window(&saved));
+            DestroyWindow(h);
+        }
+    }
+}
+
+#[cfg(test)]
+mod hidden_parked_exit_tests {
+    use super::*;
+    #[test]
+    fn hidden_off_screen_source_regains_on_screen_geometry_without_being_shown() {
+        unsafe {
+            let h = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                std::ptr::null(),
+                WS_OVERLAPPEDWINDOW,
+                70,
+                70,
+                400,
+                250,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            );
+            assert!(!h.is_null());
+            let mut saved = snapshot(h, "StageManagerPrototype.HiddenParkedExitFixture").unwrap();
+            saved.show = SW_SHOWNORMAL as u32;
+            assert_ne!(
+                SetWindowPos(
+                    h,
+                    std::ptr::null_mut(),
+                    -100000,
+                    -100000,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                ),
+                0
+            );
+            let mut bounds = RECT::default();
+            GetWindowRect(h, &mut bounds);
+            assert!(MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL).is_null());
+            restore_working(&saved).unwrap();
+            assert_eq!(IsWindowVisible(h), 0);
+            GetWindowRect(h, &mut bounds);
+            assert!(!MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL).is_null());
+            assert!(!same_window(&saved));
             DestroyWindow(h);
         }
     }

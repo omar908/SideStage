@@ -161,3 +161,12 @@ A first foreground request for a managed window that is still parking, verifying
 or temporarily ineligible is retained for up to 30 readiness polls at 100 ms.
 Retries follow only that same foreground window and cancel on focus change, pause,
 or expiry. New-source eligibility keeps its existing ten-poll budget.
+
+## Normal exit versus crash recovery
+
+Recovery journal restoration has an explicit Normal/Recovery intent. Session fallback
+and guard stop use the normal hidden-window policy; unexpected death/watchdog recovery
+and startup/manual recovery use original placements. All paths share journal retirement
+and error retention. Already hidden on-screen sources receive no placement message;
+hidden parked sources recover on-screen geometry without being shown. App-owned
+cloaking counts as hidden; shell/virtual-desktop cloaking does not.
