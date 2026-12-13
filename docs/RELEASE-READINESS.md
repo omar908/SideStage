@@ -5,10 +5,9 @@ performance results remain historical evidence, not current acceptance claims.
 
 ## Release status
 
-- v0.1.7 is prepared on this branch with tray-safe normal exit. The user confirmed
-  that exiting SideStage after ChatGPT closes to the tray works and other parked
-  windows restore correctly. Publication and v0.1.6 â†’ v0.1.7 installed upgrade
-  validation remain pending; tag only after merging to main.
+- v0.1.7 was published with tray-safe normal exit. The user confirmed that exiting
+  SideStage after ChatGPT closes to the tray works and other parked windows restore
+  correctly, then successfully tested Install and restart from v0.1.6 to v0.1.7.
 
 - v0.1.6 was published with app-hidden/close-to-tray cleanup. The user
   accepted ChatGPT X-close, opening its saved group without resurrecting it, and
@@ -55,7 +54,7 @@ was manually accepted.
 
 ## Implemented
 
-- Native Win32/GDI sidebar with DWM previews; WGC remains an experimental comparison.
+- Native Win32/GDI sidebar with DWM previews. WGC has been removed on this branch.
 - DPI-aware off-screen parking, app grouping, shared-window custom groups with
   independent saved layouts, manual ordering, and explicit closed-window replacement.
 - Mixed All windows app rules and Specific windows membership, with persistent
@@ -289,3 +288,43 @@ app-versus-shell cloaking.
 - Repeat with immediate SideStage exit after ChatGPT closes.
 - Reopen ChatGPT from its tray icon after SideStage exits; verify interaction.
 - Check normal exit with other parked/minimized windows and app/custom groups.
+
+## Layout performance measurements â€” December 11, 2026
+
+Completed controlled DWM/WGC preview-versus-icon trials, idle and sixteen-window
+DWM checks, and repeated layout switching. User files were unchanged and all fixtures
+closed. Default DWM GPU savings were not measurable above the observed noise; WGC
+capture CPU/GPU activity fell clearly in icon mode. WGC handle growth during repeated
+switching remains an open follow-up, with no production fix claimed.
+
+See [results and limitations](PERFORMANCE-2026-12-11.md) and the
+[repeatable scripts](../tests/performance/README.md). These results do not complete
+real-app, battery, mixed-DPI, or long-soak validation.
+
+## DWM-only cleanup â€” awaiting manual acceptance
+
+Removed WGC workers, CPU frame readback, backend controls, capture timers, and capture-
+only Windows bindings. Historical comparison results remain archived. Legacy WGC/DWM
+preferences load without resetting groups, layout, exclusions, or other settings; new
+saves omit the obsolete field. Benchmark tools now exercise DWM only.
+
+- Check sidebar previews, icon rail, hover peek, flyout, Spread and scrolling.
+- Confirm Preview backend is absent in Settings and Diagnostics.
+- Load an existing configuration formerly set to WGC; verify groups/layout/settings
+  remain intact and DWM previews work, then change a setting and restart.
+- Verify icon rail with hover peek disabled still supports app/group clicks and flyout.
+
+Integrated/low-end GPU and Celeron-class performance remain unmeasured; icon rail and
+optional hover peek are retained. Do not generalize the RTX desktop measurements.
+
+## Stable package identity — pending manual acceptance
+
+Local validation: 321 tests pass; strict all-target/all-feature Clippy, formatting, release build, and packaging checks pass.
+
+- Packaged app rules/exclusions use package family plus relative executable across updates; ordinary desktop copies stay distinct.
+- Existing preferences migrate in memory and on the next changed settings save; window lifetime markers, saved geometry, and recovery journals are preserved.
+- Pending: edit an existing group, choose All windows for ChatGPT, activate it, check exclusions/allow-again, and restart. Specific closed slots should still require Replace closed window.
+
+## v0.1.8 — pre-release acceptance
+
+Manual testing accepted DWM-only rendering and stable package identities. Local validation passed 321 tests, strict Clippy, formatting, release build, and packaging. Publication and Install and restart from v0.1.7 remain pending until merge and tag.

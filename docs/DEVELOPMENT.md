@@ -94,48 +94,25 @@ continue drawing while hidden, minimized, or occluded. A stale/black preview is
 a test finding; it does not mean the source window is lost. Parking normalizes maximized/minimized sources before moving them; final
 normal restoration uses their latest working placement/show state; recovery
 retains the original baseline. Protected/DRM content and
-higher-integrity apps may be unavailable. DWM remains the default backend.
+higher-integrity apps may be unavailable. DWM is the preview renderer.
 
 **Remove from sidebar**, **Restore all / stop**, and **Ctrl+Alt+F12** return managed windows.
 If the global hotkey is already taken, placement experiments are disabled.
 Closing the panel restores windows. Changing display configuration also requests
 restoration. The sidebar reserves work area while docked; Windows shortcuts remain available.
 
-## Compare DWM and Windows.Graphics.Capture
+## Preview rendering
 
-The **Preview** dropdown in Diagnostics switches sidebar/overview previews between **DWM** (default) and
-**Windows.Graphics.Capture (10 fps)**. Existing sources keep their placement;
-switching backends does not restore, minimize, or move them. DWM registration failures retain the previous backend. WGC starts lazily for
-visible cards, with capture failures reported in Diagnostics for the selected card rather than silently
-falling back.
-Removing cards, switching back to DWM, or exiting closes their capture sessions.
+DWM is the only renderer. The former Windows.Graphics.Capture comparison was removed:
+it did not improve the observed app liveness, added CPU readback work, and exhibited
+handle growth during repeated mode switching. Sidebar previews, hover peek, the flyout,
+and Spread use the same native thumbnail wrapper. Icon rail hides sidebar thumbnails;
+hover peek can also be disabled. Windows still composes the desktop and source apps
+continue their own work.
 
-WGC needs supported Windows capture APIs (including cursor exclusion, Windows 10
-2004 or newer), capture permission, and hardware D3D11. Windows may show a capture
-border. The prototype leaves that privacy indicator enabled. Protected content
-and elevated apps can reject capture or show blank frames.
-
-This implementation polls a two-buffer free-threaded frame pool at up to 10 fps,
-reads GPU frames back to CPU, downsizes them to at most 640×480, and paints them
-with GDI. It keeps one CPU image per source and writes no images to disk. Cursor
-capture is disabled so pointer motion cannot masquerade as content changes.
-WGC sessions are created only for visible cards and are closed when cards scroll
-out of view. Counts reset when a session restarts. DWM relationships remain
-registered but off-viewport thumbnails are hidden and partial cards are clipped.
-DWM has no
-capture/repaint timer; WGC intentionally incurs extra work. This is a **liveness
-experiment**, not a fair power comparison against a future GPU-only WGC renderer.
-
-Diagnostics shows samples received, samples whose downsized pixels changed,
-for the selected WGC card,
-and elapsed time since the last sample/change. A rising sample count alone does
-not prove useful source content is live; inspect the visible fixture counter too.
-Small changes may disappear during downsampling, and animated decorations can
-change while the useful content remains stale. No-frame periods preserve the
-last image and increase its age. Errors appear in Diagnostics for the selected card; retry by switching
-back to DWM and then WGC.
-
-See [the manual comparison checklist](../tests/liveness/WGC-COMPARISON.md).
+The [performance report](PERFORMANCE-2026-12-11.md) and historical liveness notes retain
+the earlier measurements. WGC-only steps in historical checklists are no longer runnable.
+Current performance commands accept only DWM or a sources-only baseline.
 
 ## Historical evidence
 
@@ -143,3 +120,9 @@ See [the manual comparison checklist](../tests/liveness/WGC-COMPARISON.md).
 and [liveness findings](LIVENESS-REPORT.md) preserve earlier experiments. Their
 measurements are not current release benchmarks. Current acceptance is tracked in
 [release readiness](RELEASE-READINESS.md).
+
+## Repeatable layout performance measurements
+
+See [performance scripts](../tests/performance/README.md) for fixture-only CPU,
+memory, and GPU comparisons without loading user preferences or moving user windows.
+The [December 11, 2026 report](PERFORMANCE-2026-12-11.md) records results and limits.

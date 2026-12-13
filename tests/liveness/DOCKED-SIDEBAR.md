@@ -1,5 +1,8 @@
 # Docked sidebar and minimize enrollment: manual checks
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Close the previous prototype normally. Run:
 
 ```powershell

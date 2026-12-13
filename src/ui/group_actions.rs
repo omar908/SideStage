@@ -491,11 +491,6 @@ unsafe fn view_menu(ptr: *const RefCell<App>, owner: HWND, button: HWND) -> bool
             }
         }
         app.scroll = 0;
-        if app.backend == Backend::Wgc && app.density.has_preview() {
-            SetTimer(owner, 2, 100, None);
-        } else {
-            KillTimer(owner, 2);
-        }
         app.notice = format!(
             "{} · {}",
             if app.view == crate::groups::View::Applications {

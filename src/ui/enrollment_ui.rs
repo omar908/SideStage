@@ -42,7 +42,7 @@ impl App {
             self.hotkey,
             self.session.healthy(),
         )?;
-        let thumbnail = Renderer::create(self.backend, self.window, platform::hwnd(c.handle))?;
+        let thumbnail = Renderer::create(self.window, platform::hwnd(c.handle))?;
         let chrome = crate::cards::Chrome::new(self.window, platform::hwnd(c.handle), self.font)?;
         if self.dock.is_none() {
             self.dock = Some(crate::dock::Dock::new(self.window)?);

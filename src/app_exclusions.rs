@@ -136,3 +136,30 @@ mod deployment_tests {
         assert!(book.contains(r"C:\Users\Test\AppData\Local\clippy-board\clippy.exe"));
     }
 }
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+    const OLD: &str = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+    const NEW: &str = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+    #[test]
+    fn excluding_old_package_blocks_updated_version_and_allowing_new_removes_old_rule() {
+        let mut book = Book::default();
+        book.add(Entry {
+            name: "ChatGPT".into(),
+            path: OLD.into(),
+        })
+        .unwrap();
+        assert!(book.contains(NEW));
+        assert!(!book.contains(&NEW.replace("ChatGPT.exe", "Helper.exe")));
+        book.add(Entry {
+            name: "Updated".into(),
+            path: NEW.into(),
+        })
+        .unwrap();
+        assert_eq!(book.0.len(), 1);
+        book.allow(&[crate::app_identity::key(NEW)]);
+        assert!(!book.contains(OLD));
+        assert!(!book.contains(NEW));
+    }
+}

@@ -7,7 +7,6 @@ pub const MONITOR: usize = 106;
 pub const SOURCE: usize = 107;
 pub const MODE: usize = 108;
 pub const REMOVE: usize = 109;
-pub const BACKEND: usize = 110;
 pub const AUTO: usize = 111;
 pub const DIAGNOSTICS: usize = 112;
 pub const CARD_REMOVE: usize = 1000;

@@ -27,8 +27,7 @@ recovery records have different lifetimes; do not combine their storage.
 - `ui/tracking_ui`: power/display lifecycle adapter, capture refresh, and docking repair.
 - `watchdog` / `system_clock`: testable recovery decisions and Windows awake-only time.
 - `geometry`: bounded pre-minimize outer bounds, matched by process identity.
-- `capture`: worker-owned WinRT/D3D11 capture and bounded frame cache.
-- `preview`: selectable DWM/WGC rendering.
+- `preview`: shared native DWM thumbnail rendering, without capture workers or CPU frame readback.
 - `ui`: native sidebar orchestration and preview panel, replaceable later.
 - `controls`: shared native command identifiers.
 - `cards`: owned application icons and per-card native removal controls.
@@ -170,3 +169,18 @@ and startup/manual recovery use original placements. All paths share journal ret
 and error retention. Already hidden on-screen sources receive no placement message;
 hidden parked sources recover on-screen geometry without being shown. App-owned
 cloaking counts as hidden; shell/virtual-desktop cloaking does not.
+
+## DWM-only previews
+
+The capture backend selector, worker, frame buffers, and capture repaint timers were
+removed. Saved legacy backend fields are ignored by the preferences decoder and omitted
+on a later settings write; groups, layouts, exclusions, and other settings retain their
+values. Icon rail hides thumbnail layouts. Hover peek and flyout/Spread still create
+on-demand DWM previews. Windows composition/blur dependencies remain required independently
+of the removed capture feature.
+
+## Stable packaged application identity
+
+`app_identity` owns canonical matching and validation for app tiles, membership rules, foreground routing, and user exclusions. Native process queries obtain the package full name and install root; Windows derives the package family, and the relative executable distinguishes separate programs inside a package. Ordinary desktop processes fall back to their full executable path. Legacy paths under drive-root WindowsApps or Program Files/WindowsApps use the same Windows package-name API, including versions no longer installed. Preferences migrate these keys and merge duplicate package rules at load; native window lifetime markers and recovery journals remain unchanged. No launch or automatic placeholder replacement is implied by app identity.
+
+Windows reference: [package identity overview](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/package-identity-overview). Package family omits version and architecture while retaining package name and publisher.

@@ -1,5 +1,8 @@
 # Sleep/resume tracking regression checks
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Use disposable windows with unsaved work closed. Record Windows version, monitor layout/scaling, preview backend, docking side, auto-hide setting, sleep duration, and actual result for each check. Run with DWM first; WGC remains an experimental comparison.
 
 ## Normal operation

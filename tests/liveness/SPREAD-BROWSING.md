@@ -1,5 +1,8 @@
 # Scrollable Spread with selected-window detail
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Status: core Spread browsing manually accepted; overflow indicators await manual acceptance.
 
 ## Behavior

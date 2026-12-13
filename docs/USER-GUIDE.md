@@ -56,10 +56,10 @@ latest layouts too; crash/watchdog recovery uses original journaled placement.
 Ctrl+Alt+F11 raises the sidebar; Ctrl+Alt+F12 follows Stop. Closing/Escape in the
 overview hides it and releases its preview renderers without stopping management.
 
-Manual Add and park, Refresh windows, backend/placement experiments, metrics, and
-monitor selection are now in **Diagnostics**. Both sidebar and overview use the
-selected backend; WGC remains experimental. Custom groups are an optional layer above automatic app grouping; the earlier layout-comparison controls remain hidden. The earlier view-only app sections are superseded by explicit
-click-to-restore-app behavior.
+Manual Add and park, Refresh windows, placement experiments, metrics, and monitor
+selection are in **Diagnostics**. Sidebar previews and the overview use DWM.
+Custom groups are an optional layer above automatic app grouping; earlier view-only
+app sections are superseded by explicit click-to-restore-app behavior.
 
 The overview includes a stable, scrollable window-title list beside the desktop (below it in narrow windows). Hover a name to highlight it and bring its matching preview forward inside the flyout without activating the real window or taking keyboard focus. Click confirms opening only that window, matching a preview click. Arrow keys select/highlight without activation; Enter opens only the selected window. **Hide list / Show list** replaces the redundant Close button; Escape and click-outside still dismiss. Hiding the list expands the preview into its space, and this choice is saved across runs. The selected window title appears below the overview. The scrollable list is retained for fully overlapping or similar-looking windows; its rows use explicit alpha-correct text rendering on the translucent flyout. Right-click list rows for the same per-window actions as previews.
 
@@ -152,7 +152,7 @@ its windows managed in their app tiles and other groups.
 
 Groups retain manual ordering, drag reordering, full-title tooltips, and independent
 layouts. Exact closed-window slots still require explicit replacement. Rules match the
-same executable path as app grouping; copies installed elsewhere are separate.
+same application identity as app grouping. Packaged apps use package family plus relative executable, so package updates remain matched. Ordinary desktop apps use their full executable path; copies installed elsewhere are separate.
 
 See [mixed-membership manual checks](../tests/liveness/GROUP-APP-MEMBERSHIP.md).
 
@@ -162,15 +162,13 @@ Right-click a window inside its flyout and choose **Exclude this app…** to res
 all its managed windows and prevent future enrollment. The app stays open. Saved
 custom-group slots remain as disabled **App excluded** placeholders with their layouts.
 
-**Settings → Advanced → Excluded apps…** lists user rules by app name and executable
-path. Select one or more and choose **Allow selected apps** to remove those rules;
+**Settings → Advanced → Excluded apps…** lists user rules by app name and application
+identifier (a package key or executable path). Select one or more and choose **Allow selected apps** to remove those rules;
 windows remain where they are until a subsequent interaction enrolls them. Rules
 persist across restarts and apply to focus, minimize, Add all, launch collection,
 and manual/group enrollment. Built-in Windows exclusions stay protected.
 
-Rules match the same executable path used for app grouping. Browser profiles sharing
-that executable are excluded together; other installed copies are independent.
-An app update that changes its executable path may require excluding the new path.
+Rules match the same application identity used for app grouping. Packaged app updates retain exclusions through their Windows package family and relative executable. Browser profiles sharing an executable are excluded together. Ordinary desktop apps still match their full executable path, so a changed installation path may require a new exclusion.
 
 **Park this window (keep managed)** only moves it off-screen and keeps memberships.
 **Stop managing this window** restores it and removes its memberships, but permits
@@ -217,7 +215,7 @@ The sidebar now draws its default soft fill and border consistently with auto-hi
 
 ## Saved preferences
 
-The last preview width, preview/icon layout, docking side, auto-hide setting, hover target, hover peek setting, custom background color/opacity, selected monitor, preview backend and flyout list visibility are stored in %LOCALAPPDATA%\StageManagerPrototype\preferences.json. Changes save automatically; the file is independent of executable folders and recovery.json. Older builds did not save these choices, so set them once in this build. Width is stored in logical units and fitted to the available monitor; a missing monitor falls back to an available one. Spread still opens through its existing button rather than changing the default spatial overview. See [preference checks](../tests/liveness/PREFERENCES.md).
+The last preview width, preview/icon layout, docking side, auto-hide setting, hover target, hover peek setting, custom background color/opacity, selected monitor and flyout list visibility are stored in %LOCALAPPDATA%\StageManagerPrototype\preferences.json. Changes save automatically; the file is independent of executable folders and recovery.json. Older builds did not save these choices, so set them once in this build. Width is stored in logical units and fitted to the available monitor; a missing monitor falls back to an available one. Spread still opens through its existing button rather than changing the default spatial overview. See [preference checks](../tests/liveness/PREFERENCES.md).
 
 ## Native appearance
 
@@ -244,7 +242,7 @@ Menu → Settings opens one modeless, resizable native window; repeated opens br
 
 Valid changes apply and save immediately. Numbers save on Enter or leaving the field, including when closing Settings. Each preference shows its default, a Modified indicator when appropriate, and a per-setting Reset. Invalid edits stay inline without changing saved values. Save failures expose Retry; retries set an absolute value rather than toggling again. Save-only retries do not clear an unrelated native apply failure. Background editing reuses the existing color/opacity/swatches picker. Settings and sidebar controls use the same typed actions, and state changes made through either path stay synchronized. Reset affects preferences only, preserving managed windows, groups and recovery records.
 
-The short sidebar menu keeps common window/group actions, auto-hide, Settings, Diagnostics, and restore/exit. Advanced Settings includes preview backend, monitor selection and docking repair.
+The short sidebar menu keeps common window/group actions, auto-hide, Settings, Diagnostics, and restore/exit. Advanced Settings includes monitor selection and docking repair.
 
 ## Apps that close to the tray
 
@@ -253,3 +251,20 @@ that hidden window rather than showing it again from a cached preview. Saved cus
 group layouts remain; reopen the window from the app or its tray icon to make it
 eligible again. Normal SideStage exit keeps app-hidden windows hidden. Crash recovery
 continues to use its original recovery placements.
+
+## Lower-overhead layout
+
+Choose **Settings → Sidebar → Icon rail** to hide sidebar mini-previews, and disable
+**Hover peek** to avoid previews on hover. Opening a group overview still shows DWM
+previews on demand. Integrated graphics can provide Windows desktop composition; a
+dedicated GPU is not required by SideStage. Responsiveness on low-end CPUs/GPUs still
+needs testing on the actual machine; the desktop benchmark is not a Celeron guarantee.
+
+Old saved WGC preferences automatically use DWM without resetting other settings.
+The obsolete backend field disappears on the next settings write.
+
+### Packaged app updates
+
+Windows-packaged apps use their package family and executable path within the package, independent of version, architecture, or installation drive. Existing saved WindowsApps paths migrate automatically when preferences load and are persisted on the next changed settings save. Duplicate rules for older/newer versions collapse into one rule. Different publishers and executables remain separate.
+
+**All windows** rules and exclusions survive these updates. **Specific windows** still refer to the exact window lifetime: reopening an app does not silently replace a closed slot. Use **Replace closed window**, or choose **All windows** for future windows. Saved placement, titles, ordering, and recovery data are preserved.

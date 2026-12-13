@@ -9,7 +9,7 @@ impl App {
             .iter()
             .find(|p| p.source.handle == handle)
             .is_some_and(|p| self.excluded_apps.contains(&p.chrome.app_key))
-            || platform::process_image(platform::pid(platform::hwnd(handle)))
+            || platform::process_app_key(platform::pid(platform::hwnd(handle)))
                 .is_some_and(|path| self.excluded_apps.contains(&path))
     }
     pub(super) unsafe fn require_allowed(&self, handle: u64) -> Result<(), String> {

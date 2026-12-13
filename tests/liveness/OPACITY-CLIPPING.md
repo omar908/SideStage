@@ -1,5 +1,8 @@
 # Opacity-writing audit and regression coverage
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 ## Root of the repeated symptom
 
 GDI drawing and explicit buffered-alpha writes can have different clipping behavior.

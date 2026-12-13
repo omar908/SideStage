@@ -12,8 +12,6 @@ mod backdrop;
 #[cfg(windows)]
 mod blur_peer;
 #[cfg(windows)]
-mod capture;
-#[cfg(windows)]
 mod cards;
 #[cfg(windows)]
 mod color_picker;
@@ -61,6 +59,8 @@ mod parking;
 #[cfg(windows)]
 mod peek;
 mod peek_model;
+#[cfg(windows)]
+mod performance;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
@@ -134,6 +134,18 @@ fn run() -> Result<(), String> {
         Some("--register-startup") => start_with_windows::register_installed(),
         Some("--apply-update") => update_install::apply(&args[2..]),
         Some("--demo") => demo::run(),
+        Some("--perf-benchmark") => performance::run(&args[2..]),
+        Some("--perf-fixture") => {
+            if args.len() != 4 {
+                return Err("Expected --perf-fixture COUNT INTERVAL_MS".into());
+            }
+            let count: usize = args[2].parse().map_err(|_| "Invalid fixture count")?;
+            let interval: u32 = args[3].parse().map_err(|_| "Invalid fixture interval")?;
+            if !(1..=32).contains(&count) || !(33..=2000).contains(&interval) {
+                return Err("Fixture parameters out of range".into());
+            }
+            demo::run_configured(count, interval)
+        }
         Some("--guard") => recovery::guard(&args[2..]),
         Some("--smoke-test") => {
             let _lock = recovery::instance_lock()?;

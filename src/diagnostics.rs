@@ -136,15 +136,14 @@ impl State {
             (ADD, px(10), 42, half, 28),
             (REFRESH, px(16) + half, 42, half, 28),
             (DIAG_SELECTED, px(10), 82, w, 46),
-            (BACKEND, px(10), 134, w, 160),
-            (MODE, px(10), 170, w, 160),
-            (APPLY, px(10), 206, half, 28),
-            (RESTORE, px(16) + half, 206, half, 28),
-            (REMOVE, px(10), 242, w, 28),
-            (MONITOR, px(10), 278, w, 180),
-            (DIAG_METRICS, px(10), 316, w, 60),
-            (DIAG_STATUS, px(10), 384, w, 58),
-            (DIAG_HELP, px(10), 454, w, 62),
+            (MODE, px(10), 134, w, 160),
+            (APPLY, px(10), 170, half, 28),
+            (RESTORE, px(16) + half, 170, half, 28),
+            (REMOVE, px(10), 206, w, 28),
+            (MONITOR, px(10), 242, w, 180),
+            (DIAG_METRICS, px(10), 280, w, 60),
+            (DIAG_STATUS, px(10), 348, w, 58),
+            (DIAG_HELP, px(10), 418, w, 62),
         ] {
             MoveWindow(GetDlgItem(h, id as i32), x, px(y), width, px(height), 1);
         }
@@ -170,7 +169,6 @@ impl State {
                 ADD,
                 REFRESH,
                 DIAG_SELECTED,
-                BACKEND,
                 MODE,
                 APPLY,
                 RESTORE,
@@ -192,7 +190,6 @@ impl State {
         // even when that creation already established the same DPI.
         for id in [
             DIAG_SELECTED,
-            BACKEND,
             MODE,
             APPLY,
             RESTORE,

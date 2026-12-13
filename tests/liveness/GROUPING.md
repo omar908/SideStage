@@ -1,5 +1,8 @@
 # Grouping: manual acceptance
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Close the old prototype. Run target/grouping/release/stage-manager-prototype.exe.
 No desktop automation has been run. Use disposable windows first.
 

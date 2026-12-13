@@ -57,7 +57,7 @@ impl App {
             if self.user_excluded(candidate.handle) {
                 continue;
             }
-            let path = platform::process_image(platform::pid(platform::hwnd(candidate.handle)));
+            let path = platform::process_app_key(platform::pid(platform::hwnd(candidate.handle)));
             if !path.as_ref().is_some_and(|path| {
                 rules
                     .iter()

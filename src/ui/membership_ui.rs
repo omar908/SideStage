@@ -115,9 +115,10 @@ unsafe fn run(
             }
             let h = platform::hwnd(c.handle);
             let existing = app.previews.iter().find(|p| p.source.handle == c.handle);
+            let image = platform::process_image(platform::pid(h));
             let Some(path) = existing
                 .map(|p| p.chrome.app_key.clone())
-                .or_else(|| platform::process_image(platform::pid(h)))
+                .or_else(|| platform::process_app_key(platform::pid(h)))
             else {
                 continue;
             };
@@ -138,7 +139,7 @@ unsafe fn run(
                 app: AppMember {
                     name: existing
                         .map(|p| p.chrome.app_name.clone())
-                        .unwrap_or_else(|| app_name(&path)),
+                        .unwrap_or_else(|| app_name(image.as_deref().unwrap_or(&path))),
                     app_key: path,
                 },
                 all: false,

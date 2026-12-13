@@ -1,7 +1,6 @@
 //! Versioned UI preferences, independent of recovery and executable locations.
 use crate::{
     panel_geometry::{Options, Target},
-    preview::Backend,
     sidebar_layout::Mode,
 };
 use serde::{Deserialize, Serialize};
@@ -22,7 +21,6 @@ pub struct Preferences {
     pub preview_sizes: crate::preview_size::Settings,
     pub background: Option<crate::panel_background::Background>,
     pub background_swatches: Vec<crate::panel_background::Background>,
-    pub backend: Backend,
     pub monitor: Option<String>,
     pub list_visible: bool,
 }
@@ -42,13 +40,43 @@ impl Default for Preferences {
             preview_sizes: Default::default(),
             background: None,
             background_swatches: Vec::new(),
-            backend: Backend::Dwm,
             monitor: None,
             list_visible: true,
         }
     }
 }
 impl Preferences {
+    /// Retire versioned package paths without changing any window lifetime or layout.
+    fn migrate_app_identities(&mut self) {
+        fn migrate(value: &mut String) {
+            let key = crate::app_identity::key(value);
+            if key.starts_with("msix:") {
+                *value = key;
+            }
+        }
+        let mut excluded = std::collections::HashSet::new();
+        for entry in &mut self.excluded_apps.0 {
+            migrate(&mut entry.path);
+        }
+        self.excluded_apps
+            .0
+            .retain(|e| !e.path.starts_with("msix:") || excluded.insert(e.path.clone()));
+        for group in &mut self.custom_groups.groups {
+            for app in &mut group.apps {
+                migrate(&mut app.app_key);
+            }
+            let mut apps = std::collections::HashSet::new();
+            group
+                .apps
+                .retain(|a| !a.app_key.starts_with("msix:") || apps.insert(a.app_key.clone()));
+            for entry in &mut group.entries {
+                migrate(&mut entry.app_key);
+            }
+        }
+        for entry in &mut self.custom_groups.app_layouts {
+            migrate(&mut entry.app_key);
+        }
+    }
     fn validate(&self) -> Result<(), String> {
         self.custom_groups.validate()?;
         self.excluded_apps.validate()?;
@@ -83,7 +111,8 @@ impl Store {
         let result = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice::<Preferences>(&bytes)
                 .map_err(|e| e.to_string())
-                .and_then(|p| {
+                .and_then(|mut p| {
+                    p.migrate_app_identities();
                     p.validate()?;
                     Ok(Some(p))
                 }),
@@ -192,7 +221,6 @@ mod tests {
                 color: 0xaabbcc,
                 opacity: 65,
             }],
-            backend: Backend::Wgc,
             monitor: Some("display-device".into()),
             list_visible: false,
             ..Default::default()
@@ -320,5 +348,173 @@ mod update_defaults {
         assert!(p.automatic_updates);
         let p: super::Preferences = serde_json::from_str(r#"{"automatic_updates":false}"#).unwrap();
         assert!(!p.automatic_updates);
+    }
+}
+
+#[cfg(test)]
+mod backend_migration_tests {
+    use super::*;
+    #[test]
+    fn old_backend_choices_load_without_resetting_groups_or_other_preferences() {
+        let mut expected = Preferences {
+            preview_width: 377,
+            layout: Mode::Icons,
+            hover_peek: false,
+            ..Default::default()
+        };
+        expected
+            .custom_groups
+            .create_mixed(
+                "Work",
+                vec![],
+                vec![crate::custom_groups::AppMember {
+                    name: "Editor".into(),
+                    app_key: r"C:\Apps\editor.exe".into(),
+                }],
+            )
+            .unwrap();
+        expected
+            .excluded_apps
+            .add(crate::app_exclusions::Entry {
+                name: "Other".into(),
+                path: r"C:\Apps\other.exe".into(),
+            })
+            .unwrap();
+        for old in ["wgc", "dwm"] {
+            let mut json = serde_json::to_value(&expected).unwrap();
+            json["backend"] = old.into();
+            let loaded: Preferences = serde_json::from_value(json).unwrap();
+            loaded.validate().unwrap();
+            assert_eq!(loaded, expected);
+            assert!(serde_json::to_value(&loaded)
+                .unwrap()
+                .get("backend")
+                .is_none());
+        }
+    }
+    #[test]
+    fn store_reads_legacy_wgc_and_next_settings_write_retires_field_without_touching_recovery() {
+        let directory = std::env::temp_dir().join(format!(
+            "sidestage-backend-migration-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("preferences.json");
+        let recovery = directory.join("recovery.json");
+        fs::write(&recovery, b"independent recovery data").unwrap();
+        fs::write(&path, br#"{"version":1,"backend":"wgc","layout":"icons","preview_width":380,"hover_peek":false}"#).unwrap();
+        let (mut store, mut prefs, warning) = Store::open(path.clone());
+        assert!(warning.is_none());
+        assert_eq!(prefs.preview_width, 380);
+        assert_eq!(prefs.layout, Mode::Icons);
+        assert!(!prefs.hover_peek);
+        prefs.auto_hide = true;
+        store.save(&prefs).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(json.get("backend").is_none());
+        assert_eq!(Store::open(path.clone()).1, prefs);
+        assert_eq!(fs::read(&recovery).unwrap(), b"independent recovery data");
+        fs::remove_file(&path).unwrap();
+        fs::remove_file(&recovery).unwrap();
+        fs::remove_dir(&directory).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod package_migration_tests {
+    use super::*;
+    use crate::custom_groups::{AppMember, Entry};
+    const OLD: &str = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+    const NEW: &str = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+    #[test]
+    fn store_migrates_package_rules_exclusions_and_slots_without_changing_layout_or_recovery() {
+        let directory = std::env::temp_dir().join(format!(
+            "sidestage-package-migration-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("preferences.json");
+        let recovery = directory.join("recovery.json");
+        fs::write(&recovery, b"original recovery journal").unwrap();
+        let layout: crate::model::SavedWindow = serde_json::from_value(serde_json::json!({"hwnd":10,"pid":20,"process_created":30,"property":"StageManagerPrototype.fixture","flags":0,"show":1,"min":[0,0],"max":[0,0],"normal":[30,40,830,640],"frame":[30,40,830,640]})).unwrap();
+        let slot = Entry {
+            title: "Saved window".into(),
+            marker: "StageManagerPrototype.Workspace.fixture".into(),
+            app_key: OLD.into(),
+            layout: layout.clone(),
+        };
+        let mut original = Preferences {
+            preview_width: 380,
+            hover_peek: false,
+            ..Default::default()
+        };
+        let exact = original
+            .custom_groups
+            .create("Specific", vec![slot.clone()])
+            .unwrap();
+        let all = original
+            .custom_groups
+            .create_mixed(
+                "App",
+                vec![],
+                vec![AppMember {
+                    name: "ChatGPT".into(),
+                    app_key: OLD.into(),
+                }],
+            )
+            .unwrap();
+        original.custom_groups.app_layouts.push(slot.clone());
+        original
+            .excluded_apps
+            .add(crate::app_exclusions::Entry {
+                name: "ChatGPT".into(),
+                path: OLD.into(),
+            })
+            .unwrap();
+        let mut json = serde_json::to_value(&original).unwrap();
+        // Previously distinct version paths collapse into one app rule, not duplicated memberships.
+        json["custom_groups"]["groups"][1]["apps"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name":"New ChatGPT", "app_key":NEW}));
+        json["excluded_apps"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name":"New ChatGPT","path":NEW}));
+        json["backend"] = "wgc".into();
+        fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        let (mut store, mut loaded, warning) = Store::open(path.clone());
+        assert!(warning.is_none(), "{warning:?}");
+        assert_eq!(loaded.preview_width, 380);
+        assert!(!loaded.hover_peek);
+        let group = loaded.custom_groups.group(exact).unwrap();
+        assert_eq!(group.entries[0].layout, layout);
+        assert_eq!(group.entries[0].marker, slot.marker);
+        assert_eq!(group.entries[0].title, slot.title);
+        assert_eq!(group.entries[0].app_key, crate::app_identity::key(NEW));
+        assert!(group.apps.is_empty());
+        assert_eq!(loaded.custom_groups.app_layouts[0].layout, layout);
+        assert_eq!(loaded.custom_groups.group(all).unwrap().apps.len(), 1);
+        assert!(loaded.custom_groups.group(all).unwrap().covers(NEW));
+        assert_eq!(loaded.excluded_apps.0.len(), 1);
+        assert!(loaded.excluded_apps.contains(NEW));
+        loaded.auto_hide = true;
+        store.save(&loaded).unwrap();
+        let persisted = fs::read_to_string(&path).unwrap();
+        assert!(!persisted.contains("26.1201"));
+        assert!(!persisted.contains("backend"));
+        assert_eq!(Store::open(path.clone()).1, loaded);
+        assert_eq!(fs::read(&recovery).unwrap(), b"original recovery journal");
+        fs::remove_file(path).unwrap();
+        fs::remove_file(recovery).unwrap();
+        fs::remove_dir(directory).unwrap();
     }
 }

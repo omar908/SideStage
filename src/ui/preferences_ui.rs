@@ -36,7 +36,6 @@ impl App {
             preview_sizes: self.preview_sizes,
             background: self.background,
             background_swatches: self.background_swatches.clone(),
-            backend: self.backend,
             monitor,
             list_visible: self
                 .overview

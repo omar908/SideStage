@@ -681,13 +681,7 @@ mod tests {
             MoveWindow(w.handle, 0, 0, 460, 320, 0);
             let pane = w.state.borrow().pane;
             let wheel = (-120i16 as u16 as usize) << 16;
-            for key in [
-                Key::Layout,
-                Key::Side,
-                Key::Order,
-                Key::Backend,
-                Key::Monitor,
-            ] {
+            for key in [Key::Layout, Key::Side, Key::Order, Key::Monitor] {
                 {
                     let mut s = w.state.borrow_mut();
                     s.category = key.category();

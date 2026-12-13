@@ -1,5 +1,8 @@
 # DPI-aware parking clearance
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 1. At the laptop's high display scaling (especially 225%), stage the Android emulator with its attached side menu visible. Minimize it for first enrollment; neither the main frame nor attached menu should peek out at the left edge.
 2. Open the emulator, then switch to another app/group to park it. Repeat through Park group and per-window Park. Return to the emulator each time and verify its original displayed size/position and side menu remain usable.
 3. Repeat with a freely resized, snapped, and maximized source. Initial parking requests its saved outer size; any corrective move must only translate the actual settled window, without repeatedly resizing it.

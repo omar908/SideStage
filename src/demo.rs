@@ -11,12 +11,13 @@ use windows_sys::Win32::{
     UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
 };
 static OPEN: AtomicUsize = AtomicUsize::new(0);
+static INTERVAL: AtomicUsize = AtomicUsize::new(1000);
 
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_CREATE => {
             OPEN.fetch_add(1, Ordering::Relaxed);
-            SetTimer(h, 1, 1000, None);
+            SetTimer(h, 1, INTERVAL.load(Ordering::Relaxed) as u32, None);
             0
         }
         WM_TIMER => {
@@ -29,7 +30,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let mut r = RECT::default();
             GetClientRect(h, &mut r);
             FillRect(dc, &r, GetSysColorBrush(COLOR_WINDOW));
-            let ticks = GetTickCount64() / 1000;
+            let ticks = GetTickCount64() / INTERVAL.load(Ordering::Relaxed) as u64;
             let text=wide(&format!("Live source: tick {ticks}\n\nThe number and progress bar change every second.\nCompare visible, off-screen, minimized, and hidden modes."));
             let scale = GetDpiForWindow(h).max(96) as f64 / 96.;
             let font = CreateFontW(
@@ -87,6 +88,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 }
 
 pub fn run() -> Result<(), String> {
+    run_configured(4, 1000)
+}
+pub fn run_configured(count: usize, interval: u32) -> Result<(), String> {
+    INTERVAL.store(interval as usize, Ordering::Relaxed);
     platform::enable_dpi();
     unsafe {
         let instance = GetModuleHandleW(null());
@@ -101,13 +106,13 @@ pub fn run() -> Result<(), String> {
         if RegisterClassW(&wc) == 0 {
             return Err(platform::err("Register demo source"));
         }
-        for i in 0..4 {
+        for i in 0..count as i32 {
             let h = CreateWindowExW(
                 0,
                 class.as_ptr(),
                 wide(&format!("Live preview test source {}", i + 1)).as_ptr(),
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                100 + i * 80,
+                100 + (i % 8) * 80,
                 100 + i * 80,
                 520,
                 320,
@@ -133,9 +138,14 @@ pub fn run() -> Result<(), String> {
 pub struct Sources(pub std::process::Child);
 impl Sources {
     pub fn start() -> Result<Self, String> {
+        Self::configured(4, 1000)
+    }
+    pub fn configured(count: usize, interval: u32) -> Result<Self, String> {
         use std::os::windows::process::CommandExt;
         let child = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-            .arg("--demo")
+            .arg("--perf-fixture")
+            .arg(count.to_string())
+            .arg(interval.to_string())
             .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -145,7 +155,7 @@ impl Sources {
                 .iter()
                 .filter(|w| platform::pid(platform::hwnd(w.handle)) == sources.0.id())
                 .count()
-                == 4
+                == count
             {
                 return Ok(sources);
             }

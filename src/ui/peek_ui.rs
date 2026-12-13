@@ -125,7 +125,6 @@ impl App {
                         }
                         self.peek.as_ref().unwrap().show(
                             member,
-                            self.backend,
                             anchor,
                             self.preview_sizes.hover_percent,
                         )

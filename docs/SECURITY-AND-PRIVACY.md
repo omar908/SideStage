@@ -6,8 +6,7 @@ of safety. Download official builds from [GitHub Releases](https://github.com/om
 ## Window access and local data
 
 SideStage reads window titles, application identities, and placements to organize
-windows. DWM provides previews; the experimental Windows.Graphics.Capture backend
-holds captured frames in memory. The optional eyedropper captures the desktop in
+windows. DWM composites native previews. The optional eyedropper captures the desktop in
 memory to sample a color. These features do not save preview images to the settings
 or recovery files.
 
@@ -26,7 +25,7 @@ Exit normally and finish any pending recovery before removing recovery records.
 controlled in Settings or Windows Startup apps.
 
 Sources: [preferences](../src/preferences.rs), [groups](../src/custom_groups.rs),
-[recovery](../src/recovery.rs), [capture](../src/capture.rs),
+[recovery](../src/recovery.rs), [previews](../src/preview.rs),
 [eyedropper](../src/screen_sampler.rs), [startup](../src/start_with_windows.rs).
 
 ## Network access and updates
@@ -74,3 +73,5 @@ context, rather than demonstrating malicious behavior:
 The report covered 107 of 169 files. Its score alone establishes neither safety nor
 maliciousness. The source links above explain the flagged behavior without asking
 users to disable security software or overlook new detections.
+
+Packaged app matching uses the Windows package family and executable path inside the package, preserving app rules and exclusions across version updates. Ordinary desktop apps retain full-path identity. These identifiers are used locally for matching; they do not grant permissions, launch apps, or replace exact-window recovery checks.

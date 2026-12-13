@@ -2,7 +2,7 @@
 mod spread_ui;
 use crate::{
     platform::{self, wide},
-    preview::{Backend, Renderer},
+    preview::Renderer,
     spatial_model::{self, Member, Rect, Scene},
 };
 use std::{
@@ -69,7 +69,6 @@ struct State {
     actions: Vec<spatial_model::Request>,
     monitors: Vec<Rect>,
     scene: Scene,
-    backend: Backend,
     hover: Option<u64>,
     selected: Option<u64>,
     top: Option<u64>,
@@ -126,7 +125,6 @@ impl Window {
                 monitors: Vec::new(),
                 windows: Vec::new(),
             },
-            backend: Backend::Dwm,
             hover: None,
             selected: None,
             top: None,
@@ -290,7 +288,6 @@ impl Window {
         name: String,
         members: Vec<Member>,
         monitors: Vec<Rect>,
-        backend: Backend,
         anchor: Rect,
     ) -> Result<(), String> {
         self.place(anchor)?;
@@ -316,7 +313,7 @@ impl Window {
                 GetDlgItem(self.handle, SPREAD as i32),
                 wide("Spread windows").as_ptr(),
             );
-            s.update(self.handle, members, monitors, backend);
+            s.update(self.handle, members, monitors);
         }
         ShowWindow(
             self.handle,
@@ -338,19 +335,13 @@ impl Window {
         SetFocus(GetDlgItem(self.handle, focus as i32));
         Ok(())
     }
-    pub unsafe fn update(
-        &self,
-        members: Vec<Member>,
-        monitors: Vec<Rect>,
-        backend: Backend,
-        anchor: Rect,
-    ) {
+    pub unsafe fn update(&self, members: Vec<Member>, monitors: Vec<Rect>, anchor: Rect) {
         if self.place(anchor).is_err() {
             self.hide();
             return;
         }
         if let Ok(mut s) = self.state.try_borrow_mut() {
-            s.update(self.handle, members, monitors, backend);
+            s.update(self.handle, members, monitors);
         }
     }
     unsafe fn place(&self, anchor: Rect) -> Result<(), String> {
@@ -480,26 +471,16 @@ impl State {
                 ),
         ]
     }
-    unsafe fn update(
-        &mut self,
-        h: HWND,
-        mut members: Vec<Member>,
-        monitors: Vec<Rect>,
-        backend: Backend,
-    ) {
+    unsafe fn update(&mut self, h: HWND, mut members: Vec<Member>, monitors: Vec<Rect>) {
         members.sort_by_key(|m| (m.available(), m.focused));
         let mut old = std::mem::take(&mut self.entries);
-        let changed_backend = self.backend != backend;
-        if changed_backend
-            || members.iter().any(|m| {
-                !old.iter().any(|e| {
-                    e.data.handle == m.handle && e.data.token == m.token && e.data.ready == m.ready
-                })
+        if members.iter().any(|m| {
+            !old.iter().any(|e| {
+                e.data.handle == m.handle && e.data.token == m.token && e.data.ready == m.ready
             })
-        {
+        }) {
             self.top = None;
         }
-        self.backend = backend;
         self.monitors = monitors;
         self.entries = members
             .into_iter()
@@ -508,17 +489,13 @@ impl State {
                     .iter()
                     .position(|e| e.data.handle == data.handle && e.data.token == data.token)
                     .map(|i| old.remove(i));
-                let renderer = if changed_backend {
-                    None
-                } else {
-                    previous.and_then(|e| e.renderer)
-                };
+                let renderer = previous.and_then(|e| e.renderer);
                 let renderer = if !data.ready {
                     None
                 } else {
                     renderer.or_else(|| {
                         if self.visible {
-                            Renderer::create(backend, h, platform::hwnd(data.handle)).ok()
+                            Renderer::create(h, platform::hwnd(data.handle)).ok()
                         } else {
                             None
                         }
@@ -570,12 +547,8 @@ impl State {
         }
         if let Some(i) = self.entries.iter().position(|e| e.data.handle == handle) {
             let mut entry = self.entries.remove(i);
-            if self.top != Some(handle)
-                && self.backend == Backend::Dwm
-                && self.visible
-                && entry.data.ready
-            {
-                if let Ok(renderer) = Renderer::create(self.backend, h, platform::hwnd(handle)) {
+            if self.top != Some(handle) && self.visible && entry.data.ready {
+                if let Ok(renderer) = Renderer::create(h, platform::hwnd(handle)) {
                     entry.renderer = Some(renderer);
                 }
             }
@@ -869,11 +842,6 @@ impl State {
             GetDlgItem(h, STATUS as i32),
             wide(&format!("{title}\n{} — selected window\n{help}", self.name)).as_ptr(),
         );
-        if self.backend == Backend::Wgc && self.visible {
-            SetTimer(h, 1, 100, None);
-        } else {
-            KillTimer(h, 1);
-        }
         InvalidateRect(h, null(), 0);
     }
     unsafe fn layout_remove(&mut self, h: HWND) {
@@ -1192,14 +1160,6 @@ impl State {
                 };
                 FrameRect(dc, &r, self.visuals.accent());
             }
-            if let Some(renderer) = self
-                .entries
-                .iter()
-                .find(|e| e.data.handle == *id)
-                .and_then(|e| e.renderer.as_ref())
-            {
-                renderer.paint(dc, [a[0] + 3, a[1] + 3, a[2] - 3, a[3] - 3]);
-            }
         }
         RestoreDC(dc, saved);
         paint.finish();
@@ -1227,7 +1187,6 @@ unsafe fn hide(h: HWND, state: &RefCell<State>) {
         for e in &mut s.entries {
             e.renderer = None;
         }
-        KillTimer(h, 1);
     }
     ShowWindow(h, SW_HIDE);
 }
@@ -1578,12 +1537,6 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             }
             WM_PAINT => {
                 s.paint(h);
-                return 0;
-            }
-            WM_TIMER => {
-                if s.visible {
-                    InvalidateRect(h, null(), 0);
-                }
                 return 0;
             }
             WM_MOUSELEAVE => {
@@ -1992,7 +1945,7 @@ mod list_tests {
             members[1].token = 0;
             members[1].title = format!("Application closed — {}", "saved title ".repeat(60));
             let mut s = window.state.borrow_mut();
-            s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+            s.update(window.handle, members.clone(), vec![]);
             let selected = s.selected;
             s.title_hint(Some((1, 10)), list);
             assert_eq!(s.title_tip.text(), members[0].title);
@@ -2047,7 +2000,7 @@ mod list_tests {
                 for m in &mut members {
                     m.ready = false;
                 }
-                s.update(window.handle, members, vec![], Backend::Dwm);
+                s.update(window.handle, members, vec![]);
                 assert_eq!(s.remove_target, Some((2, 20)));
             }
             assert_ne!(
@@ -2085,7 +2038,7 @@ mod list_tests {
                 members[0].ready = false;
                 members[0].focused = false;
                 members[1].ready = false;
-                s.update(window.handle, members, vec![], Backend::Dwm);
+                s.update(window.handle, members, vec![]);
             }
             let before = window
                 .state
@@ -2168,7 +2121,7 @@ mod list_tests {
             {
                 let mut s = window.state.borrow_mut();
                 s.key = crate::custom_groups::key(7);
-                s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+                s.update(window.handle, members.clone(), vec![]);
                 let targets = s
                     .row_replacements
                     .iter()
@@ -2208,7 +2161,7 @@ mod list_tests {
                 let mut s = window.state.borrow_mut();
                 members[0].token = 10;
                 members[0].closed = false;
-                s.update(window.handle, members, vec![], Backend::Dwm);
+                s.update(window.handle, members, vec![]);
                 assert!(s
                     .row_replacements
                     .iter()
@@ -2236,7 +2189,7 @@ mod list_tests {
             members.push(rule);
             let mut s = window.state.borrow_mut();
             s.key = crate::custom_groups::key(7);
-            s.update(window.handle, members, vec![], Backend::Dwm);
+            s.update(window.handle, members, vec![]);
             let targets = s
                 .row_replacements
                 .iter()
@@ -2262,7 +2215,7 @@ mod list_tests {
             for _ in 0..3 {
                 let mut s = window.state.borrow_mut();
                 s.key = crate::custom_groups::key(1);
-                s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+                s.update(window.handle, members.clone(), vec![]);
                 let targets = s
                     .row_removals
                     .iter()
@@ -2317,7 +2270,7 @@ mod list_tests {
             {
                 let mut s = window.state.borrow_mut();
                 s.key = crate::custom_groups::key(1);
-                s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+                s.update(window.handle, members.clone(), vec![]);
                 assert_eq!(s.selected, Some(2));
             }
             hover_list_row(
@@ -2328,7 +2281,7 @@ mod list_tests {
             for n in 0..4 {
                 let mut s = window.state.borrow_mut();
                 members[1].title = format!("Live {n}");
-                s.update(window.handle, members.clone(), vec![], Backend::Dwm);
+                s.update(window.handle, members.clone(), vec![]);
                 assert_eq!(s.selected, Some(2));
                 assert_eq!(s.remove_target, Some((1, 0)));
                 let list = GetDlgItem(window.handle, WINDOWS as i32);
@@ -2383,7 +2336,7 @@ mod list_tests {
                 .collect::<Vec<_>>();
             {
                 let mut s = window.state.borrow_mut();
-                s.update(h, members.clone(), vec![[0, 0, 1920, 1080]], Backend::Dwm);
+                s.update(h, members.clone(), vec![[0, 0, 1920, 1080]]);
                 // Hidden HWND and unready fake sources avoid desktop manipulation/capture.
                 s.visible = true;
                 s.spread = true;
@@ -2415,7 +2368,7 @@ mod list_tests {
             window
                 .state
                 .borrow_mut()
-                .update(h, members, vec![[0, 0, 1920, 1080]], Backend::Dwm);
+                .update(h, members, vec![[0, 0, 1920, 1080]]);
             assert_eq!(window.state.borrow().spread_offset, scroll);
             assert!(window.state.borrow().actions.is_empty());
             let point = {
@@ -2440,7 +2393,6 @@ mod list_tests {
             window.update(
                 fixture_members(),
                 vec![[0, 0, 1920, 1080]],
-                Backend::Dwm,
                 [0, 100, 360, 250],
             );
             let peer = window.state.borrow().underlay.as_ref().unwrap().handle;
@@ -2485,7 +2437,6 @@ mod list_tests {
             window.update(
                 fixture_members(),
                 vec![[0, 0, 1920, 1080]],
-                Backend::Dwm,
                 [0, 100, 360, 250],
             );
             let list = GetDlgItem(window.handle, WINDOWS as i32);
@@ -2512,7 +2463,6 @@ mod list_tests {
             window.update(
                 members.clone(),
                 vec![[0, 0, 1920, 1080]],
-                Backend::Dwm,
                 [0, 100, 360, 250],
             );
             let list = GetDlgItem(window.handle, WINDOWS as i32);
@@ -2527,12 +2477,7 @@ mod list_tests {
             assert!(hidden[2] > shown[2] || hidden[3] > shown[3]);
             assert_eq!(GetWindowLongPtrW(list, GWL_STYLE) as u32 & WS_VISIBLE, 0);
             members[0].title = "Renamed while collapsed".into();
-            window.update(
-                members,
-                vec![[0, 0, 1920, 1080]],
-                Backend::Dwm,
-                [0, 100, 360, 250],
-            );
+            window.update(members, vec![[0, 0, 1920, 1080]], [0, 100, 360, 250]);
             assert_eq!(SendMessageW(list, LB_GETCOUNT, 0, 0), 2);
             assert_eq!(GetWindowLongPtrW(list, GWL_STYLE) as u32 & WS_VISIBLE, 0);
             {
@@ -2552,7 +2497,6 @@ mod list_tests {
             window.update(
                 fixture_members(),
                 vec![[0, 0, 1920, 1080]],
-                Backend::Dwm,
                 [0, 100, 360, 250],
             );
             let list = GetDlgItem(window.handle, WINDOWS as i32);
@@ -2603,12 +2547,7 @@ mod list_tests {
                 },
             ];
             let update = |rows: Vec<Member>| {
-                window.update(
-                    rows,
-                    vec![[0, 0, 1920, 1080]],
-                    Backend::Dwm,
-                    [0, 100, 360, 250],
-                )
+                window.update(rows, vec![[0, 0, 1920, 1080]], [0, 100, 360, 250])
             };
             update(members.clone());
             let list = GetDlgItem(window.handle, WINDOWS as i32);
@@ -2657,7 +2596,6 @@ mod exclusion_tests {
                         ready: false,
                     }],
                     vec![[0, 0, 1920, 1080]],
-                    Backend::Dwm,
                 );
             }
             for action in [
@@ -2700,7 +2638,6 @@ mod app_rule_requests {
                         ready: false,
                     }],
                     vec![[0, 0, 1920, 1080]],
-                    Backend::Dwm,
                 );
             }
             send(window.handle, &window.state, REMOVE_FROM_GROUP, u64::MAX, 0);
