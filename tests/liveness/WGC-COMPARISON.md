@@ -1,5 +1,9 @@
 # Manual DWM / WGC comparison
 
+Historical experiment: WGC has been removed. These steps document the old comparison
+and are not supported by current builds. Use DWM and the current performance scripts.
+
+
 No GUI automation is needed. Close the older prototype normally first. Build/run:
 
 ```powershell

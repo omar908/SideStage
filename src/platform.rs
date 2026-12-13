@@ -99,6 +99,10 @@ pub fn process_image(pid: u32) -> Option<String> {
     }
     Some(String::from_utf16_lossy(&text[..count as usize]))
 }
+/// Stable application identity; unlike process_image this is not a filesystem path.
+pub fn process_app_key(pid: u32) -> Option<String> {
+    process_image(pid).map(|image| crate::app_identity::for_process(pid, &image))
+}
 pub fn title(h: HWND) -> String {
     let mut text = vec![0u16; (unsafe { GetWindowTextLengthW(h) }.max(0) as usize + 1).max(512)];
     let n = unsafe { GetWindowTextW(h, text.as_mut_ptr(), text.len() as i32) };

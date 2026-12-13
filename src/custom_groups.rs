@@ -513,6 +513,38 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn package_updates_match_app_rules_but_never_rebind_specific_window_slots() {
+        let old = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        let new = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        let mut window = entry(30);
+        window.app_key = crate::app_identity::key(old);
+        let mut current = window.layout.clone();
+        current.hwnd += 1;
+        current.process_created += 1;
+        let mut book = Book::default();
+        let specific = book.create("Specific", vec![window.clone()]).unwrap();
+        let all = book
+            .create_mixed(
+                "App",
+                vec![],
+                vec![AppMember {
+                    name: "ChatGPT".into(),
+                    app_key: old.into(),
+                }],
+            )
+            .unwrap();
+        let app = book.group(all).unwrap();
+        assert!(app.covers(new));
+        assert!(app.contains_window(new, Some(&current), |_| false));
+        assert!(!app.remove_on_minimize(new));
+        let exact = book.group(specific).unwrap();
+        assert!(!exact.contains_window(new, Some(&current), |_| true));
+        assert!(!exact.contains_window(new, Some(&window.layout), |_| false));
+        assert!(exact.contains_window(new, Some(&window.layout), |_| true));
+        assert!(exact.remove_on_minimize(new));
+        assert!(window.placement(&current).is_err());
+    }
     fn entry(x: i32) -> Entry {
         Entry {
             title: "Window".into(),

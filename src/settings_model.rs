@@ -3,7 +3,6 @@ use crate::{
     custom_groups::Order,
     panel_background::Background,
     panel_geometry::{Options, Side, Target},
-    preview::Backend,
     preview_size,
     sidebar_layout::Mode,
 };
@@ -19,13 +18,12 @@ pub enum Key {
     FlyoutSize,
     Background,
     Order,
-    Backend,
     Monitor,
     Startup,
     Updates,
     StartWithWindows,
 }
-pub const KEYS: [Key; 14] = [
+pub const KEYS: [Key; 13] = [
     Key::Layout,
     Key::Side,
     Key::AutoHide,
@@ -35,7 +33,6 @@ pub const KEYS: [Key; 14] = [
     Key::FlyoutSize,
     Key::Background,
     Key::Order,
-    Key::Backend,
     Key::Monitor,
     Key::Startup,
     Key::Updates,
@@ -54,7 +51,6 @@ pub struct Values {
     pub sizes: preview_size::Settings,
     pub background: Option<Background>,
     pub order: Order,
-    pub backend: Backend,
     pub monitor: String,
 }
 impl Default for Values {
@@ -70,7 +66,6 @@ impl Default for Values {
             sizes: Default::default(),
             background: None,
             order: Default::default(),
-            backend: Backend::Dwm,
             monitor: String::new(),
         }
     }
@@ -86,7 +81,6 @@ pub enum Change {
     FlyoutSize(u16),
     Background(Option<Background>),
     Order(Order),
-    Backend(Backend),
     Monitor(String),
     Startup(bool),
     Updates(bool),
@@ -104,7 +98,6 @@ impl Change {
             Self::FlyoutSize(_) => Key::FlyoutSize,
             Self::Background(_) => Key::Background,
             Self::Order(_) => Key::Order,
-            Self::Backend(_) => Key::Backend,
             Self::Monitor(_) => Key::Monitor,
             Self::Startup(_) => Key::Startup,
             Self::Updates(_) => Key::Updates,
@@ -134,7 +127,6 @@ impl Change {
             Self::FlyoutSize(x) => v.sizes.flyout_percent = *x,
             Self::Background(x) => v.background = *x,
             Self::Order(x) => v.order = *x,
-            Self::Backend(x) => v.backend = *x,
             Self::Monitor(x) => v.monitor = x.clone(),
             Self::Startup(x) => v.startup = *x,
             Self::Updates(x) => v.updates = *x,
@@ -155,7 +147,7 @@ impl Key {
             Self::Peek | Self::HoverSize | Self::FlyoutSize => 1,
             Self::Background => 2,
             Self::Order => 3,
-            Self::Backend | Self::Monitor | Self::Updates => 4,
+            Self::Monitor | Self::Updates => 4,
         }
     }
     pub fn title(self) -> &'static str {
@@ -169,7 +161,6 @@ impl Key {
             Self::FlyoutSize => "Window overview size (%)",
             Self::Background => "Panel background",
             Self::Order => "Group ordering",
-            Self::Backend => "Preview backend",
             Self::Monitor => "Sidebar monitor",
             Self::Startup => "Collect open windows on launch",
             Self::Updates => "Check for updates automatically",
@@ -181,7 +172,6 @@ impl Key {
             Self::Layout => &["Preview tiles", "Icon rail"],
             Self::Side => &["Left", "Right"],
             Self::Order => &["Manual", "Recently used"],
-            Self::Backend => &["DWM (recommended)", "WGC (experimental)"],
             _ => &[],
         }
     }
@@ -214,7 +204,6 @@ impl Key {
                 .map(|b| format!("{} · {}% opacity", b.hex(), b.opacity))
                 .unwrap_or("Default soft look".into()),
             Self::Order => self.choices()[usize::from(v.order == Order::RecentlyUsed)].into(),
-            Self::Backend => self.choices()[usize::from(v.backend == Backend::Wgc)].into(),
             Self::Monitor => v.monitor.clone(),
             Self::Startup => v.startup.to_string(),
             Self::StartWithWindows => v.start_with_windows.to_string(),
@@ -251,11 +240,6 @@ impl Key {
                 "Recently used" => Order::RecentlyUsed,
                 _ => return Err(error()),
             }),
-            Self::Backend => Change::Backend(match t {
-                "DWM (recommended)" => Backend::Dwm,
-                "WGC (experimental)" => Backend::Wgc,
-                _ => return Err(error()),
-            }),
             Self::Monitor => Change::Monitor(t.into()),
             Self::Startup => Change::Startup(t.parse().map_err(|_| error())?),
             Self::Updates => Change::Updates(t.parse().map_err(|_| error())?),
@@ -289,7 +273,6 @@ impl Key {
             Self::Order => {
                 "Manual keeps your chosen order. Recently used moves active groups first."
             }
-            Self::Backend => "WGC remains experimental. Changing backend does not move windows.",
             _ => "Changes apply immediately and save automatically.",
         }
     }
@@ -424,5 +407,24 @@ mod tests {
         retry.project(&mut v).unwrap();
         retry.project(&mut v).unwrap();
         assert!(v.auto_hide);
+    }
+}
+
+#[cfg(test)]
+mod dwm_only_tests {
+    use super::*;
+    #[test]
+    fn icon_rail_and_disabling_hover_peek_remain_available_without_backend_selector() {
+        let mut values = Values::default();
+        Key::Layout
+            .parse("Icon rail")
+            .unwrap()
+            .project(&mut values)
+            .unwrap();
+        Change::Peek(false).project(&mut values).unwrap();
+        assert_eq!(values.layout, Mode::Icons);
+        assert!(!values.peek);
+        assert!(KEYS.iter().all(|key| key.title() != "Preview backend"));
+        assert_eq!(Key::Layout.choices(), &["Preview tiles", "Icon rail"]);
     }
 }

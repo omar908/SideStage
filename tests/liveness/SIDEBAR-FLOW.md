@@ -1,5 +1,8 @@
 # Sidebar flow: manual acceptance
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Close the old lab normally, then run target/docked-sidebar/release/stage-manager-prototype.exe.
 Use disposable windows first. No desktop automation was run for this change.
 

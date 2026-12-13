@@ -15,7 +15,6 @@ impl App {
             sizes: self.preview_sizes,
             background: self.background,
             order: self.custom_groups.order,
-            backend: self.backend,
             monitor: self
                 .monitors
                 .get(index)
@@ -113,15 +112,6 @@ impl App {
                 self.cancel_group_drag();
                 self.custom_groups.order = order;
             }
-            Change::Backend(backend) => {
-                SendMessageW(
-                    self.control(BACKEND),
-                    CB_SETCURSEL,
-                    usize::from(backend == Backend::Wgc),
-                    0,
-                );
-                self.switch_backend()?;
-            }
             Change::Monitor(name) => {
                 let index = self
                     .monitors
@@ -152,13 +142,6 @@ impl App {
             SIDEBAR_AUTO_HIDE => Change::AutoHide(!self.auto_hide.enabled),
             SIDEBAR_PREVIEWS => Change::Layout(Mode::Previews),
             SIDEBAR_ICONS => Change::Layout(Mode::Icons),
-            BACKEND if n == CBN_SELCHANGE => Change::Backend(
-                if SendMessageW(self.control(BACKEND), CB_GETCURSEL, 0, 0) == 1 {
-                    Backend::Wgc
-                } else {
-                    Backend::Dwm
-                },
-            ),
             MONITOR if n == CBN_SELCHANGE => Change::Monitor(self.settings_values().monitor),
             _ => return None,
         })

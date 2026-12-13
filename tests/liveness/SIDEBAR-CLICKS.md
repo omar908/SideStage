@@ -1,5 +1,8 @@
 # Individual sidebar preview clicks
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Close the previous prototype normally through Menu → Restore all and exit, then run:
 
 ```powershell

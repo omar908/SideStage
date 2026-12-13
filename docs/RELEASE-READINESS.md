@@ -54,7 +54,7 @@ was manually accepted.
 
 ## Implemented
 
-- Native Win32/GDI sidebar with DWM previews; WGC remains an experimental comparison.
+- Native Win32/GDI sidebar with DWM previews. WGC has been removed on this branch.
 - DPI-aware off-screen parking, app grouping, shared-window custom groups with
   independent saved layouts, manual ordering, and explicit closed-window replacement.
 - Mixed All windows app rules and Specific windows membership, with persistent
@@ -300,3 +300,27 @@ switching remains an open follow-up, with no production fix claimed.
 See [results and limitations](PERFORMANCE-2026-12-11.md) and the
 [repeatable scripts](../tests/performance/README.md). These results do not complete
 real-app, battery, mixed-DPI, or long-soak validation.
+
+## DWM-only cleanup â€” awaiting manual acceptance
+
+Removed WGC workers, CPU frame readback, backend controls, capture timers, and capture-
+only Windows bindings. Historical comparison results remain archived. Legacy WGC/DWM
+preferences load without resetting groups, layout, exclusions, or other settings; new
+saves omit the obsolete field. Benchmark tools now exercise DWM only.
+
+- Check sidebar previews, icon rail, hover peek, flyout, Spread and scrolling.
+- Confirm Preview backend is absent in Settings and Diagnostics.
+- Load an existing configuration formerly set to WGC; verify groups/layout/settings
+  remain intact and DWM previews work, then change a setting and restart.
+- Verify icon rail with hover peek disabled still supports app/group clicks and flyout.
+
+Integrated/low-end GPU and Celeron-class performance remain unmeasured; icon rail and
+optional hover peek are retained. Do not generalize the RTX desktop measurements.
+
+## Stable package identity — pending manual acceptance
+
+Local validation: 321 tests pass; strict all-target/all-feature Clippy, formatting, release build, and packaging checks pass.
+
+- Packaged app rules/exclusions use package family plus relative executable across updates; ordinary desktop copies stay distinct.
+- Existing preferences migrate in memory and on the next changed settings save; window lifetime markers, saved geometry, and recovery journals are preserved.
+- Pending: edit an existing group, choose All windows for ChatGPT, activate it, check exclusions/allow-again, and restart. Specific closed slots should still require Replace closed window.

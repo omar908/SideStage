@@ -1,5 +1,8 @@
 # Initial minimize preview: manual regression
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Close the previous prototype normally, then run:
 
 ```powershell

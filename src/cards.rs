@@ -45,9 +45,12 @@ impl Chrome {
         let icon = copy_window_icon(source);
         let (app_name, app_key) = platform::process_image(platform::pid(source))
             .and_then(|name| {
-                std::path::Path::new(&name)
-                    .file_stem()
-                    .map(|s| (s.to_string_lossy().into_owned(), name.to_lowercase()))
+                std::path::Path::new(&name).file_stem().map(|s| {
+                    (
+                        s.to_string_lossy().into_owned(),
+                        crate::app_identity::for_process(platform::pid(source), &name),
+                    )
+                })
             })
             .unwrap_or_else(|| {
                 (

@@ -1,5 +1,8 @@
 # Anchored overview flyout
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Close the previous prototype normally (Menu → Restore all and exit), then run:
 
 ```powershell

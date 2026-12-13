@@ -33,10 +33,6 @@ $cases = @(
     @{name='dwm-icons-4-a'; backend='dwm'; layout='icons'; count=4},
     @{name='dwm-icons-4-b'; backend='dwm'; layout='icons'; count=4},
     @{name='dwm-previews-4-b'; backend='dwm'; layout='previews'; count=4},
-    @{name='wgc-previews-4-a'; backend='wgc'; layout='previews'; count=4},
-    @{name='wgc-icons-4-a'; backend='wgc'; layout='icons'; count=4},
-    @{name='wgc-icons-4-b'; backend='wgc'; layout='icons'; count=4},
-    @{name='wgc-previews-4-b'; backend='wgc'; layout='previews'; count=4},
     @{name='dwm-previews-16'; backend='dwm'; layout='previews'; count=16},
     @{name='dwm-icons-16'; backend='dwm'; layout='icons'; count=16}
 )

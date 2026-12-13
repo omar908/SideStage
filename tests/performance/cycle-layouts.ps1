@@ -1,6 +1,5 @@
 param(
     [string]$Executable=(Join-Path (Get-Location) 'target\release\SideStage.exe'),
-    [ValidateSet('dwm','wgc')][string]$Backend='wgc',
     [string]$OutputDirectory=(Join-Path (Get-Location) ('target\performance\toggle-'+(Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 $ErrorActionPreference='Stop'
@@ -18,7 +17,7 @@ public static class PerfTogglePanel {
  [DllImport("user32.dll")]public static extern IntPtr SendMessageTimeoutW(IntPtr h,uint m,UIntPtr w,IntPtr l,uint flags,uint timeout,out UIntPtr result);
 }
 "@
-$argsText='--perf-benchmark {0} previews 4 45 66 "{1}"' -f $Backend,$OutputDirectory
+$argsText='--perf-benchmark dwm previews 4 45 66 "{0}"' -f $OutputDirectory
 $app=Start-Process $Executable -ArgumentList $argsText -WindowStyle Hidden -PassThru
 $rows=[Collections.Generic.List[object]]::new()
 try {

@@ -27,7 +27,7 @@ mod update_ui;
 use crate::controls::*;
 use crate::{
     platform::{self, wide, Candidate, Handle, Monitor},
-    preview::{Backend, Renderer},
+    preview::Renderer,
     recovery::Session,
 };
 use std::{
@@ -150,7 +150,6 @@ struct App {
     candidates: Vec<Candidate>,
     monitors: Vec<Monitor>,
     previews: Vec<Preview>,
-    backend: Backend,
     selected: usize,
     active: Option<u64>,
     active_group: Option<crate::groups::Id>,
@@ -222,7 +221,6 @@ impl App {
                 CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
             ),
             (MODE, "COMBOBOX", "", CBS_DROPDOWNLIST as u32),
-            (BACKEND, "COMBOBOX", "", CBS_DROPDOWNLIST as u32),
             (APPLY, "BUTTON", "Apply experiment", BS_PUSHBUTTON as u32),
             (RESTORE, "BUTTON", "Activate selected", BS_PUSHBUTTON as u32),
             (
@@ -238,7 +236,7 @@ impl App {
                 BS_PUSHBUTTON as u32,
             ),
         ] {
-            let parent=if matches!(id,SOURCE|ADD|REFRESH|BACKEND|MODE|APPLY|RESTORE|REMOVE|MONITOR|DIAG_METRICS|DIAG_STATUS|DIAG_SELECTED|DIAG_HELP) {self.diagnostics.as_ref().unwrap().handle} else {self.window};
+            let parent=if matches!(id,SOURCE|ADD|REFRESH|MODE|APPLY|RESTORE|REMOVE|MONITOR|DIAG_METRICS|DIAG_STATUS|DIAG_SELECTED|DIAG_HELP) {self.diagnostics.as_ref().unwrap().handle} else {self.window};
             let h = CreateWindowExW(
                 0,
                 wide(class).as_ptr(),
@@ -271,15 +269,6 @@ impl App {
             );
         }
         SendMessageW(self.control(MODE), CB_SETCURSEL, 0, 0);
-        for label in ["Preview: DWM", "Preview: Windows.Graphics.Capture (10 fps)"] {
-            SendMessageW(
-                self.control(BACKEND),
-                CB_ADDSTRING,
-                0,
-                wide(label).as_ptr() as isize,
-            );
-        }
-        SendMessageW(self.control(BACKEND), CB_SETCURSEL, 0, 0);
         let menu = crate::sections::Button::new(self.window, DIAGNOSTICS, "Menu", self.font)?;
         self.controls.push((DIAGNOSTICS, menu.handle));
         self.menu_button = Some(menu);
@@ -304,12 +293,6 @@ impl App {
         self.refresh_monitors();
         self.refresh_windows();
         self.update_font();
-        SendMessageW(
-            self.control(BACKEND),
-            CB_SETCURSEL,
-            usize::from(self.backend == Backend::Wgc),
-            0,
-        );
         self.hotkey = RegisterHotKey(
             self.window,
             HOTKEY,
@@ -1207,8 +1190,7 @@ impl App {
                         self.session.correct_parking(handle, target)?;
                     }
                     crate::parking::Step::Attach => {
-                        let renderer =
-                            Renderer::create(self.backend, self.window, platform::hwnd(handle))?;
+                        let renderer = Renderer::create(self.window, platform::hwnd(handle))?;
                         self.previews[i].thumbnail = renderer;
                         self.previews[i].parking = None;
                         self.previews[i].state = "Parked".into();
@@ -1347,70 +1329,6 @@ impl App {
             && !self.previews.iter().any(|p| p.parking.is_some())
         {
             KillTimer(self.window, 3);
-        }
-    }
-    unsafe fn switch_backend(&mut self) -> Result<(), String> {
-        self.cancel_peek();
-        let next = if SendMessageW(self.control(BACKEND), CB_GETCURSEL, 0, 0) == 1 {
-            Backend::Wgc
-        } else {
-            Backend::Dwm
-        };
-        if next == self.backend {
-            return Ok(());
-        }
-        let replacements: Result<Vec<_>, _> = self
-            .previews
-            .iter()
-            .map(|p| Renderer::create(next, self.window, platform::hwnd(p.source.handle)))
-            .collect();
-        match replacements {
-            Ok(renderers) => {
-                for (p, renderer) in self.previews.iter_mut().zip(renderers) {
-                    p.thumbnail = renderer;
-                }
-                self.backend = next;
-                self.mini_order.clear();
-                self.custom_renderers.clear();
-                if next == Backend::Wgc && self.density.has_preview() {
-                    SetTimer(self.window, 2, 100, None);
-                } else {
-                    KillTimer(self.window, 2);
-                }
-                Ok(())
-            }
-            Err(error) => {
-                SendMessageW(
-                    self.control(BACKEND),
-                    CB_SETCURSEL,
-                    usize::from(self.backend == Backend::Wgc),
-                    0,
-                );
-                Err(error)
-            }
-        }
-    }
-    unsafe fn capture_tick(&self) {
-        if self.backend == Backend::Wgc && self.density.has_preview() && IsIconic(self.window) == 0
-        {
-            if self.app_mode {
-                InvalidateRect(self.window, null(), 0);
-                return;
-            }
-            for i in 0..self.previews.len() {
-                let a = self.card_area(i);
-                let v = self.viewport();
-                if a[3] <= v[1] || a[1] >= v[3] {
-                    continue;
-                }
-                let r = RECT {
-                    left: a[0],
-                    top: a[1],
-                    right: a[2],
-                    bottom: a[3],
-                };
-                InvalidateRect(self.window, &r, 0);
-            }
         }
     }
     unsafe fn remember_presented(&mut self) -> Result<(), String> {
@@ -1938,9 +1856,6 @@ impl App {
                     ],
                     DT_WORDBREAK,
                 );
-            } else {
-                p.thumbnail
-                    .paint(dc, [a[0] + 2, a[1] + self.px(72), a[2] - 2, a[3] - 2]);
             }
         }
         RestoreDC(dc, saved_dc);
@@ -2554,8 +2469,6 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 app.auto_hide_tick();
             } else if w == 3 {
                 app.process_minimize();
-            } else if w == 2 {
-                app.capture_tick();
             } else {
                 app.tick();
             }
@@ -2804,7 +2717,6 @@ fn run_configured(
         candidates: Vec::new(),
         monitors: Vec::new(),
         previews: Vec::new(),
-        backend: prefs.backend,
         selected: 0,
         active: None,
         active_group: None,
@@ -2893,7 +2805,7 @@ fn run_configured(
                 .filter(|c| platform::pid(platform::hwnd(c.handle)) == pid)
                 .take(expected)
             {
-                let thumbnail = Renderer::create(state.backend, h, platform::hwnd(c.handle))?;
+                let thumbnail = Renderer::create(h, platform::hwnd(c.handle))?;
                 let chrome = crate::cards::Chrome::new(h, platform::hwnd(c.handle), state.font)?;
                 state.previews.push(Preview {
                     custom_scope: None,
@@ -2922,9 +2834,6 @@ fn run_configured(
             }
             let mut state = app.borrow_mut();
             state.benchmark = Some(Instant::now());
-            if state.backend == Backend::Wgc {
-                SetTimer(h, 2, 100, None);
-            }
             config.snapshot(
                 "ready.json",
                 Some(state.session.guard.id()),

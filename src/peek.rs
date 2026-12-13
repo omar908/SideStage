@@ -3,7 +3,6 @@ use crate::{
     appearance::Style,
     detail_preview::DetailPreview,
     platform,
-    preview::Backend,
     spatial_model::{self, Member, Rect},
 };
 use std::{
@@ -21,7 +20,6 @@ struct State {
     visuals: Style,
     detail: DetailPreview,
     member: Option<Member>,
-    backend: Backend,
     font: HFONT,
 }
 pub struct Window {
@@ -47,7 +45,6 @@ impl Window {
             visuals: Style::new(true),
             detail: DetailPreview::default(),
             member: None,
-            backend: Backend::Dwm,
             font: null_mut(),
         }));
         let handle = CreateWindowExW(
@@ -70,13 +67,7 @@ impl Window {
         state.borrow_mut().visuals.attach(handle);
         Ok(Self { handle, state })
     }
-    pub unsafe fn show(
-        &self,
-        member: Member,
-        backend: Backend,
-        anchor: Rect,
-        percent: u16,
-    ) -> Result<(), String> {
+    pub unsafe fn show(&self, member: Member, anchor: Rect, percent: u16) -> Result<(), String> {
         let r = RECT {
             left: anchor[0],
             top: anchor[1],
@@ -109,7 +100,6 @@ impl Window {
         {
             let mut s = self.state.borrow_mut();
             s.member = Some(member);
-            s.backend = backend;
         }
         SetWindowPos(
             self.handle,
@@ -124,7 +114,6 @@ impl Window {
         Ok(())
     }
     pub unsafe fn hide(&self) {
-        KillTimer(self.handle, 1);
         let mut s = self.state.borrow_mut();
         s.detail.clear();
         s.member = None;
@@ -173,17 +162,11 @@ impl State {
         self.font = font;
         self.detail.update(
             h,
-            self.backend,
             self.member.as_ref(),
             [4, 4, r.right - 4, r.bottom - 4],
             scale,
             IsWindowVisible(h) != 0,
         );
-        if self.backend == Backend::Wgc && self.member.is_some() {
-            SetTimer(h, 1, 100, None);
-        } else {
-            KillTimer(h, 1);
-        }
         InvalidateRect(h, null(), 0);
     }
 }
@@ -231,15 +214,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             paint.finish();
             0
         }
-        WM_TIMER => {
-            InvalidateRect(h, null(), 0);
-            0
-        }
         WM_LBUTTONUP | WM_RBUTTONUP => 0,
         WM_CLOSE => {
             s.detail.clear();
             s.member = None;
-            KillTimer(h, 1);
             ShowWindow(h, SW_HIDE);
             0
         }

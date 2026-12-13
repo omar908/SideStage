@@ -516,7 +516,6 @@ impl App {
                 .collect::<Vec<_>>();
             if crate::custom_groups::id(&key).is_none()
                 && !rail
-                && self.backend == Backend::Dwm
                 && self.mini_order.get(&key) != Some(&order)
             {
                 // Rebuild only when membership/readiness/focus order changes, never on hover.
@@ -524,7 +523,7 @@ impl App {
                 let renderers = members
                     .iter()
                     .map(|m| {
-                        Renderer::create(self.backend, self.window, platform::hwnd(m.handle))
+                        Renderer::create(self.window, platform::hwnd(m.handle))
                             .map(|r| (m.handle, r))
                     })
                     .collect::<Result<Vec<_>, _>>();
@@ -553,11 +552,9 @@ impl App {
                         let slot = (key.clone(), *handle, m.token);
                         if clip[2] > clip[0] && clip[3] > clip[1] {
                             if !self.custom_renderers.contains_key(&slot) {
-                                if let Ok(renderer) = Renderer::create(
-                                    self.backend,
-                                    self.window,
-                                    platform::hwnd(*handle),
-                                ) {
+                                if let Ok(renderer) =
+                                    Renderer::create(self.window, platform::hwnd(*handle))
+                                {
                                     self.custom_renderers.insert(slot.clone(), renderer);
                                 }
                             }
@@ -841,17 +838,6 @@ impl App {
                         self.visuals.border()
                     },
                 );
-                if let Some(p) = self.previews.iter().find(|p| p.source.handle == *h) {
-                    if let Some(renderer) =
-                        self.custom_renderers
-                            .get(&(t.key.clone(), *h, p.chrome.token))
-                    {
-                        renderer.paint(dc, [r[0] + 3, r[1] + 3, r[2] - 3, r[3] - 3]);
-                    } else if crate::custom_groups::id(&t.key).is_none() && p.parking.is_none() {
-                        p.thumbnail
-                            .paint(dc, [r[0] + 3, r[1] + 3, r[2] - 3, r[3] - 3]);
-                    }
-                }
             }
             RestoreDC(dc, local);
         }
@@ -1074,7 +1060,7 @@ impl App {
         self.overview
             .as_ref()
             .unwrap()
-            .show(key, name, members, monitors, self.backend, anchor)
+            .show(key, name, members, monitors, anchor)
     }
     pub(super) unsafe fn sync_overview(&self) {
         if let Some(w) = &self.overview {
@@ -1083,7 +1069,7 @@ impl App {
                 let key = w.key();
                 let members = self.app_members(&key);
                 if let Some(anchor) = self.overview_anchor(&key) {
-                    w.update(members, self.app_monitors(), self.backend, anchor);
+                    w.update(members, self.app_monitors(), anchor);
                 } else {
                     w.hide();
                 }

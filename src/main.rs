@@ -12,8 +12,6 @@ mod backdrop;
 #[cfg(windows)]
 mod blur_peer;
 #[cfg(windows)]
-mod capture;
-#[cfg(windows)]
 mod cards;
 #[cfg(windows)]
 mod color_picker;

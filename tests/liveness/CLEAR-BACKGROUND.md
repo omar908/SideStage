@@ -1,5 +1,8 @@
 # Clear background / local blur prototype
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Close the old build through Menu → Restore all and exit, then run:
 
 ```powershell

@@ -2,7 +2,6 @@
 use std::path::PathBuf;
 #[derive(Clone, Debug)]
 pub struct Config {
-    pub backend: crate::preview::Backend,
     pub icons: bool,
     pub sources_only: bool,
     pub count: usize,
@@ -13,13 +12,12 @@ pub struct Config {
 impl Config {
     pub fn parse(args: &[String]) -> Result<Self, String> {
         if args.len() != 6 {
-            return Err("Expected: --perf-benchmark dwm|wgc|sources previews|icons COUNT SECONDS INTERVAL_MS ABSOLUTE_OUTPUT_DIRECTORY".into());
+            return Err("Expected: --perf-benchmark dwm|sources previews|icons COUNT SECONDS INTERVAL_MS ABSOLUTE_OUTPUT_DIRECTORY".into());
         }
-        let (backend, sources_only) = match args[0].as_str() {
-            "dwm" => (crate::preview::Backend::Dwm, false),
-            "wgc" => (crate::preview::Backend::Wgc, false),
-            "sources" => (crate::preview::Backend::Dwm, true),
-            _ => return Err("Invalid performance backend".into()),
+        let sources_only = match args[0].as_str() {
+            "dwm" => false,
+            "sources" => true,
+            _ => return Err("Supported benchmark modes: dwm or sources".into()),
         };
         let icons = match args[1].as_str() {
             "icons" => true,
@@ -38,7 +36,6 @@ impl Config {
             return Err("Benchmark limits: 0..32 sources, 15..120 seconds, 33..2000 ms, absolute output directory".into());
         }
         Ok(Self {
-            backend,
             icons,
             sources_only,
             count,
@@ -54,7 +51,6 @@ impl Config {
             } else {
                 crate::sidebar_layout::Mode::Previews
             },
-            backend: self.backend,
             preview_width: 240,
             automatic_updates: false,
             hover_peek: false,
@@ -70,11 +66,16 @@ impl Config {
         statuses: Vec<String>,
         panel_visible: Option<bool>,
     ) -> Result<(), String> {
-        std::fs::write(self.directory.join(file), serde_json::to_vec_pretty(&serde_json::json!({
-            "pid":std::process::id(), "guard":guard, "sources":sources, "count":self.count,
-            "backend":format!("{:?}",self.backend), "icons":self.icons, "sources_only":self.sources_only,
-            "renderer_status":statuses, "panel_visible":panel_visible
-        })).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        std::fs::write(
+            self.directory.join(file),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "pid":std::process::id(), "guard":guard, "sources":sources, "count":self.count,
+                "backend":"Dwm", "icons":self.icons, "sources_only":self.sources_only,
+                "renderer_status":statuses, "panel_visible":panel_visible
+            }))
+            .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())
     }
 }
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -107,8 +108,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn removed_capture_mode_cannot_be_launched_by_benchmark_tools() {
+        let args = ["wgc", "icons", "4", "35", "66", r"C:\temp\removed-mode"].map(String::from);
+        assert!(Config::parse(&args).is_err());
+    }
+    #[test]
     fn benchmark_preferences_disable_network_startup_and_saved_user_state() {
-        let args = ["wgc", "icons", "4", "35", "66", r"C:\temp\unique-perf-run"].map(String::from);
+        let args = ["dwm", "icons", "4", "35", "66", r"C:\temp\unique-perf-run"].map(String::from);
         let preferences = Config::parse(&args).unwrap().preferences();
         assert!(
             !preferences.automatic_updates
@@ -116,17 +122,15 @@ mod tests {
                 && !preferences.hover_peek
         );
         assert_eq!(preferences.layout, crate::sidebar_layout::Mode::Icons);
-        assert_eq!(preferences.backend, crate::preview::Backend::Wgc);
         assert!(
             preferences.custom_groups.groups.is_empty() && preferences.excluded_apps.0.is_empty()
         );
     }
     #[test]
     fn benchmark_requires_explicit_bounded_settings_and_fresh_absolute_output() {
-        let args = ["wgc", "icons", "4", "35", "66", r"C:\temp\unique-perf-run"].map(String::from);
+        let args = ["dwm", "icons", "4", "35", "66", r"C:\temp\unique-perf-run"].map(String::from);
         let config = Config::parse(&args).unwrap();
         assert!(config.icons);
-        assert_eq!(config.backend, crate::preview::Backend::Wgc);
         for (field, value) in [
             (0, "invalid"),
             (1, "invalid"),

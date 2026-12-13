@@ -1,5 +1,10 @@
 # Real-application liveness checklist
 
+Current builds use DWM only. WGC-specific steps in the historical checklists below
+are archived experiments and should be skipped; the remaining DWM/window behavior
+checks still apply. See the [removal rationale](../../docs/DEVELOPMENT.md#preview-rendering).
+
+
 Use disposable data only. Source modes are tested independently: restore before
 switching modes. Never restore/focus a hidden or minimized source while observing
 its thumbnail; that would change the experiment. Record at least two observations

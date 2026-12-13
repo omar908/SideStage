@@ -1,5 +1,8 @@
 # Layout performance — December 11, 2026
 
+Historical comparison: WGC was subsequently removed. Current scripts are DWM-only;
+the measured binary preserved with the raw results supports the original WGC trials.
+
 Icon-only mode stops preview work, but the measurable benefit depends on the backend.
 **Default DWM was already very light; this run did not establish a meaningful GPU
 reduction. Experimental WGC showed a clear reduction in capture CPU/GPU activity.**

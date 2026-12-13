@@ -214,11 +214,12 @@ impl App {
                                 platform::hwnd(c.handle)
                             )
                             .is_some()
-                                && platform::process_image(platform::pid(platform::hwnd(c.handle)))
-                                    .is_some_and(|path| crate::app_identity::same(
-                                        &path,
-                                        &rule.app_key
-                                    )))
+                                && platform::process_app_key(platform::pid(platform::hwnd(
+                                    c.handle
+                                )))
+                                .is_some_and(|path| {
+                                    crate::app_identity::same(&path, &rule.app_key)
+                                }))
                             {
                                 "Open group to include windows"
                             } else {

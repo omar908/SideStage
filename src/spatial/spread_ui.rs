@@ -74,7 +74,6 @@ impl State {
             .map(|e| &e.data);
         self.detail.update(
             h,
-            self.backend,
             selected,
             grid.detail,
             self.dpi.max(96) as f64 / 96.,
@@ -120,9 +119,7 @@ impl State {
             paint.opaque(rect(card.image), self.visuals.panel());
             if !entry.data.available() {
                 paint.placeholder(rect(card.image), &entry.data.title);
-            } else if let Some(renderer) = &entry.renderer {
-                renderer.paint(dc, card.image);
-            } else {
+            } else if entry.renderer.is_none() {
                 paint.text(
                     "Preparing preview…",
                     rect(card.image),

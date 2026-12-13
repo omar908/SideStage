@@ -176,8 +176,7 @@ impl App {
         // Recreate passive capture resources after DWM/GPU power transitions; never show/park sources here.
         for p in &mut self.previews {
             if p.identity.as_ref().is_some_and(platform::same_window) {
-                p.thumbnail =
-                    Renderer::create(self.backend, self.window, platform::hwnd(p.source.handle))?;
+                p.thumbnail = Renderer::create(self.window, platform::hwnd(p.source.handle))?;
                 self.session.pulse();
             }
         }

@@ -9,16 +9,14 @@ completion markers go into fresh directories under `target/performance`.
 cargo build --release --locked
 .\tests\performance\measure-layouts.ps1
 node tests/performance/summarize.cjs target/performance/<run-directory>
-.\tests\performance\cycle-layouts.ps1 -Backend dwm
-.\tests\performance\cycle-layouts.ps1 -Backend wgc
+.\tests\performance\cycle-layouts.ps1
 ```
 
-The main suite measures a sources-only baseline, idle sidebar, paired DWM/WGC
+The main suite measures a sources-only baseline, idle sidebar, paired DWM
 previews and icons in ABBA order (four windows), then DWM with sixteen windows.
 Each case warms up for eight seconds and samples for 24 seconds. Sources request
 updates every 66 ms. All sources belong to one fixture application, remain on the
-desktop, and are not real applications parked off-screen. Panel visibility and WGC
-changing-frame/no-capture states are checked. Actual sampling cadence is recorded.
+desktop, and are not real applications parked off-screen. Panel visibility is checked. Actual sampling cadence is recorded.
 The toggle script switches layouts nine times, then waits another eight seconds.
 
 Outputs include raw samples, per-case summaries, renderer status, executable hash,
@@ -43,5 +41,8 @@ Stop the sampler after the suite. The summarizer joins complete CSV rows to each
 case's steady-state interval using the recorded host timezone offset. Incomplete
 or absent readings are not zero. Whole-board power is not application power or a
 battery-life estimate.
+
+The old report includes historical WGC cases, supported by the preserved measured
+binary only. WGC is no longer available in the current app or benchmark runner.
 
 Results and limitations: [December 11, 2026 report](../../docs/PERFORMANCE-2026-12-11.md).

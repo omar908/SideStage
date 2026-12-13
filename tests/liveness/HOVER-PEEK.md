@@ -1,5 +1,8 @@
 # Passive sidebar hover peek
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Status: implemented; manual acceptance pending on codex/hover-peek.
 
 ## Behavior

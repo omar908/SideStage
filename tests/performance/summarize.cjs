@@ -36,7 +36,7 @@ for(const c of cases){
  c.TotalCPUPercent=c.AppCPUCorePercent/context.LogicalProcessors;
 }
 const patterns=[['Idle',/^idle/],['DWM previews (4)',/^dwm-previews-4/],['DWM icons (4)',/^dwm-icons-4/],['WGC previews (4)',/^wgc-previews-4/],['WGC icons (4)',/^wgc-icons-4/],['DWM previews (16)',/^dwm-previews-16/],['DWM icons (16)',/^dwm-icons-16/]];
-const groups=patterns.map(([name,regex])=>{const rows=cases.filter(r=>regex.test(r.Case));const result={name,trials:rows.length};for(const k of ['AppCPUCorePercent','TotalCPUPercent','AppPrivateMiB','AppWorkingMiB','AppGPUPercent','DwmGPUPercent','WindowsGraphicsGPUPercent','BusiestSystemEnginePercent','AppHandles','AppThreads'])result[k]=mean(rows,k);return result;});
+const groups=patterns.map(([name,regex])=>{const rows=cases.filter(r=>regex.test(r.Case));const result={name,trials:rows.length};for(const k of ['AppCPUCorePercent','TotalCPUPercent','AppPrivateMiB','AppWorkingMiB','AppGPUPercent','DwmGPUPercent','WindowsGraphicsGPUPercent','BusiestSystemEnginePercent','AppHandles','AppThreads'])result[k]=mean(rows,k);return result;}).filter(result=>result.trials>0);
 const analysis={context,groups,cases,boardNote:'NVIDIA timestamps interpreted using the recorded host timezone offset. Missing readings are not zero.'};
 fs.writeFileSync(path.join(root,'analysis.json'),JSON.stringify(analysis,null,2));
 for(const r of groups)console.log(`${r.name}: CPU-one-core=${r.AppCPUCorePercent.toFixed(3)} total=${r.TotalCPUPercent.toFixed(3)} WS=${r.AppWorkingMiB.toFixed(2)} private=${r.AppPrivateMiB.toFixed(2)} appGPU=${r.AppGPUPercent.toFixed(3)} systemGPU=${r.BusiestSystemEnginePercent.toFixed(3)}`);

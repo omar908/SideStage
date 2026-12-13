@@ -1,5 +1,8 @@
 # Full-size parking and edge-resize geometry
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Close the previous prototype normally. Run target/full-size-parking/release/stage-manager-prototype.exe.
 No desktop automation has been run for this change.
 

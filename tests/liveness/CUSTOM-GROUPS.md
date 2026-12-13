@@ -1,5 +1,8 @@
 # Shared custom groups and saved layouts
 
+> Backend note: WGC comparisons below are historical; current builds use DWM only.
+
+
 Status: implemented; manual testing pending on codex/custom-group-layouts.
 
 ## Manual acceptance

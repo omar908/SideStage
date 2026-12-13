@@ -2,7 +2,7 @@
 use crate::{
     appearance::{Paint, Style},
     platform,
-    preview::{Backend, Renderer},
+    preview::Renderer,
     spatial_model::{Member, Rect},
 };
 use windows_sys::Win32::{
@@ -13,7 +13,7 @@ use windows_sys::Win32::{
 pub struct DetailPreview {
     source: Option<Member>,
     renderer: Option<Renderer>,
-    key: Option<(usize, u64, u64, Backend)>,
+    key: Option<(usize, u64, u64)>,
     attempted: bool,
     area: Rect,
     image: Rect,
@@ -29,7 +29,6 @@ impl DetailPreview {
     pub fn update(
         &mut self,
         destination: HWND,
-        backend: Backend,
         source: Option<&Member>,
         area: Rect,
         scale: f64,
@@ -40,7 +39,7 @@ impl DetailPreview {
             return;
         }
         let source = source.unwrap();
-        let key = (destination as usize, source.handle, source.token, backend);
+        let key = (destination as usize, source.handle, source.token);
         if self.key != Some(key) || !source.ready {
             self.renderer = None;
             self.key = Some(key);
@@ -48,8 +47,7 @@ impl DetailPreview {
         }
         if source.ready && !self.attempted {
             self.attempted = true;
-            self.renderer =
-                Renderer::create(backend, destination, platform::hwnd(source.handle)).ok();
+            self.renderer = Renderer::create(destination, platform::hwnd(source.handle)).ok();
         }
         self.area = area;
         self.title = [
@@ -102,9 +100,7 @@ impl DetailPreview {
             return;
         }
         paint.opaque(rect(self.image), style.panel());
-        if let Some(renderer) = &self.renderer {
-            renderer.paint(paint.dc, self.image);
-        } else {
+        if self.renderer.is_none() {
             paint.text(
                 if source.available() {
                     "Preview unavailable"
@@ -141,7 +137,6 @@ mod unavailable_tests {
         let mut detail = DetailPreview::default();
         detail.update(
             std::ptr::null_mut(),
-            Backend::Dwm,
             Some(&member),
             [0, 0, 300, 300],
             1.,
