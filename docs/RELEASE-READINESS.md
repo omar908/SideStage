@@ -5,10 +5,9 @@ performance results remain historical evidence, not current acceptance claims.
 
 ## Release status
 
-- v0.1.7 is prepared on this branch with tray-safe normal exit. The user confirmed
-  that exiting SideStage after ChatGPT closes to the tray works and other parked
-  windows restore correctly. Publication and v0.1.6 → v0.1.7 installed upgrade
-  validation remain pending; tag only after merging to main.
+- v0.1.7 was published with tray-safe normal exit. The user confirmed that exiting
+  SideStage after ChatGPT closes to the tray works and other parked windows restore
+  correctly, then successfully tested Install and restart from v0.1.6 to v0.1.7.
 
 - v0.1.6 was published with app-hidden/close-to-tray cleanup. The user
   accepted ChatGPT X-close, opening its saved group without resurrecting it, and
@@ -289,3 +288,15 @@ app-versus-shell cloaking.
 - Repeat with immediate SideStage exit after ChatGPT closes.
 - Reopen ChatGPT from its tray icon after SideStage exits; verify interaction.
 - Check normal exit with other parked/minimized windows and app/custom groups.
+
+## Layout performance measurements — December 11, 2026
+
+Completed controlled DWM/WGC preview-versus-icon trials, idle and sixteen-window
+DWM checks, and repeated layout switching. User files were unchanged and all fixtures
+closed. Default DWM GPU savings were not measurable above the observed noise; WGC
+capture CPU/GPU activity fell clearly in icon mode. WGC handle growth during repeated
+switching remains an open follow-up, with no production fix claimed.
+
+See [results and limitations](PERFORMANCE-2026-12-11.md) and the
+[repeatable scripts](../tests/performance/README.md). These results do not complete
+real-app, battery, mixed-DPI, or long-soak validation.

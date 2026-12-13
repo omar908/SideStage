@@ -171,6 +171,8 @@ struct App {
     last_cpu: u64,
     last_sample: Instant,
     benchmark: Option<Instant>,
+    performance: Option<crate::performance::Config>,
+    performance_sources: Option<u32>,
     benchmark_seconds: u64,
     benchmark_sample: Option<(Instant, u64)>,
     peak_memory: usize,
@@ -1702,11 +1704,29 @@ impl App {
         if let Some(start) = self.benchmark {
             if start.elapsed().as_secs() >= 5 && self.benchmark_sample.is_none() {
                 self.benchmark_sample = Some((Instant::now(), cpu));
+                if let Some(config) = &self.performance {
+                    let _ = config.snapshot(
+                        "steady.json",
+                        Some(self.session.guard.id()),
+                        self.performance_sources,
+                        self.previews.iter().map(|p| p.thumbnail.status()).collect(),
+                        Some(IsWindowVisible(self.window) != 0),
+                    );
+                }
             }
             if start.elapsed().as_secs() >= self.benchmark_seconds {
                 if let Some((sample, initial_cpu)) = self.benchmark_sample {
                     let elapsed = sample.elapsed().as_secs_f64();
                     println!("BENCHMARK({} previews): app + guard CPU {:.4}% of one core over {:.1}s; peak working set {:.2} MiB",self.previews.len(),cpu.saturating_sub(initial_cpu) as f64/10_000_000./elapsed*100.,elapsed,self.peak_memory as f64/1048576.);
+                }
+                if let Some(config) = &self.performance {
+                    let _ = config.snapshot(
+                        "finished.json",
+                        Some(self.session.guard.id()),
+                        self.performance_sources,
+                        self.previews.iter().map(|p| p.thumbnail.status()).collect(),
+                        Some(IsWindowVisible(self.window) != 0),
+                    );
                 }
                 PostMessageW(self.window, WM_CLOSE, 0, 0);
             }
@@ -2678,6 +2698,21 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 }
 
 pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), String> {
+    run_configured(path, benchmark, demo_pid, None)
+}
+pub fn run_performance(
+    path: PathBuf,
+    demo_pid: Option<u32>,
+    config: crate::performance::Config,
+) -> Result<(), String> {
+    run_configured(path, true, demo_pid, Some(config))
+}
+fn run_configured(
+    path: PathBuf,
+    benchmark: bool,
+    demo_pid: Option<u32>,
+    performance: Option<crate::performance::Config>,
+) -> Result<(), String> {
     let (preference_store, prefs, preferences_notice) = if benchmark {
         (None, crate::preferences::Preferences::default(), None)
     } else {
@@ -2685,6 +2720,10 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
             crate::preferences::Store::open(path.with_file_name("preferences.json"));
         (Some(store), prefs, notice)
     };
+    let mut prefs = prefs;
+    if let Some(config) = &performance {
+        prefs = config.preferences();
+    }
     let startup_auto_hide = prefs.auto_hide;
     let session = Session::new(path)?;
     let guard_handle = unsafe {
@@ -2790,7 +2829,12 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         last_cpu: 0,
         last_sample: Instant::now(),
         benchmark: benchmark.then(Instant::now),
-        benchmark_seconds: if demo_pid.is_some() { 20 } else { 65 },
+        performance: performance.clone(),
+        performance_sources: demo_pid,
+        benchmark_seconds: performance
+            .as_ref()
+            .map(|p| p.seconds)
+            .unwrap_or(if demo_pid.is_some() { 20 } else { 65 }),
         benchmark_sample: None,
         peak_memory: 0,
         metrics: "Measuring app + guard...".into(),
@@ -2843,12 +2887,13 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
         }
         if let Some(pid) = demo_pid {
             let mut state = app.borrow_mut();
+            let expected = performance.as_ref().map(|p| p.count).unwrap_or(4);
             for c in platform::windows()
                 .into_iter()
                 .filter(|c| platform::pid(platform::hwnd(c.handle)) == pid)
-                .take(4)
+                .take(expected)
             {
-                let thumbnail = Renderer::create(Backend::Dwm, h, platform::hwnd(c.handle))?;
+                let thumbnail = Renderer::create(state.backend, h, platform::hwnd(c.handle))?;
                 let chrome = crate::cards::Chrome::new(h, platform::hwnd(c.handle), state.font)?;
                 state.previews.push(Preview {
                     custom_scope: None,
@@ -2862,12 +2907,36 @@ pub fn run(path: PathBuf, benchmark: bool, demo_pid: Option<u32>) -> Result<(), 
                     state: "Preview only".into(),
                 });
             }
-            if state.previews.len() != 4 {
-                return Err("Live benchmark did not find all four demo sources".into());
+            if state.previews.len() != expected {
+                return Err(format!(
+                    "Live benchmark found {} of {expected} fixture sources",
+                    state.previews.len()
+                ));
             }
         }
         app.borrow_mut().layout();
         ShowWindow(h, SW_SHOW);
+        if let Some(config) = &performance {
+            if IsWindowVisible(h) == 0 {
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+            }
+            let mut state = app.borrow_mut();
+            state.benchmark = Some(Instant::now());
+            if state.backend == Backend::Wgc {
+                SetTimer(h, 2, 100, None);
+            }
+            config.snapshot(
+                "ready.json",
+                Some(state.session.guard.id()),
+                demo_pid,
+                state
+                    .previews
+                    .iter()
+                    .map(|p| p.thumbnail.status())
+                    .collect(),
+                Some(IsWindowVisible(h) != 0),
+            )?;
+        }
         if !benchmark {
             if let Err(error) = crate::start_with_windows::ensure_registered() {
                 app.borrow_mut().notice = format!("Windows startup registration: {error}");

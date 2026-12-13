@@ -143,3 +143,9 @@ See [the manual comparison checklist](../tests/liveness/WGC-COMPARISON.md).
 and [liveness findings](LIVENESS-REPORT.md) preserve earlier experiments. Their
 measurements are not current release benchmarks. Current acceptance is tracked in
 [release readiness](RELEASE-READINESS.md).
+
+## Repeatable layout performance measurements
+
+See [performance scripts](../tests/performance/README.md) for fixture-only CPU,
+memory, and GPU comparisons without loading user preferences or moving user windows.
+The [December 11, 2026 report](PERFORMANCE-2026-12-11.md) records results and limits.
