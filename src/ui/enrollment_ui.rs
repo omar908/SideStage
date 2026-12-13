@@ -20,6 +20,9 @@ impl App {
         c: Candidate,
         mode: crate::enrollment::Intent,
     ) -> Result<(), String> {
+        if self.fullscreen_pause.paused {
+            return Err("SideStage is temporarily paused for a fullscreen app".into());
+        }
         self.require_allowed(c.handle)?;
         let from_minimize = mode.minimized();
         let source_handle = c.handle;

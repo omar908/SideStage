@@ -15,6 +15,7 @@ pub struct Preferences {
     pub layout: Mode,
     pub docking: Options,
     pub auto_hide: bool,
+    pub pause_fullscreen: bool,
     pub add_all_on_startup: bool,
     pub automatic_updates: bool,
     pub hover_peek: bool,
@@ -34,6 +35,7 @@ impl Default for Preferences {
             layout: Mode::Previews,
             docking: Options::default(),
             auto_hide: false,
+            pause_fullscreen: true,
             add_all_on_startup: true,
             automatic_updates: true,
             hover_peek: true,
@@ -516,5 +518,27 @@ mod package_migration_tests {
         fs::remove_file(path).unwrap();
         fs::remove_file(recovery).unwrap();
         fs::remove_dir(directory).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod fullscreen_preferences_tests {
+    use super::*;
+    #[test]
+    fn missing_fullscreen_preference_defaults_on_but_explicit_off_survives() {
+        let old: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(old.pause_fullscreen);
+        let chosen = Preferences {
+            pause_fullscreen: false,
+            auto_hide: true,
+            ..old
+        };
+        let reopened: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&chosen).unwrap()).unwrap();
+        assert_eq!(reopened, chosen);
+        assert!(reopened.auto_hide);
+        assert!(!reopened.pause_fullscreen);
+        let explicit: Preferences = serde_json::from_str(r#"{"pause_fullscreen":false}"#).unwrap();
+        assert!(!explicit.pause_fullscreen);
     }
 }

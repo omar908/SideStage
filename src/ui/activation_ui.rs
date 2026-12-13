@@ -5,7 +5,8 @@ impl App {
     pub(super) unsafe fn sync_activation_timer(&mut self) {
         let needed = self.session.has_activation_checks()
             && !self.tracking.suspended()
-            && !self.tracking.blocked();
+            && !self.tracking.blocked()
+            && !self.fullscreen_pause.paused;
         if needed && !self.activation_timer {
             self.activation_timer = SetTimer(self.window, TIMER, 100, None) != 0;
             if !self.activation_timer {
@@ -18,7 +19,7 @@ impl App {
         }
     }
     pub(super) unsafe fn check_activation_bounds(&mut self) {
-        if self.tracking.suspended() || self.tracking.blocked() {
+        if self.tracking.suspended() || self.tracking.blocked() || self.fullscreen_pause.paused {
             self.session.cancel_activation_checks();
         } else {
             let presented = self

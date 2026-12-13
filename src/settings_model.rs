@@ -22,8 +22,9 @@ pub enum Key {
     Startup,
     Updates,
     StartWithWindows,
+    PauseFullscreen,
 }
-pub const KEYS: [Key; 13] = [
+pub const KEYS: [Key; 14] = [
     Key::Layout,
     Key::Side,
     Key::AutoHide,
@@ -37,6 +38,7 @@ pub const KEYS: [Key; 13] = [
     Key::Startup,
     Key::Updates,
     Key::StartWithWindows,
+    Key::PauseFullscreen,
 ];
 pub const CATEGORIES: [&str; 5] = ["Sidebar", "Previews", "Appearance", "Groups", "Advanced"];
 #[derive(Clone, Debug, PartialEq)]
@@ -44,6 +46,7 @@ pub struct Values {
     pub layout: Mode,
     pub panel: Options,
     pub auto_hide: bool,
+    pub pause_fullscreen: bool,
     pub startup: bool,
     pub start_with_windows: bool,
     pub updates: bool,
@@ -59,6 +62,7 @@ impl Default for Values {
             layout: Mode::Previews,
             panel: Default::default(),
             auto_hide: false,
+            pause_fullscreen: true,
             startup: true,
             start_with_windows: false,
             updates: true,
@@ -85,6 +89,7 @@ pub enum Change {
     Startup(bool),
     Updates(bool),
     StartWithWindows(bool),
+    PauseFullscreen(bool),
 }
 impl Change {
     pub fn key(&self) -> Key {
@@ -102,6 +107,7 @@ impl Change {
             Self::Startup(_) => Key::Startup,
             Self::Updates(_) => Key::Updates,
             Self::StartWithWindows(_) => Key::StartWithWindows,
+            Self::PauseFullscreen(_) => Key::PauseFullscreen,
         }
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -131,6 +137,7 @@ impl Change {
             Self::Startup(x) => v.startup = *x,
             Self::Updates(x) => v.updates = *x,
             Self::StartWithWindows(x) => v.start_with_windows = *x,
+            Self::PauseFullscreen(x) => v.pause_fullscreen = *x,
         };
         Ok(())
     }
@@ -143,7 +150,8 @@ impl Key {
             | Self::AutoHide
             | Self::Target
             | Self::Startup
-            | Self::StartWithWindows => 0,
+            | Self::StartWithWindows
+            | Self::PauseFullscreen => 0,
             Self::Peek | Self::HoverSize | Self::FlyoutSize => 1,
             Self::Background => 2,
             Self::Order => 3,
@@ -165,6 +173,7 @@ impl Key {
             Self::Startup => "Collect open windows on launch",
             Self::Updates => "Check for updates automatically",
             Self::StartWithWindows => "Start with Windows",
+            Self::PauseFullscreen => "Pause while a fullscreen app is active",
         }
     }
     pub fn choices(self) -> &'static [&'static str] {
@@ -178,7 +187,12 @@ impl Key {
     pub fn toggle(self) -> bool {
         matches!(
             self,
-            Self::AutoHide | Self::Peek | Self::Startup | Self::Updates | Self::StartWithWindows
+            Self::AutoHide
+                | Self::Peek
+                | Self::Startup
+                | Self::Updates
+                | Self::StartWithWindows
+                | Self::PauseFullscreen
         )
     }
     pub fn numeric(self) -> bool {
@@ -207,6 +221,7 @@ impl Key {
             Self::Monitor => v.monitor.clone(),
             Self::Startup => v.startup.to_string(),
             Self::StartWithWindows => v.start_with_windows.to_string(),
+            Self::PauseFullscreen => v.pause_fullscreen.to_string(),
             Self::Updates => v.updates.to_string(),
         }
     }
@@ -244,6 +259,7 @@ impl Key {
             Self::Startup => Change::Startup(t.parse().map_err(|_| error())?),
             Self::Updates => Change::Updates(t.parse().map_err(|_| error())?),
             Self::StartWithWindows => Change::StartWithWindows(t.parse().map_err(|_| error())?),
+            Self::PauseFullscreen => Change::PauseFullscreen(t.parse().map_err(|_| error())?),
             Self::Background => return Err("Use the color editor".into()),
         })
     }
@@ -261,6 +277,7 @@ impl Key {
     }
     pub fn help(self) -> &'static str {
         match self {
+            Self::PauseFullscreen => "Temporarily hide SideStage and release its desktop space while a fullscreen app is focused on the sidebar monitor. Maximized windows are unaffected. Groups and parked windows are preserved.",
             Self::Updates => "Check GitHub at startup and every six hours. Downloads and installation require confirmation.",
             Self::Startup=>"Collect open windows when SideStage launches, then show the desktop. This does not start the app when you sign in.",
             Self::StartWithWindows=>"Start at Windows sign-in. Off by default. You can also enable or disable SideStage in Task Manager → Startup apps.",
@@ -426,5 +443,30 @@ mod dwm_only_tests {
         assert!(!values.peek);
         assert!(KEYS.iter().all(|key| key.title() != "Preview backend"));
         assert_eq!(Key::Layout.choices(), &["Preview tiles", "Icon rail"]);
+    }
+}
+
+#[cfg(test)]
+mod fullscreen_tests {
+    use super::*;
+    #[test]
+    fn fullscreen_pause_defaults_on_resettable_and_shared_by_typed_settings() {
+        let mut values = Values::default();
+        assert!(values.pause_fullscreen);
+        assert!(Key::PauseFullscreen.toggle());
+        assert!(KEYS.contains(&Key::PauseFullscreen));
+        Key::PauseFullscreen
+            .parse("false")
+            .unwrap()
+            .project(&mut values)
+            .unwrap();
+        assert!(!values.pause_fullscreen);
+        assert_eq!(Key::PauseFullscreen.text(&values), "false");
+        Key::PauseFullscreen
+            .default_change("")
+            .project(&mut values)
+            .unwrap();
+        assert!(values.pause_fullscreen);
+        assert!(Key::PauseFullscreen.parse("sometimes").is_err());
     }
 }

@@ -8,6 +8,7 @@ impl App {
             layout: self.sidebar_mode,
             panel: self.panel,
             auto_hide: self.auto_hide.enabled,
+            pause_fullscreen: self.fullscreen_pause.enabled,
             startup: self.add_all_on_startup,
             start_with_windows: crate::start_with_windows::enabled().unwrap_or(false),
             updates: self.automatic_updates,
@@ -64,6 +65,10 @@ impl App {
         let mut projected = self.settings_values();
         change.project(&mut projected)?;
         match change {
+            Change::PauseFullscreen(enabled) => {
+                self.fullscreen_pause.enabled = enabled;
+                self.refresh_fullscreen_pause();
+            }
             Change::Layout(mode) => {
                 self.set_sidebar_mode(mode);
                 self.place_dock()?;

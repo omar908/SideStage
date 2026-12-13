@@ -27,6 +27,9 @@ impl App {
                 continue;
             }
             let source = platform::hwnd(p.source.handle);
+            if platform::app_hidden(source) {
+                continue;
+            }
             let mut layout = if p.presented
                 && IsIconic(source) == 0
                 && MonitorFromWindow(source, MONITOR_DEFAULTTONEAREST) == monitor

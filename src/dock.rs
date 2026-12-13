@@ -40,6 +40,20 @@ impl Dock {
             last_side: None,
         })
     }
+    /// Release desktop space while retaining the dock object and user preferences.
+    pub unsafe fn release(&mut self) {
+        if self.registered {
+            let mut data = APPBARDATA {
+                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                hWnd: self.window,
+                ..Default::default()
+            };
+            SHAppBarMessage(ABM_REMOVE, &mut data);
+        }
+        self.registered = false;
+        self.last_side = None;
+        self.last = RECT::default();
+    }
     /// Re-register after Explorer restarts or loses an appbar lease.
     pub unsafe fn reregister(&mut self) -> Result<(), String> {
         let mut data = APPBARDATA {

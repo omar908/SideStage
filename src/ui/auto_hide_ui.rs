@@ -124,6 +124,9 @@ impl App {
         );
     }
     pub(super) unsafe fn reveal_panel(&mut self) {
+        if self.fullscreen_pause.paused {
+            return;
+        }
         self.auto_hide.hold_open();
         if self.auto_hide.hidden {
             self.auto_hide.hidden = false;
@@ -131,7 +134,7 @@ impl App {
         }
     }
     pub(super) unsafe fn auto_hide_tick(&mut self) {
-        if !self.auto_hide.enabled {
+        if self.fullscreen_pause.paused || !self.auto_hide.enabled {
             return;
         }
         if self.dock.is_none() {

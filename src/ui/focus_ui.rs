@@ -30,7 +30,8 @@ impl App {
             KillTimer(self.window, TIMER);
             return;
         };
-        let accepting = self.tracking.accepts(pending.timestamp());
+        let accepting = self.tracking.accepts(pending.timestamp())
+            && self.fullscreen_pause.accepts(pending.timestamp());
         if let Some((handle, at)) = pending.next(GetForegroundWindow() as u64, accepting) {
             if self.follow_foreground(handle, at) {
                 self.focus_readiness = Some(pending);
@@ -52,7 +53,7 @@ impl App {
         let candidate = self.allowed_candidate(h);
         let managed = self.previews.iter().find(|p| p.source.handle == handle);
         let action = crate::focus_flow::decide(Context {
-            tracking: self.tracking.accepts(at),
+            tracking: self.tracking.accepts(at) && self.fullscreen_pause.accepts(at),
             current: GetForegroundWindow() == h,
             eligible: candidate.is_some(),
             minimized: IsIconic(h) != 0,
