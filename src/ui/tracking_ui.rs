@@ -19,6 +19,14 @@ impl App {
             .collect()
     }
     pub(super) unsafe fn handle_window_event(&mut self, event: Event) {
+        let at = match event {
+            Event::MinimizeStarted { at, .. } | Event::ForegroundChanged { at, .. } => at,
+        };
+        // Use this native event's timestamp so the first selection leaving a game is retained.
+        self.refresh_fullscreen_pause_at(at);
+        if !self.fullscreen_pause.accepts(at) {
+            return;
+        }
         match event {
             Event::MinimizeStarted { window, at } => self.queue_minimize(window, at),
             Event::ForegroundChanged { window, at } => self.queue_foreground(window, at),
@@ -66,7 +74,7 @@ impl App {
         }
         SetWindowTextW(self.control(AUTO), wide("Resume").as_ptr());
     }
-    fn clear_tracking_events(&mut self) {
+    pub(super) fn clear_tracking_events(&mut self) {
         unsafe {
             self.cancel_startup_collection();
         }
@@ -118,7 +126,10 @@ impl App {
             w.hide();
         }
     }
-    unsafe fn resume_parking_work(&mut self) {
+    pub(super) unsafe fn resume_parking_work(&mut self) {
+        if self.fullscreen_pause.paused {
+            return;
+        }
         for pending in self
             .previews
             .iter_mut()
@@ -175,7 +186,9 @@ impl App {
         }
         // Recreate passive capture resources after DWM/GPU power transitions; never show/park sources here.
         for p in &mut self.previews {
-            if p.identity.as_ref().is_some_and(platform::same_window) {
+            if !self.fullscreen_pause.paused
+                && p.identity.as_ref().is_some_and(platform::same_window)
+            {
                 p.thumbnail = Renderer::create(self.window, platform::hwnd(p.source.handle))?;
                 self.session.pulse();
             }

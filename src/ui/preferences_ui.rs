@@ -30,6 +30,7 @@ impl App {
             layout: self.sidebar_mode,
             docking: self.panel,
             auto_hide: self.auto_hide.enabled,
+            pause_fullscreen: self.fullscreen_pause.enabled,
             add_all_on_startup: self.add_all_on_startup,
             automatic_updates: self.automatic_updates,
             hover_peek: self.hover_peek,

@@ -2,6 +2,9 @@
 use super::*;
 impl App {
     pub(super) unsafe fn repair_dock(&mut self) -> Result<(), String> {
+        if self.fullscreen_pause.paused {
+            return Ok(());
+        }
         self.dock_check = Instant::now();
         if !self.session.healthy() {
             return Err(
@@ -21,6 +24,7 @@ impl App {
     pub(super) unsafe fn check_dock(&mut self) {
         if self.dock_check.elapsed().as_secs() < 5
             || self.resizing_sidebar
+            || self.fullscreen_pause.paused
             || self.fullscreen_app
             || IsIconic(self.window) != 0
             || self.benchmark.is_some()

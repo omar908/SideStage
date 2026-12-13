@@ -37,6 +37,7 @@ mod dock;
 mod drag_preview;
 mod enrollment;
 mod focus_flow;
+mod fullscreen;
 #[cfg(windows)]
 mod geometry;
 mod group_drag;

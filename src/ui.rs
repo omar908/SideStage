@@ -8,6 +8,7 @@ mod dock_ui;
 mod enrollment_ui;
 mod exclusions_ui;
 mod focus_ui;
+mod fullscreen_ui;
 mod group_actions;
 mod group_drag_ui;
 mod group_flow;
@@ -128,6 +129,8 @@ struct App {
     dock: Option<crate::dock::Dock>,
     dock_check: Instant,
     fullscreen_app: bool,
+    fullscreen_pause: crate::fullscreen::State,
+    fullscreen_panel_visible: bool,
     tracking: crate::tracking::Tracker<crate::window_events::Source>,
     wake_refresh: crate::tracking::Refresh,
     focus_readiness: Option<crate::focus_flow::Readiness>,
@@ -626,6 +629,9 @@ impl App {
         }
     }
     unsafe fn layout(&mut self) {
+        if self.fullscreen_pause.paused {
+            return;
+        }
         if self.app_mode {
             self.layout_app_tiles();
             return;
@@ -1083,6 +1089,9 @@ impl App {
         }
     }
     unsafe fn place_dock(&mut self) -> Result<(), String> {
+        if self.fullscreen_pause.paused {
+            return Ok(());
+        }
         let mut r = RECT::default();
         GetWindowRect(self.window, &mut r);
         let edge = self.panel.target.pixels(self.scale);
@@ -1509,6 +1518,14 @@ impl App {
         self.activate_stage(&keep, None, active_group)
     }
     unsafe fn tick(&mut self) {
+        self.refresh_fullscreen_pause();
+        if self.fullscreen_pause.paused {
+            self.session.pulse();
+            if !self.session.healthy() {
+                self.block_tracking();
+            }
+            return;
+        }
         self.tick_updates();
         if IsWindow(self.window) == 0 {
             return;
@@ -2061,6 +2078,14 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     if ptr.is_null() {
         return DefWindowProcW(h, msg, w, l);
     }
+    if matches!(msg, WM_TIMER | startup_ui::MESSAGE) {
+        if let Ok(mut app) = (*ptr).try_borrow_mut() {
+            app.refresh_fullscreen_pause();
+            if app.fullscreen_pause.paused && msg == WM_TIMER && w != 1 && w != tracking_ui::TIMER {
+                return 0;
+            }
+        }
+    }
     if msg == WM_TIMER && w == focus_ui::TIMER {
         if let Ok(mut app) = (*ptr).try_borrow_mut() {
             app.retry_foreground();
@@ -2476,6 +2501,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_HOTKEY => {
             if w == SHOW_PANEL_HOTKEY as usize {
+                if app.fullscreen_pause.paused {
+                    return 0;
+                }
                 app.reveal_panel();
                 // Restore only this panel; keep source-window experiments intact.
                 ShowWindow(
@@ -2695,6 +2723,8 @@ fn run_configured(
         dock: None,
         dock_check: Instant::now(),
         fullscreen_app: false,
+        fullscreen_pause: crate::fullscreen::State::new(prefs.pause_fullscreen),
+        fullscreen_panel_visible: false,
         tracking: Default::default(),
         wake_refresh: Default::default(),
         focus_readiness: None,

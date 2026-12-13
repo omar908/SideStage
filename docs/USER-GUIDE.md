@@ -268,3 +268,11 @@ The obsolete backend field disappears on the next settings write.
 Windows-packaged apps use their package family and executable path within the package, independent of version, architecture, or installation drive. Existing saved WindowsApps paths migrate automatically when preferences load and are persisted on the next changed settings save. Duplicate rules for older/newer versions collapse into one rule. Different publishers and executables remain separate.
 
 **All windows** rules and exclusions survive these updates. **Specific windows** still refer to the exact window lifetime: reopening an app does not silently replace a closed slot. Use **Replace closed window**, or choose **All windows** for future windows. Saved placement, titles, ordering, and recovery data are preserved.
+
+## Fullscreen pause (optional)
+
+Settings > Sidebar > **Pause while a fullscreen app is active** is on by default. Explicitly saved On/Off choices are preserved; Reset returns to On. When enabled, a foreground fullscreen app on the sidebar monitor temporarily hides the panel, flyout, and peek and releases reserved desktop space. Automatic enrollment and group switching pause. Groups, parked windows, and user preferences remain intact; the recovery guard continues running.
+
+Leaving fullscreen or focusing another app restores normal docking without activating a group or enabling manually paused enrollment. Maximized windows stay unaffected. Borderless fullscreen is detected by full monitor bounds, not the smaller desktop work area. Games vary, so test your games before relying on this behavior. See [manual checks](../tests/liveness/FULLSCREEN-PAUSE.md).
+
+Fullscreen pause also releases DWM preview registrations and disposes preview overlay windows. They are recreated when normal use resumes. Saved groups/layouts remain resident, as do fullscreen detection and the recovery guard; the process does not drop to zero CPU or memory usage.

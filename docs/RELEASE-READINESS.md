@@ -317,7 +317,7 @@ saves omit the obsolete field. Benchmark tools now exercise DWM only.
 Integrated/low-end GPU and Celeron-class performance remain unmeasured; icon rail and
 optional hover peek are retained. Do not generalize the RTX desktop measurements.
 
-## Stable package identity — pending manual acceptance
+## Stable package identity â€” pending manual acceptance
 
 Local validation: 321 tests pass; strict all-target/all-feature Clippy, formatting, release build, and packaging checks pass.
 
@@ -325,6 +325,16 @@ Local validation: 321 tests pass; strict all-target/all-feature Clippy, formatti
 - Existing preferences migrate in memory and on the next changed settings save; window lifetime markers, saved geometry, and recovery journals are preserved.
 - Pending: edit an existing group, choose All windows for ChatGPT, activate it, check exclusions/allow-again, and restart. Specific closed slots should still require Replace closed window.
 
-## v0.1.8 — pre-release acceptance
+## v0.1.8 â€” pre-release acceptance
 
 Manual testing accepted DWM-only rendering and stable package identities. Local validation passed 321 tests, strict Clippy, formatting, release build, and packaging. Publication and Install and restart from v0.1.7 remain pending until merge and tag.
+
+## v0.1.9 - fullscreen pause acceptance
+
+Fullscreen pause defaults to On for new or missing preferences; explicitly saved Off choices remain Off. Reset restores On. It hides the sidebar and overlays, releases desktop reservation and DWM preview resources, and pauses automatic actions while a fullscreen app is foreground on the sidebar monitor. Groups, parked windows, saved geometry, and recovery safeguards remain resident. Maximized windows are excluded.
+
+Accepted checks on the user's game: foreground fills the monitor; sidebar hides; reserved sidebar space is released; both fullscreen-paused and preview-resources-released indicators are set. Two short resource samples recorded roughly 1 MiB lower SideStage memory when paused; CPU and attributed GPU counters read zero in both samples, so no substantial performance improvement or zero-usage claim is established. DWM-wide changes cannot be attributed solely to SideStage.
+
+Local validation: 329 automated tests pass, plus a separately run interactive DWM test verifying 100 unregister/recreate cycles. Ownership tests cover 500 cycles, idempotent release/resume, and failed recreation/retry. Strict Clippy, formatting, release build, and packaging also pass with the final default and v0.1.9 version.
+
+Broader game, display-scaling, sleep/wake and overlay combinations remain useful compatibility coverage. Publication and Install and restart from v0.1.8 are pending until this PR merges and v0.1.9 is tagged. v0.1.8 was tagged on its already-merged commit separately.

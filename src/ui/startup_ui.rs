@@ -9,7 +9,8 @@ impl App {
         KillTimer(self.window, TIMER);
     }
     unsafe fn poll_startup_collection(&mut self) {
-        let safe = self.tracking.enabled()
+        let safe = !self.fullscreen_pause.paused
+            && self.tracking.enabled()
             && self.session.healthy()
             && !self.previews.iter().any(|p| p.presented);
         let ready = self.pending_minimize.is_empty()
@@ -63,7 +64,10 @@ pub(super) unsafe fn handle(ptr: *const RefCell<App>, h: HWND, msg: u32, w: WPAR
             PostMessageW(h, MESSAGE, 0, 0);
             return true;
         };
-        let safe = app.tracking.enabled() && app.hotkey && app.session.healthy();
+        let safe = !app.fullscreen_pause.paused
+            && app.tracking.enabled()
+            && app.hotkey
+            && app.session.healthy();
         let enabled = app.add_all_on_startup;
         if !app.startup_flow.claim(enabled, safe) {
             return true;
