@@ -338,3 +338,19 @@ Accepted checks on the user's game: foreground fills the monitor; sidebar hides;
 Local validation: 329 automated tests pass, plus a separately run interactive DWM test verifying 100 unregister/recreate cycles. Ownership tests cover 500 cycles, idempotent release/resume, and failed recreation/retry. Strict Clippy, formatting, release build, and packaging also pass with the final default and v0.1.9 version.
 
 Broader game, display-scaling, sleep/wake and overlay combinations remain useful compatibility coverage. Publication and Install and restart from v0.1.8 are pending until this PR merges and v0.1.9 is tagged. v0.1.8 was tagged on its already-merged commit separately.
+
+## Preference backup and failed-load protection - pending manual acceptance
+
+Branch: codex/preferences-recovery. Back up original bytes before migration and before changed settings replace a valid file; preserve unreadable files when possible. Retain eight managed snapshots per category, deduplicate identical content, and leave unrelated files alone. Failed loads disable saving for that session. External file changes and backup failures block replacement. Recovery journals are never accessed by backup code.
+
+Regression coverage: malformed JSON, future schema, invalid values, exact pre-migration bytes/unknown fields/groups, failed backups, external edits, corrected-file restart, normal-save backup and bounded rotation with migration-copy preservation. Local group-recovery investigation found no intact earlier snapshot in SideStage configuration files, smoke-test/sandbox copies or this chat's accessible tool traces. Windows shadow-copy enumeration was unavailable. Current preferences were preserved separately; no reconstructed groups were written into the user's profile.
+
+Local validation: 335 automated tests, strict Clippy, formatting, release build and packaging pass. The unchanged interactive DWM lifecycle test remains separately runnable. Manual backup creation/restart acceptance is pending.
+
+## v0.1.10 - preference protection acceptance
+
+Manual testing accepted backup creation and settings persistence after restart. Auto-hide uses the shared save path; backup content is deduplicated, so returning to an already backed-up state need not add a file. A dedicated regression test checks that both On/Off states persist and retain distinct snapshots without duplicate copies.
+
+Publication and Install and restart from v0.1.9 remain pending until merge and tagging. Lost PC groups have not been recovered; these safeguards protect subsequent settings and do not reconstruct missing data.
+
+Final v0.1.10 validation: 336 automated tests, strict Clippy, formatting, release build and packaging pass. Manual backup/restart acceptance is complete.

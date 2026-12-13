@@ -1,4 +1,5 @@
 //! Versioned UI preferences, independent of recovery and executable locations.
+mod backups;
 use crate::{
     panel_geometry::{Options, Target},
     sidebar_layout::Mode,
@@ -107,42 +108,91 @@ impl Preferences {
 pub struct Store {
     path: PathBuf,
     last: Option<Preferences>,
+    original: Option<Vec<u8>>,
+    blocked: Option<String>,
 }
 impl Store {
     pub fn open(path: PathBuf) -> (Self, Preferences, Option<String>) {
-        let result = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<Preferences>(&bytes)
-                .map_err(|e| e.to_string())
-                .and_then(|mut p| {
-                    p.migrate_app_identities();
-                    p.validate()?;
-                    Ok(Some(p))
-                }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.to_string()),
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Self::failed(path, None, e.to_string()),
         };
-        match result {
-            Ok(saved) => (
+        let Some(raw) = bytes else {
+            return (
                 Self {
                     path,
-                    last: saved.clone(),
+                    last: None,
+                    original: None,
+                    blocked: None,
                 },
-                saved.unwrap_or_default(),
+                Preferences::default(),
+                None,
+            );
+        };
+        let decoded = serde_json::from_slice::<Preferences>(&raw)
+            .map_err(|e| e.to_string())
+            .and_then(|mut prefs| {
+                let before = prefs.clone();
+                prefs.migrate_app_identities();
+                prefs.validate()?;
+                if prefs != before {
+                    backups::preserve(&path, "migration", &raw)?;
+                }
+                Ok(prefs)
+            });
+        match decoded {
+            Ok(prefs) => (
+                Self {
+                    path,
+                    last: Some(prefs.clone()),
+                    original: Some(raw),
+                    blocked: None,
+                },
+                prefs,
                 None,
             ),
-            Err(e) => (
-                Self { path, last: None },
-                Preferences::default(),
-                Some(format!(
-                    "Preferences could not be loaded; using defaults: {e}"
-                )),
-            ),
+            Err(error) => Self::failed(path, Some(raw), error),
         }
     }
+    fn failed(
+        path: PathBuf,
+        raw: Option<Vec<u8>>,
+        error: String,
+    ) -> (Self, Preferences, Option<String>) {
+        let backup_error = raw
+            .as_ref()
+            .and_then(|bytes| backups::preserve(&path, "unreadable", bytes).err());
+        let message = format!("Preferences could not be loaded. Existing settings are protected; saving is disabled until the file is restored or corrected and SideStage restarted. {error}{}", backup_error.map(|e| format!("; backup also failed: {e}")).unwrap_or_default());
+        (
+            Self {
+                path,
+                last: None,
+                original: raw,
+                blocked: Some(message.clone()),
+            },
+            Preferences::default(),
+            Some(message),
+        )
+    }
     pub fn save(&mut self, prefs: &Preferences) -> Result<(), String> {
+        if let Some(reason) = &self.blocked {
+            return Err(reason.clone());
+        }
         prefs.validate()?;
         if self.last.as_ref() == Some(prefs) {
             return Ok(());
+        }
+        let current = match fs::read(&self.path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("Read current preferences before save: {e}")),
+        };
+        if current != self.original {
+            return Err("Preferences changed outside this SideStage session; saving stopped to preserve them. Restart SideStage to reload the file.".into());
+        }
+        if let Some(bytes) = &current {
+            backups::preserve(&self.path, "previous", bytes)?;
         }
         fs::create_dir_all(self.path.parent().ok_or("Preferences path has no parent")?)
             .map_err(|e| e.to_string())?;
@@ -176,6 +226,7 @@ impl Store {
         {
             return Err(crate::platform::err("Save preferences"));
         }
+        self.original = Some(bytes);
         self.last = Some(prefs.clone());
         Ok(())
     }
@@ -274,7 +325,7 @@ mod tests {
         assert!(!path.with_extension("json.tmp").exists());
         fs::remove_file(path).unwrap();
         fs::remove_file(recovery).unwrap();
-        fs::remove_dir(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn validation_preserves_defaults_and_rejects_invalid_saved_values() {
@@ -422,7 +473,7 @@ mod backend_migration_tests {
         assert_eq!(fs::read(&recovery).unwrap(), b"independent recovery data");
         fs::remove_file(&path).unwrap();
         fs::remove_file(&recovery).unwrap();
-        fs::remove_dir(&directory).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
     }
 }
 
@@ -517,7 +568,7 @@ mod package_migration_tests {
         assert_eq!(fs::read(&recovery).unwrap(), b"original recovery journal");
         fs::remove_file(path).unwrap();
         fs::remove_file(recovery).unwrap();
-        fs::remove_dir(directory).unwrap();
+        fs::remove_dir_all(directory).unwrap();
     }
 }
 
@@ -540,5 +591,205 @@ mod fullscreen_preferences_tests {
         assert!(!reopened.pause_fullscreen);
         let explicit: Preferences = serde_json::from_str(r#"{"pause_fullscreen":false}"#).unwrap();
         assert!(!explicit.pause_fullscreen);
+    }
+}
+
+#[cfg(test)]
+mod protection_tests {
+    use super::*;
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "sidestage-pref-protection-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+        fn path(&self) -> PathBuf {
+            self.0.join("preferences.json")
+        }
+        fn snapshots(&self) -> Vec<Vec<u8>> {
+            fs::read_dir(self.path().with_extension("backups"))
+                .unwrap()
+                .map(|e| fs::read(e.unwrap().path()).unwrap())
+                .collect()
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn named() -> Preferences {
+        let mut prefs = Preferences::default();
+        prefs
+            .custom_groups
+            .create_mixed(
+                "Main",
+                vec![],
+                vec![crate::custom_groups::AppMember {
+                    name: "Editor".into(),
+                    app_key: r"C:\Apps\Editor.exe".into(),
+                }],
+            )
+            .unwrap();
+        prefs
+    }
+    #[test]
+    fn corrupt_invalid_and_future_settings_are_preserved_and_cannot_be_overwritten_by_defaults() {
+        for raw in [
+            b"{bad json".as_slice(),
+            br#"{"version":99,"custom_groups":{"groups":[]}}"#,
+            br#"{"preview_width":1}"#,
+        ] {
+            let fixture = Fixture::new();
+            let path = fixture.path();
+            fs::write(&path, raw).unwrap();
+            let recovery = fixture.0.join("recovery.json");
+            fs::write(&recovery, b"journal untouched").unwrap();
+            let (mut store, defaults, warning) = Store::open(path.clone());
+            assert!(warning.unwrap().contains("saving is disabled"));
+            assert!(fixture.snapshots().iter().any(|b| b == raw));
+            assert!(store.save(&defaults).is_err());
+            assert!(store.save(&named()).is_err());
+            assert_eq!(fs::read(&path).unwrap(), raw);
+            assert_eq!(fs::read(recovery).unwrap(), b"journal untouched");
+            assert!(!path.with_extension("json.tmp").exists());
+        }
+    }
+    #[test]
+    fn migration_snapshots_exact_original_bytes_before_any_save_and_keeps_groups() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        let mut prefs = named();
+        prefs.custom_groups.groups[0].apps[0].app_key=r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe".into();
+        let mut json = serde_json::to_value(&prefs).unwrap();
+        json["unknown_future_field"] = 42.into();
+        let raw = serde_json::to_vec_pretty(&json).unwrap();
+        fs::write(&path, &raw).unwrap();
+        let (mut store, mut loaded, warning) = Store::open(path.clone());
+        assert!(warning.is_none());
+        assert_eq!(fs::read(&path).unwrap(), raw);
+        assert!(fixture.snapshots().contains(&raw));
+        assert!(loaded.custom_groups.groups[0].apps[0]
+            .app_key
+            .starts_with("msix:"));
+        assert_eq!(loaded.custom_groups.groups[0].name, "Main");
+        loaded.auto_hide = !loaded.auto_hide;
+        store.save(&loaded).unwrap();
+        assert!(fixture.snapshots().contains(&raw));
+        assert_eq!(Store::open(path).1, loaded);
+    }
+    #[test]
+    fn backup_failure_blocks_migration_and_replacement_without_touching_source() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        let raw = serde_json::to_vec(&named()).unwrap();
+        fs::write(&path, &raw).unwrap();
+        let (mut store, mut prefs, warning) = Store::open(path.clone());
+        assert!(warning.is_none());
+        let obstruction = path.with_extension("backups");
+        fs::write(&obstruction, b"obstruction").unwrap();
+        prefs.auto_hide = !prefs.auto_hide;
+        assert!(store.save(&prefs).is_err());
+        assert_eq!(fs::read(&path).unwrap(), raw);
+        fs::remove_file(&obstruction).unwrap();
+        store.save(&prefs).unwrap();
+        let legacy=String::from_utf8(raw).unwrap().replace(r"C:\\Apps\\Editor.exe",r"C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe");
+        assert!(legacy.contains("WindowsApps"));
+        fs::remove_dir_all(&obstruction).unwrap();
+        fs::write(&obstruction, b"obstruction").unwrap();
+        fs::write(&path, legacy.as_bytes()).unwrap();
+        let (mut protected, defaults, warning) = Store::open(path.clone());
+        assert!(warning.is_some());
+        assert!(protected.save(&defaults).is_err());
+        assert_eq!(fs::read(&path).unwrap(), legacy.as_bytes());
+    }
+    #[test]
+    fn auto_hide_toggles_save_both_states_without_duplicate_snapshots() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        let prefs = named();
+        fs::write(&path, serde_json::to_vec_pretty(&prefs).unwrap()).unwrap();
+        let (mut store, mut current, warning) = Store::open(path.clone());
+        assert!(warning.is_none());
+        for enabled in [true, false, true, false] {
+            current.auto_hide = enabled;
+            store.save(&current).unwrap();
+            assert_eq!(Store::open(path.clone()).1.auto_hide, enabled);
+        }
+        let snapshots = fixture.snapshots();
+        assert_eq!(snapshots.len(), 2);
+        let values = snapshots
+            .iter()
+            .map(|b| serde_json::from_slice::<Preferences>(b).unwrap().auto_hide)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(values, std::collections::HashSet::from([true, false]));
+    }
+    #[test]
+    fn externally_modified_file_is_not_overwritten_and_restart_reloads_it() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        let raw = serde_json::to_vec(&named()).unwrap();
+        fs::write(&path, &raw).unwrap();
+        let (mut store, mut prefs, _) = Store::open(path.clone());
+        let mut external = prefs.clone();
+        external.preview_width = 444;
+        let changed = serde_json::to_vec(&external).unwrap();
+        fs::write(&path, &changed).unwrap();
+        prefs.auto_hide = !prefs.auto_hide;
+        assert!(store.save(&prefs).unwrap_err().contains("changed outside"));
+        assert_eq!(fs::read(&path).unwrap(), changed);
+        assert_eq!(Store::open(path).1, external);
+    }
+    #[test]
+    fn failed_session_cannot_save_after_file_repair_but_restart_can() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        fs::write(&path, b"broken").unwrap();
+        let (mut failed, _, _) = Store::open(path.clone());
+        let raw = serde_json::to_vec(&named()).unwrap();
+        fs::write(&path, &raw).unwrap();
+        assert!(failed.save(&Preferences::default()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), raw);
+        let (mut restarted, mut prefs, warning) = Store::open(path.clone());
+        assert!(warning.is_none());
+        prefs.auto_hide = !prefs.auto_hide;
+        restarted.save(&prefs).unwrap();
+        assert_eq!(Store::open(path).1, prefs);
+    }
+    #[test]
+    fn ordinary_saves_back_up_previous_groups_and_bound_rotation_without_removing_migration_copy() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        let mut prefs = named();
+        let raw = serde_json::to_vec(&prefs).unwrap();
+        fs::write(&path, &raw).unwrap();
+        backups::preserve(&path, "migration", &raw).unwrap();
+        backups::preserve(&path, "migration", &raw).unwrap();
+        let unrelated = path
+            .with_extension("backups")
+            .join("previous-not-owned.json");
+        fs::write(&unrelated, b"unrelated file").unwrap();
+        let (mut store, _, _) = Store::open(path.clone());
+        for i in 0..14 {
+            prefs.preview_width = 300 + i;
+            store.save(&prefs).unwrap();
+        }
+        assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated file");
+        fs::remove_file(unrelated).unwrap();
+        let snapshots = fixture.snapshots();
+        assert_eq!(snapshots.len(), 9);
+        assert!(snapshots.contains(&raw));
+        for bytes in snapshots {
+            let saved: Preferences = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(saved.custom_groups.groups[0].name, "Main");
+        }
     }
 }

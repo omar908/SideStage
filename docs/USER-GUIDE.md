@@ -276,3 +276,11 @@ Settings > Sidebar > **Pause while a fullscreen app is active** is on by default
 Leaving fullscreen or focusing another app restores normal docking without activating a group or enabling manually paused enrollment. Maximized windows stay unaffected. Borderless fullscreen is detected by full monitor bounds, not the smaller desktop work area. Games vary, so test your games before relying on this behavior. See [manual checks](../tests/liveness/FULLSCREEN-PAUSE.md).
 
 Fullscreen pause also releases DWM preview registrations and disposes preview overlay windows. They are recreated when normal use resumes. Saved groups/layouts remain resident, as do fullscreen detection and the recovery guard; the process does not drop to zero CPU or memory usage.
+
+## Preference backups and recovery
+
+SideStage stores immutable snapshots in `%LOCALAPPDATA%\StageManagerPrototype\preferences.backups` before migrating app identities and before replacing changed settings. Unreadable files are also copied when possible. Snapshots retain the original bytes, including groups, layouts, and unknown fields. Each category (`migration`, `previous`, `unreadable`) retains eight distinct snapshots; routine saves do not rotate migration snapshots. These local copies contain the same window-title and application metadata as your preferences.
+
+If preferences cannot be read or validated, SideStage uses temporary defaults with saving disabled. It preserves the existing file and shows an error; correct or restore `preferences.json`, then restart SideStage. Backup failures block migration/replacement. Changes made by another version or an external editor after loading also block replacement until restart.
+
+To restore a known good snapshot, exit SideStage, preserve the current preferences file, then copy the chosen snapshot to `preferences.json` and restart a current version. Saved exact-window slots can remain closed placeholders. Preference recovery does not modify `recovery.json`. Older SideStage releases do not gain these safeguards; avoid reopening older binaries against newer settings.
