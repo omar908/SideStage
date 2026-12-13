@@ -324,3 +324,7 @@ Local validation: 321 tests pass; strict all-target/all-feature Clippy, formatti
 - Packaged app rules/exclusions use package family plus relative executable across updates; ordinary desktop copies stay distinct.
 - Existing preferences migrate in memory and on the next changed settings save; window lifetime markers, saved geometry, and recovery journals are preserved.
 - Pending: edit an existing group, choose All windows for ChatGPT, activate it, check exclusions/allow-again, and restart. Specific closed slots should still require Replace closed window.
+
+## v0.1.8 — pre-release acceptance
+
+Manual testing accepted DWM-only rendering and stable package identities. Local validation passed 321 tests, strict Clippy, formatting, release build, and packaging. Publication and Install and restart from v0.1.7 remain pending until merge and tag.
